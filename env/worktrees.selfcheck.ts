@@ -10,6 +10,7 @@ import { pieces } from './projects/jewelryx/index.ts';
 import { createWorktree, removalPlan } from './worktrees.ts';
 import { createWorktree as allocateWorktree, listWorktrees, slugForBranch } from '../src/worktrees/worktree.ts';
 import { seams } from '../src/seams.ts';
+import { hostOwnedPlanGap } from '../src/worktrees/reap.ts';
 
 let failures = 0;
 const check = (name: string, cond: unknown, detail = '') =>
@@ -26,6 +27,9 @@ check('wt remove preserves the local branch', plan.find((step) => step.label ===
 // wf new --here: the host made the checkout; its plan releases and tears down, and never removes it.
 const kept = removalPlan({ branch: 'fix/bjew-1', path: 'C:/t3/t3-abcd', slug: 'fix-bjew-1', pid: 4242, checkout: 'keep' }, 'win32').map((step) => step.label);
 check('a host-owned checkout keeps its folder and registration: no wt remove, rm or prune', kept.join('|') === ['stop owned servers', 'close the show browser', ...down.map((step) => step.label)].join('|'), kept.join('|'));
+// Reap's guard reads what each step declares it removes (#261): this machine's keep plan passes it, and
+// its ordinary plan, which removes the checkout, is refused by path.
+check('the keep plan passes the host-owned guard of reap; the ordinary plan is refused at wt remove', hostOwnedPlanGap(removalPlan({ branch: 'fix/bjew-1', path: 'C:/t3/t3-abcd', slug: 'fix-bjew-1', pid: 4242, checkout: 'keep' }, 'win32'), 'C:/t3/t3-abcd') === null && /step "wt remove".*which removes C:\/t3\/t3-abcd/.test(hostOwnedPlanGap(removalPlan({ branch: 'fix/bjew-1', path: 'C:/t3/t3-abcd', slug: 'fix-bjew-1', pid: 4242 }, 'win32'), 'C:/t3/t3-abcd') ?? ''));
 const served = mkdtempSync(join(tmpdir(), 'wf-served-'));
 mkdirSync(join(served, '.wf'));
 writeFileSync(join(served, '.wf', 'serve.pid'), '5150');

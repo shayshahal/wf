@@ -4,9 +4,9 @@
 // uploads behind (2026-11-02). Each arm fails on the seed before the fix.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearUploads, seedDatabase } from './db.ts';
+import { clearUploads, dropDatabase, seedDatabase } from './db.ts';
 
 const steps = (reset: boolean) => {
 	const ran: { label: string; args: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
@@ -43,4 +43,15 @@ try {
 } finally {
 	rmSync(worktree, { recursive: true, force: true });
 }
+// No checkout of the repository left (an adopted round whose host removed the only one, #261): the drop
+// runs in uv's own environment from the home folder, never with --directory into the gone checkout.
+const drops: { args: string[]; cwd: unknown }[] = [];
+dropDatabase({ worktree: null, database: 'jewelryx_x', mongoUrl: 'mongodb://m', exec: (_label, _cmd, args, opts) => { drops.push({ args, cwd: opts?.cwd }); } });
+dropDatabase({ worktree: 'W', database: 'jewelryx_x', mongoUrl: 'mongodb://m', exec: (_label, _cmd, args, opts) => { drops.push({ args, cwd: opts?.cwd }); } });
+assert.deepEqual(drops[0].args.slice(0, 6), ['run', '--quiet', '--no-project', '--with', 'pymongo', 'python']);
+assert.equal(drops[0].cwd, homedir());
+assert.deepEqual(drops[0].args.slice(-2), ['mongodb://m', 'jewelryx_x']);
+assert.deepEqual(drops[1].args.slice(0, 4), ['run', '--quiet', '--directory', join('W', 'packages', 'backend')]);
+assert.equal(drops[1].cwd, undefined);
+console.log('  ok   with no checkout left, the drop runs without one, from the home folder');
 console.log('\nall arms green');

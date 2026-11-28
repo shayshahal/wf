@@ -54,7 +54,8 @@ export function linkVerifySkill(worktree: string): string[] {
 // started, so it must not turn a teardown into a failure.
 /** Keep browser cleanup in the removal plan even after the checkout has gone; reap persists positions. */
 export function closeBrowsers(worktree: string): RemovalStep[] {
-	return [{ label: "close this checkout's browsers", run: () => {
+	// `control-jewelryx cleanup` closes the browsers and deletes the saved logins in <worktree>/.verify/auth.
+	return [{ label: "close this checkout's browsers", removes: [join(worktree, '.verify', 'auth')], run: () => {
 		// #192: a construction-time presence check shifted prune behind saved progress on recovery.
 		const cli = join(worktree, VERIFY_SKILL, 'control-jewelryx.mjs');
 		const playwright = join(worktree, 'verification', 'node_modules', '@playwright', 'cli', 'playwright-cli.js');

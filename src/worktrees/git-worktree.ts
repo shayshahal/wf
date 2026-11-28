@@ -52,13 +52,14 @@ export async function setupCheckout({ path, branch, port, log }: Parameters<NonN
 // dropping the database takes the worktree's own python. No `git worktree remove`: rm and prune do
 // the same without a path through the shell reap runs commands in. `checkout: 'keep'` (a checkout a
 // session host created, adopted by `wf new --here`) ends after the teardown: the host owns the folder.
+// Each step declares what it removes (seams.ts RemovalStep): prune drops the registration of `path`.
 export function removalPlan({ path, slug, checkout, tools }: Pick<Parameters<NonNullable<Seams['removalPlan']>>[0], 'path' | 'slug' | 'pid' | 'checkout' | 'tools'>): RemovalStep[] {
 	return [
 		...releaseCheckoutSteps(path),
-		...teardown({ slug, worktree: path, ...(tools ? { tools } : {}) }),
+		...teardown({ slug, worktree: path, ...(tools !== undefined ? { tools } : {}) }),
 		...(checkout === 'keep' ? [] : [
 			{ label: 'rm -rf worktree', rm: path },
-			{ label: 'git worktree prune', cmd: 'git', args: ['worktree', 'prune'] },
+			{ label: 'git worktree prune', cmd: 'git', args: ['worktree', 'prune'], removes: [path] },
 		]),
 	];
 }
@@ -66,7 +67,7 @@ export function removalPlan({ path, slug, checkout, tools }: Pick<Parameters<Non
 /** What a round started from its checkout, stopped before the project's teardown: every machine's plan opens with these. */
 export function releaseCheckoutSteps(path: string): RemovalStep[] {
 	return [
-		{ label: 'stop owned servers', run: async () => {
+		{ label: 'stop owned servers', removes: [], run: async () => {
 			const result = await stopWorktreeServers(path);
 			if (result.kind === 'refused') throw new Error(result.why);
 			if (result.kind === 'stopped' && result.leftovers !== undefined) console.log(`the recorded server ${result.pid} had exited; stopped ${result.leftovers} process(es) it left`);
@@ -80,7 +81,7 @@ export function releaseCheckoutSteps(path: string): RemovalStep[] {
 		} },
 		// The window `wf show` opened outlives wf and holds the folder on Windows: release it before
 		// teardown and rm, or reap's delete fails with EPERM (#180).
-		{ label: 'close the show browser', run: async () => {
+		{ label: 'close the show browser', removes: [], run: async () => {
 			const result = await stopShowBrowser(path);
 			if (result.kind === 'refused') throw new Error(result.why);
 			// The step's own say is just "ok": name what it stopped, so a reap shows the window is gone.

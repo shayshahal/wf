@@ -55,6 +55,8 @@ export const oldContainerSteps = (slug: string, exists: boolean): RemovalStep[] 
 // selfchecks) runs no docker.
 const oldContainer = (slug: string): RemovalStep => ({
 	label: 'its own mongo container, if any',
+	// A container and its volume live in docker, not in the worktree: nothing on disk here.
+	removes: [],
 	run: () => {
 		const exists = spawnSync('docker', ['inspect', containerOf(slug)], { stdio: 'ignore' }).status === 0;
 		for (const s of oldContainerSteps(slug, exists)) spawnSync(s.cmd!, s.args!, { stdio: 'inherit' });
@@ -77,5 +79,5 @@ export const pieces = {
 	prepareServe: () => { if (process.env.PORTLESS !== '0') startProxyFromHome(); },
 	servers: portlessServers,
 	// portless prune drops the routes whose server died with the worktree; CI=1 keeps it from prompting.
-	teardown: ({ slug }) => [oldContainer(slug), { label: 'portless prune', cmd: 'portless', args: ['prune'], env: { CI: '1' } }],
+	teardown: ({ slug }) => [oldContainer(slug), { label: 'portless prune', cmd: 'portless', args: ['prune'], env: { CI: '1' }, removes: [] }],
 } satisfies Partial<Machine>;

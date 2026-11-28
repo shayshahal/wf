@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// new.ts — wf new <branch> [--base <ref>] [--class B|C] [--check] [--id <token>]... [--here]
+// new.ts — wf new <branch> [--base <ref>] [--class B|C] [--check] [--id <token>]... [--here | --new-worktree]
 // Create the worktree (worktree.ts createWorktree), or with --here adopt the checkout the session
-// host created for this session (adopt.ts), then classify it. --class asserts the class at creation (sticky,
+// host created for this session (adopt.ts), then classify it. --new-worktree cuts a new worktree from
+// a session whose own host checkout --here would adopt, on purpose: a round for another session (the
+// existing-worktree launch), where plain `wf new` is refused (adopt.ts ownCheckoutGap). --class asserts the class at creation (sticky,
 // see step.ts). --id <ticket id> refuses to cut the worktree when a
 // round for that id already exists (a round folder or a commit naming it) —
 // BJEW-585 was fixed under a sibling item and the round burned 26 min rediscovering
@@ -126,7 +128,8 @@ export function ownEntryHint(exists: (path: string) => boolean = existsSync): st
 export async function runNew(argv: string[]) {
 	const branch = argv[0];
 	// A flag first is not a branch: `wf new --help` went to git as one and printed git branch's usage (TJEW-670).
-	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]... [--here]'); refuseCaller(); }
+	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]... [--here | --new-worktree]'); refuseCaller(); }
+	if (argv.includes('--here') && argv.includes('--new-worktree')) { console.error('wf new: --here adopts this checkout and --new-worktree cuts another; choose one'); refuseCaller(); }
 	// wt defaults --base to the repo's default branch; rounds branch off the project's base branch.
 	const bi = argv.indexOf('--base');
 	const base = bi === -1 ? `origin/${baseBranch}` : argv[bi + 1];
@@ -152,7 +155,7 @@ export async function runNew(argv: string[]) {
 		if (judged.kind === 'refused') { console.error(`wf new --here: nothing changed — ${judged.why}`); process.exit(1); }
 		adoption = judged;
 		if (judged.resume) console.log(`wf new --here: resuming the adoption of this checkout as ${branch} (an earlier run stopped before the round folder)`);
-	} else if (binding?.kind === 'bound' && binding.attached === true) {
+	} else if (binding?.kind === 'bound' && binding.attached === true && !argv.includes('--new-worktree')) {
 		let facts: CheckoutFacts | null = null;
 		try { facts = checkoutFacts(process.cwd(), base); } catch { /* not in a git tree: creation reports its own error */ }
 		const own = ownCheckoutGap(binding, facts, branch);

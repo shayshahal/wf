@@ -14,7 +14,13 @@ import type { QuestionReply } from './round/state.ts';
 
 // One step `wf reap` runs: a command, a folder removed in-process, or a function run in-process
 // (its arguments never pass through the shell).
-export type RemovalStep = { label: string } & (
+// `removes`: what on disk the step deletes, besides wf's own round record (.wf/): folders, files, or
+// a checkout whose worktree registration it drops (that checkout's path). `[]`: it deletes nothing
+// on disk (it stops processes, drops a database, prunes routes). An `rm` step removes its `rm`. A
+// checkout a session host owns (`wf new --here`) is released only by a plan whose every step
+// declares its removals and none of them is the checkout, inside it or a folder that holds it
+// (reap.ts hostOwnedPlanGap): a plan written before the declaration existed is refused, not trusted.
+export type RemovalStep = { label: string; removes?: readonly string[] } & (
 	| { cmd: string; args: string[]; env?: Record<string, string>; rm?: never; run?: never }
 	| { rm: string; cmd?: never; args?: never; env?: never; run?: never }
 	| { run: () => unknown | Promise<unknown>; cmd?: never; args?: never; env?: never; rm?: never }
@@ -90,9 +96,10 @@ export type Seams = {
 	setupCheckout: ((o: { path: string; branch: string; port: number; log: string }) => void | Promise<void>) | null;
 	/**
 	 * `checkout: 'keep'`: release what the round started there but leave the checkout and its registration (a host owns it).
-	 * `tools`: another checkout of the repository to run the project's teardown tools from, when `path` is gone (its host removed it).
+	 * `tools`: another checkout of the repository to run the project's teardown tools from, when `path` is gone (its host
+	 * removed it); null: no checkout of the repository survives, so the project's tools run without one.
 	 */
-	removalPlan: ((o: { branch: string; path: string; slug: string; pid: number; checkout?: 'remove' | 'keep'; tools?: string }) => RemovalStep[] | Promise<RemovalStep[]>) | null;
+	removalPlan: ((o: { branch: string; path: string; slug: string; pid: number; checkout?: 'remove' | 'keep'; tools?: string | null }) => RemovalStep[] | Promise<RemovalStep[]>) | null;
 	reviewUI: ReviewUI | null;
 	reviewInbox: ReviewInbox | null;
 	presentation: NativePresentation | null;
@@ -123,9 +130,16 @@ export const seams: Seams = {
 	createWorktree: null,
 	// ({ path, branch, port, log }) → the project's setup in an adopted checkout (`wf new --here`).
 	// null: the kit's (git-worktree.ts setupCheckout), the same steps a created worktree gets. Shay's env
-	// plugs no piece: its created worktrees get the same project steps through worktrunk's pre-start
-	// hook (env/hook.ts), which needs a `wt switch --create` that an adopted checkout never has; the
-	// kit's runSetup runs the project's setup list directly (measured in the PR #260 e2e: stack up, DB seeded).
+	// plugs no piece, on purpose (#261). Its created worktrees run the project's `setup` record through
+	// worktrunk's pre-start hook: one `wf hook <step>` process per step (env/hook.ts), which needs the
+	// `wt switch --create` an adopted checkout never has. The kit's runSetup runs the same record, every
+	// step at once, inside the entry that called it, so with the env's machine pieces plugged in. The
+	// logs agree: a created JewelryX worktree ran env, node, verify, tools and db (wf-new-chore-jx-1844…log,
+	// 2026-11-28), and the PR #260 e2e adoption ran the same five (wf-new-bench-t3-adopt-fix2.log: skills
+	// linked, both pnpm installs, .env sanitized, jewelryx_bench-t3-adopt-fix2 seeded). Differences that
+	// remain: an in-process step prints to the console rather than the log, and gets the port as a number.
+	// An env piece would only wrap the kit's again; it would earn its place when a machine's setup needs
+	// more than the project's steps.
 	setupCheckout: null,
 	// ({ branch, path, slug, pid, checkout, tools }) → the ordered steps `wf reap` runs (reap.ts runs them).
 	// null: the kit's plain git (git-worktree.ts).
