@@ -436,7 +436,8 @@ try {
 	assert.equal(existsSync(orphanRecord), false);
 	const orphanAgain = cli(clone, ['reap', 'fix/x-4-retry'], null);
 	assert.notEqual(orphanAgain.status, 0, orphanAgain.out);
-	assert.match(orphanAgain.stderr, /no worktree for "fix\/x-4-retry"/);
+	assert.match(orphanAgain.stderr, /^wf reap: no worktree for "fix\/x-4-retry"/m);
+	assert.doesNotMatch(orphanAgain.stderr, /\n\s+at /, 'said once, without a stack trace');
 	assert.equal(orphanAgain.lines.length, 0, 'no teardown runs a second time');
 
 	// The host removes the checkout of the round reaped above: the record, marked reaped, goes on the

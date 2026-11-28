@@ -201,7 +201,12 @@ export async function runReap(argv: string[]) {
 		return;
 	}
 	sweepHostOwned(common, trees);
-	if (resolved === null) throw unresolved;
+	if (resolved === null) {
+		// Nothing of that name to reap: said once, without a stack trace (#261: a finished orphan reap's repeat lands here).
+		console.error(`wf reap: ${unresolved instanceof Error ? unresolved.message : String(unresolved)}`);
+		process.exitCode = 1;
+		return;
+	}
 	const path = resolved;
 	// A shell cd/force flag cannot free a native chat's workspace. Check the resolved recovery
 	// path too, before even constructing teardown steps or acquiring/reclaiming a cleanup lock.

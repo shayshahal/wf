@@ -110,11 +110,15 @@ sequenceDiagram
   the folders of skill links `git worktree remove` leaves, and Git no longer registers it): by the
   reap that finds it so, or by any later reap or adoption. It is never deleted while the checkout
   exists.
-- T3 and the renamed branch (read from T3's bundle, 2026-11-28): T3 deletes a branch only when a
-  worktree it was creating fails before the agent starts, so never a branch wf renamed. Its storage
-  cleanup keeps a worktree whose branch differs from the thread's ("repository or branch
+- T3 and the renamed branch (T3's bundle read and a bench round measured, 2026-11-28): T3 deletes
+  a branch only when a worktree it was creating fails before the agent starts, so never a branch
+  wf renamed, and after the rename the old name no longer exists for anything to delete. Its
+  storage cleanup keeps a worktree whose branch differs from the thread's ("repository or branch
   changed"), records Git's branch for a live thread, and removes worktrees with
-  `git worktree remove` only, never `git branch -D`.
+  `git worktree remove` only, never `git branch -D`. Measured: archiving the subagent thread kept
+  its worktree and the round's branch; T3 showed the old name until the thread's next turn, then
+  the round's. `git worktree remove` leaves the folders of the round's skill links; reap treats
+  such a folder (no `.git`, not registered) as removed.
 - Without delegation (a bare-repository project, where T3 cannot make worktrees), the fallback is
   the existing-worktree launch above. It does not wake its parent.
 
