@@ -57,7 +57,8 @@ assert.equal(upstreamIsBase({ remote: 'origin', merged: 'chore/probe-thing' }, '
 // Verifiably gone: nothing on disk and no registration left (#261: the record's lifetime).
 assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], () => false), true);
 assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [join(tmpdir(), 'gone-1')], () => false), false, 'still registered with Git');
-assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], () => true), false, 'still on disk');
+assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], () => true), false, 'still a checkout on disk');
+assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], (p) => !p.endsWith('.git')), true, 'a folder without .git is residue, not a checkout');
 // A retry after a rename whose next step failed before the state: Git is on the round's branch, the host's name gone.
 assert.equal(verdict(t3(tmpdir()), facts({ current: 'fix/x-1-a' })).kind, 'adopt');
 assert.match(why(verdict(t3(tmpdir()), facts({ current: 'fix/x-1-a', branchExists: () => true }))), /names branch chore\/probe-thing/);
@@ -442,6 +443,8 @@ try {
 	// next reap of it, and nothing runs again (its stack and database were released by that reap).
 	const freshRecord = recordOf(fresh)?.file as string;
 	git(clone, 'worktree', 'remove', '--force', fresh);
+	// What `git worktree remove` leaves of a JewelryX round: the folders that held its skill links (measured, #261).
+	mkdirSync(join(fresh, '.claude', 'skills'), { recursive: true });
 	const after = cli(clone, ['reap', round], null);
 	assert.equal(after.status, 0, after.out);
 	assert.match(after.stdout, /reaped fix-x-1-adopt already .*the session host has since removed .*Host-owned record .*: removed/);
@@ -456,7 +459,7 @@ try {
 	assert.match(sweep.stdout, /host-owned record .*: removed — .*t3-ffff is gone and its round \(fix\/x-10-feature\) was reaped/);
 	assert.equal(existsSync(featureRecord), false);
 	assert.ok(recordOf(taken), 'a record whose round was never reaped stays');
-	assert.deepEqual(readdirSync(hosted).sort(), ['t3-bbbb', 't3-dddd', 't3-hhhh', 't3-iiii', 't3-mmmm', 't3-pppp', 't3-tttt']);
+	assert.deepEqual(readdirSync(hosted).sort(), ['t3-aaaa', 't3-bbbb', 't3-dddd', 't3-hhhh', 't3-iiii', 't3-mmmm', 't3-pppp', 't3-tttt'], 'reap removed nothing, residue included');
 
 	// No checkout of the repository survives (a bare layout whose only checkout was the adopted one):
 	// the teardown runs once, without one, instead of from the gone path for ever (#261).

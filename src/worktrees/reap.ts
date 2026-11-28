@@ -327,7 +327,8 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 		return 1;
 	}
 	const slug = slugForBranch(owned.branch);
-	if (!existsSync(path)) {
+	// Gone: no folder, or only the residue `git worktree remove` leaves (folders of skill links, no .git).
+	if (!existsSync(path) || checkoutGone(path, trees.map((tree) => tree.path))) {
 		if (owned.reaped) {
 			// Released already, by the reap that archived the round: nothing of the round is left to free.
 			const gone = owned.file !== null && checkoutGone(path, trees.map((tree) => tree.path));

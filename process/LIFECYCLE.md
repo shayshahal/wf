@@ -106,9 +106,10 @@ sequenceDiagram
   when none survives. A failed step names its error and keeps the record for the retry. Reap
   before the host removes it, so the round record is archived.
 - The record (`<common Git dir>/wf-host-owned/<hash>.json`) is marked reaped when a reap releases
-  the round, and deleted once the checkout is verifiably gone (nothing at its path, and Git no
-  longer registers it): by the reap that finds it so, or by any later reap or adoption. It is never
-  deleted while the checkout exists.
+  the round, and deleted once the checkout is verifiably gone (no checkout at its path, only at most
+  the folders of skill links `git worktree remove` leaves, and Git no longer registers it): by the
+  reap that finds it so, or by any later reap or adoption. It is never deleted while the checkout
+  exists.
 - T3 and the renamed branch (read from T3's bundle, 2026-11-28): T3 deletes a branch only when a
   worktree it was creating fails before the agent starts, so never a branch wf renamed. Its storage
   cleanup keeps a worktree whose branch differs from the thread's ("repository or branch

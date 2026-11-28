@@ -280,12 +280,16 @@ export function hostOwnedRecord(common: string, { path, branch }: { path: string
 }
 
 /**
- * Pure but for the disk: whether a recorded checkout is verifiably gone: nothing at its path, and Git
- * no longer registers a worktree there (`registered`: the paths `git worktree list` shows). A folder
- * deleted under a live registration is not gone yet: Git would still call it a worktree.
+ * Pure but for the disk: whether a recorded checkout is verifiably gone: no checkout at its path (no
+ * folder, or a folder without the `.git` a linked worktree has), and Git no longer registers a worktree
+ * there (`registered`: the paths `git worktree list` shows). A folder deleted under a live registration
+ * is not gone yet: Git would still call it a worktree. A folder left without `.git` is residue, not a
+ * checkout: `git worktree remove` leaves the folders that held the round's skill links (measured
+ * 2026-11-28: ~/.t3/worktrees/jeweleryx-team/t3-17e0d1e8-… kept .agents, .claude and .pi after the
+ * PR #260 e2e's cleanup), and reap took that for a live checkout whose round was already reaped.
  */
 export function checkoutGone(path: string, registered: readonly string[], exists: (path: string) => boolean = existsSync): boolean {
-	return !exists(path) && !registered.some((tree) => sameCheckout(tree, path));
+	return !exists(join(path, '.git')) && !registered.some((tree) => sameCheckout(tree, path));
 }
 
 /** Forget a host-owned record: its checkout is gone and nothing of the round is left to protect. */
