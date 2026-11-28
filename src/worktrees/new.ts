@@ -20,9 +20,9 @@ import { WF_ROOT } from '../paths.ts';
 import { chooseNewPort } from './port-claim.ts';
 import { createWorktree, excludeFromGit, listWorktrees, mainCheckout, slugForBranch, urlLines } from './worktree.ts';
 import { seams } from '../seams.ts';
-import { toplevelOf, writeState, WF_STATE_VERSION } from '../round/state.ts';
+import { writeState, WF_STATE_VERSION } from '../round/state.ts';
 import { adoptCheckout, adoptionGap, checkoutFacts, ownCheckoutGap } from './adopt.ts';
-import type { Adoption } from './adopt.ts';
+import type { Adoption, CheckoutFacts } from './adopt.ts';
 
 type LaunchJson = { version?: string; configurations?: { name?: string; url?: string }[] };
 
@@ -146,15 +146,16 @@ export async function runNew(argv: string[]) {
 	let adoption: Extract<Adoption, { kind: 'adopt' }> | null = null;
 	if (argv.includes('--here')) {
 		let judged: Adoption;
-		try { judged = adoptionGap({ binding, facts: checkoutFacts(process.cwd()), branch }); } catch (e) {
+		try { judged = adoptionGap({ binding, facts: checkoutFacts(process.cwd(), base), branch }); } catch (e) {
 			judged = { kind: 'refused', why: `cannot read this checkout (${(e as Error).message.split('\n')[0]})` };
 		}
 		if (judged.kind === 'refused') { console.error(`wf new --here: nothing changed — ${judged.why}`); process.exit(1); }
 		adoption = judged;
-	} else {
-		let top: string | null = null;
-		try { top = toplevelOf(); } catch { /* not in a git tree: creation reports its own error */ }
-		const own = ownCheckoutGap(binding, top);
+		if (judged.resume) console.log(`wf new --here: resuming the adoption of this checkout as ${branch} (an earlier run stopped before the round folder)`);
+	} else if (binding?.kind === 'bound' && binding.attached === true) {
+		let facts: CheckoutFacts | null = null;
+		try { facts = checkoutFacts(process.cwd(), base); } catch { /* not in a git tree: creation reports its own error */ }
+		const own = ownCheckoutGap(binding, facts, branch);
 		if (own) { console.error(`wf new: nothing created — ${own}`); process.exit(1); }
 	}
 	// What a round copies its secrets from is a machine fact, so it is asked before anything is fetched or
@@ -192,7 +193,10 @@ export async function runNew(argv: string[]) {
 	let path;
 	try {
 		if (adoption) {
-			await adoptCheckout({ adoption, base, port, log });
+			// The first state, written by adoptCheckout right after the rename, with the entry fields of the
+			// full write below: the binding check and the entry and version gaps read it as this wf's round.
+			const first = adoption;
+			await adoptCheckout({ adoption, base, port, log, recordState: (adopted) => writeState(first.path, (current) => ({ wf_version: WF_STATE_VERSION, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), adopted: current.adopted?.branch === adopted.branch ? current.adopted : adopted })) });
 			path = adoption.path;
 		} else ({ path } = await createWorktree({ branch, base, log, port }));
 	} catch (e) {
@@ -208,8 +212,8 @@ export async function runNew(argv: string[]) {
 	mkdirSync(join(path, folder), { recursive: true });
 	const notes = newRound({ worktree: path, folder, port });
 	const openedBy = seams.opener?.() ?? null;
-	const adopted = adoption ? { from: adoption.from, branch, at: new Date().toISOString() } : null;
-	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}), ...(adopted ? { adopted } : {}) }));
+	// An adopted round's `adopted` is already in the state (adoptCheckout's first write); the merge keeps it.
+	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
 	if (reopen && dupes.length) {
 		const decisions = (folder: string) => ['AGREEMENT.md', 'TICKET.md', 'PLAN.md'].flatMap((file) => {
 			try { return decisionsOf(execFileSync('git', ['show', `${base}:${folder}/${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); }

@@ -55,26 +55,42 @@ sequenceDiagram
 
 - Run it from the bound checkout. It refuses, before any change: no native session or an
   unavailable binding; a session bound to the project root; a shell outside the bound checkout; the
-  repository's main checkout; a detached HEAD or a base/release branch; a checkout that is already a
-  round; uncommitted changes; a host branch name that Git no longer shows.
-- The base: wf fetches it first. A checkout with no commits of its own is fast-forwarded to it (T3
-  cut a subagent's checkout from a local base branch months behind its remote, 2026-11-28). One with
-  commits of its own is refused with `git rebase <base>`: those commits are the agent's work.
+  repository's main checkout; a detached HEAD; a base, release or deploy branch (the project's base
+  and release branches, `main`, `master` and the remote's default branch), as the checkout's branch
+  or as `<branch>`; a checkout that is already a round; tracked or untracked changes; a host branch
+  name that Git no longer shows; a branch published with an upstream of its own (renaming it would
+  orphan the remote branch and its PR; an upstream that is only the base it was cut from is fine).
+- The base: wf fetches it first. Only a checkout with no commits of its own is adopted, and it is
+  fast-forwarded to the base (T3 cut a subagent's checkout from a local base branch months behind
+  its remote, 2026-11-28). One with commits the base lacks, ahead or diverged, is refused with the
+  commands: `git branch <name>-own-work HEAD && git reset --hard <base>`, then rerun, and
+  `git cherry-pick <base>..<name>-own-work` after adoption to carry them into the round. Those
+  commits are the agent's work: wf neither rewrites them nor makes them the round's diff unasked.
 - The branch: wf renames the host's branch to `<branch>`. Ports, stack hostnames, the database and
   the PR branch derive from the branch name, and so do the project's branch rules. T3 keeps showing
-  its old name (`t3_worktree_status`, measured). `.wf/state.json` records both as `adopted`, and the
-  binding check accepts that one old name at this exact path, while Git is on the round's branch.
-  The path match is the JX-1426 protection.
-- Then the same as a created round: the project's setup, `wf step classify`, the round folder, the
-  state, the clone's `launch.json`. No existing-worktree handoff: the session is already bound.
-- A failed setup leaves the renamed checkout. Run the same command again to repeat the setup.
-- Plain `wf new` from a host checkout bound to this session is refused: its new worktree could
-  never be this session's.
+  its old name (`t3_worktree_status`, measured). `.wf/state.json` records both as `adopted`, and
+  every binding check (`wf next` and the rest, `wf agree`, `wf review`) accepts that one old name at
+  this exact path, while Git is on the round's branch. The path match is the JX-1426 protection.
+- Before the rename wf records the checkout as the host's in the repository's common Git directory
+  (`wf-host-owned/`), and right after it writes the round's first state with `adopted`. Then the same
+  as a created round: the project's setup, `wf step classify`, the round folder, the state, the
+  clone's `launch.json`. No existing-worktree handoff: the session is already bound.
+- A failure after the rename (setup, classify) leaves the checkout renamed with `adopted` in its
+  state and no round folder yet. Run the same command again: it resumes that adoption.
+- Plain `wf new` from a host checkout bound to this session is refused while `--here` would adopt
+  it (no round, no work of its own): its new worktree could never be this session's. A session
+  bound to a wf round (the fallback below) or to a checkout with work of its own cuts new rounds as
+  before, and so do the project root and a terminal.
 - Reap of an adopted round may run in the bound session itself. It stops what the round started,
   runs the project's teardown, archives the round record and removes `.wf/`. The checkout and its
   branch stay: the host made them, its thread may still be bound there, and Git cannot delete a
   branch that is checked out. Remove them through the host (T3: delete the thread's worktree). A
   failed step keeps `.wf/`; run reap again (each step is repeat-safe).
+- No reap removes a recorded host checkout: not a repeat reap after `.wf/` is gone, forced or not,
+  from any session or terminal (it refuses: already reaped), and not a machine's removal plan that
+  ignores `checkout: 'keep'` (refused before any step). If the host removed the checkout first,
+  `wf reap <branch>` still releases the stack, the database and the routes, running the project's
+  tools from a surviving checkout. Reap before the host removes it, so the round record is archived.
 - Without delegation (a bare-repository project, where T3 cannot make worktrees), the fallback is
   the existing-worktree launch above. It does not wake its parent.
 

@@ -52,10 +52,10 @@ export async function setupCheckout({ path, branch, port, log }: Parameters<NonN
 // dropping the database takes the worktree's own python. No `git worktree remove`: rm and prune do
 // the same without a path through the shell reap runs commands in. `checkout: 'keep'` (a checkout a
 // session host created, adopted by `wf new --here`) ends after the teardown: the host owns the folder.
-export function removalPlan({ path, slug, checkout }: Pick<Parameters<NonNullable<Seams['removalPlan']>>[0], 'path' | 'slug' | 'pid' | 'checkout'>): RemovalStep[] {
+export function removalPlan({ path, slug, checkout, tools }: Pick<Parameters<NonNullable<Seams['removalPlan']>>[0], 'path' | 'slug' | 'pid' | 'checkout' | 'tools'>): RemovalStep[] {
 	return [
 		...releaseCheckoutSteps(path),
-		...teardown({ slug, worktree: path }),
+		...teardown({ slug, worktree: path, ...(tools ? { tools } : {}) }),
 		...(checkout === 'keep' ? [] : [
 			{ label: 'rm -rf worktree', rm: path },
 			{ label: 'git worktree prune', cmd: 'git', args: ['worktree', 'prune'] },

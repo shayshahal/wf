@@ -51,14 +51,14 @@ export function createWorktree({ branch, base, log, path, repository, setup: set
 // Pure: the ordered steps. `rm` is done in-process (fs.rmSync), so it carries no cmd. `platform` is
 // kept in the signature so the selfcheck can check Windows's plan on any machine (it read
 // process.platform and was red everywhere but Windows, 2026-10-03).
-export function removalPlan({ branch, path, slug, checkout }: Parameters<NonNullable<Seams['removalPlan']>>[0], platform: NodeJS.Platform = process.platform): RemovalStep[] {
+export function removalPlan({ branch, path, slug, checkout, tools }: Parameters<NonNullable<Seams['removalPlan']>>[0], platform: NodeJS.Platform = process.platform): RemovalStep[] {
 	// Verified release must succeed before the project's teardown can remove scenario data.
 	// The safe cwd and recovery journal belong to reap, outside the directory wt may unregister.
 	// `checkout: 'keep'`: a session host's checkout adopted by `wf new --here`. wt never made it, and
 	// the host owns its folder and branch, so the plan ends after the teardown.
 	return [
 		...releaseCheckoutSteps(path),
-		...teardown({ slug, worktree: path }),
+		...teardown({ slug, worktree: path, ...(tools ? { tools } : {}) }),
 		...(checkout === 'keep' ? [] : [
 			{ label: 'wt remove', cmd: 'wt', args: ['remove', branch, '--no-delete-branch', '--force', '--foreground', '-y'] },
 			{ label: 'rm -rf worktree', rm: path },

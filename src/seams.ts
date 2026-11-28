@@ -88,8 +88,11 @@ export type Seams = {
 	createWorktree: ((o: { branch: string; base: string; log: string; path: string; repository?: string; setup?: 'project' | 'none'; port?: number }) => Worktree | Promise<Worktree>) | null;
 	/** The project's setup in a checkout wf did not create (`wf new --here`); throws with the log on failure. */
 	setupCheckout: ((o: { path: string; branch: string; port: number; log: string }) => void | Promise<void>) | null;
-	/** `checkout: 'keep'`: release what the round started there but leave the checkout and its registration (a host owns it). */
-	removalPlan: ((o: { branch: string; path: string; slug: string; pid: number; checkout?: 'remove' | 'keep' }) => RemovalStep[] | Promise<RemovalStep[]>) | null;
+	/**
+	 * `checkout: 'keep'`: release what the round started there but leave the checkout and its registration (a host owns it).
+	 * `tools`: another checkout of the repository to run the project's teardown tools from, when `path` is gone (its host removed it).
+	 */
+	removalPlan: ((o: { branch: string; path: string; slug: string; pid: number; checkout?: 'remove' | 'keep'; tools?: string }) => RemovalStep[] | Promise<RemovalStep[]>) | null;
 	reviewUI: ReviewUI | null;
 	reviewInbox: ReviewInbox | null;
 	presentation: NativePresentation | null;
@@ -119,9 +122,12 @@ export const seams: Seams = {
 	// null: the kit's plain git (git-worktree.ts).
 	createWorktree: null,
 	// ({ path, branch, port, log }) → the project's setup in an adopted checkout (`wf new --here`).
-	// null: the kit's (git-worktree.ts setupCheckout), the same steps a created worktree gets.
+	// null: the kit's (git-worktree.ts setupCheckout), the same steps a created worktree gets. Shay's env
+	// plugs no piece: its created worktrees get the same project steps through worktrunk's pre-start
+	// hook (env/hook.ts), which needs a `wt switch --create` that an adopted checkout never has; the
+	// kit's runSetup runs the project's setup list directly (measured in the PR #260 e2e: stack up, DB seeded).
 	setupCheckout: null,
-	// ({ branch, path, slug, pid, checkout }) → the ordered steps `wf reap` runs (reap.ts runs them).
+	// ({ branch, path, slug, pid, checkout, tools }) → the ordered steps `wf reap` runs (reap.ts runs them).
 	// null: the kit's plain git (git-worktree.ts).
 	removalPlan: null,
 	// { available(), annotate({ worktree, file, since }) }
