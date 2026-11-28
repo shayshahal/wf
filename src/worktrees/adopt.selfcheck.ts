@@ -4,16 +4,16 @@
 // binding, the project's setup, worktree creation and the removal plan are fixtures; the rest is the
 // real command.
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { WF_ROOT } from '../paths.ts';
 import { contractPaths } from '../project.ts';
 import type { RemovalStep, SessionWorkspace } from '../seams.ts';
-import { adoptionGap, baseAction, checkoutGone, ownCheckoutGap, protectedBranch, recordHostOwned, sameCheckout, upstreamIsBase } from './adopt.ts';
+import { adoptionGap, baseAction, checkoutGone, firstFile, hostOwnedRecord, ownCheckoutGap, protectedBranch, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout, upstreamIsBase } from './adopt.ts';
 import type { CheckoutFacts } from './adopt.ts';
 import { hostOwnedPlanGap } from './reap.ts';
 import { slugForBranch } from './worktree.ts';
@@ -59,6 +59,54 @@ assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], () => false), true);
 assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [join(tmpdir(), 'gone-1')], () => false), false, 'still registered with Git');
 assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], () => true), false, 'still a checkout on disk');
 assert.equal(checkoutGone(join(tmpdir(), 'gone-1'), [], (p) => !p.endsWith('.git')), true, 'a folder without .git is residue, not a checkout');
+// A reaped record goes only when nothing keeps it (#262 review S2, N1): a registration, a .git, a
+// worktree on its branch (a checkout moved with git worktree move), or a file left in its folder.
+{
+	const gone = { path: join(tmpdir(), 'gone-2'), branch: 'fix/x-2', from: 'chore/host-name' };
+	const none = { exists: () => false, fileIn: () => null };
+	assert.equal(recordKeptBecause(gone, [{ path: tmpdir(), branch: 'dev' }], none), null);
+	assert.match(recordKeptBecause(gone, [{ path: gone.path, branch: null }], none) ?? '', /Git still registers a worktree at/);
+	assert.match(recordKeptBecause(gone, [], { ...none, exists: (p) => p.endsWith('.git') }) ?? '', /is still a checkout \(it has a \.git\)/);
+	assert.match(recordKeptBecause(gone, [{ path: join(tmpdir(), 'moved-2'), branch: 'fix/x-2' }], none) ?? '', /the worktree at .*moved-2 has fix\/x-2 checked out \(the same checkout moved/);
+	assert.match(recordKeptBecause(gone, [{ path: join(tmpdir(), 'moved-2'), branch: 'chore/host-name' }], none) ?? '', /has chore\/host-name checked out/, 'the host\'s original name too');
+	assert.match(recordKeptBecause(gone, [], { ...none, fileIn: () => 'precious.txt' }) ?? '', /still holds precious\.txt/);
+}
+// What `git worktree remove` leaves (folders of skill links) holds no file; a real file is not residue (#262 review N1).
+{
+	const residue = mkdtempSync(join(tmpdir(), 'wf-residue-'));
+	try {
+		assert.equal(firstFile(join(residue, 'missing')), null, 'no folder: nothing left');
+		mkdirSync(join(residue, '.claude', 'skills'), { recursive: true });
+		mkdirSync(join(residue, '.pi'));
+		mkdirSync(join(residue, 'target'));
+		writeFileSync(join(residue, 'target', 'SKILL.md'), 'linked, not left\n');
+		symlinkSync(join(residue, 'target'), join(residue, '.claude', 'skills', 'linked'), 'junction');
+		assert.equal(firstFile(join(residue, '.claude')), null, 'folders and links only; a link is not followed');
+		writeFileSync(join(residue, '.pi', 'precious.txt'), 'x');
+		assert.equal(firstFile(join(residue, '.pi')), join(residue, '.pi', 'precious.txt'));
+	} finally { rmSync(residue, { recursive: true, force: true }); }
+}
+// The sweep never throws: a record it cannot remove is returned with the error's code (#262 review S1).
+{
+	const common = mkdtempSync(join(tmpdir(), 'wf-records-'));
+	try {
+		recordHostOwned(join(common, 'gone-a'), { branch: 'fix/x-a', from: 'chore/a', at: '2026-11-28T00:00:00.000Z', reaped: '2026-11-28T01:00:00.000Z' }, common);
+		const tried = pruneHostOwned(common, [], () => 'EPERM');
+		assert.deepEqual(tried.map(({ record, error }) => [record.branch, error]), [['fix/x-a', 'EPERM']]);
+		// Two records for one branch: the unreaped one, whichever readdir lists first (#262 review N3).
+		const twin = (path: string, at: string, reaped?: string) => recordHostOwned(join(common, path), { branch: 'fix/x-twin', from: 'chore/twin', at, ...(reaped ? { reaped } : {}) }, common);
+		twin('twin-1', '2026-11-28T00:00:00.000Z', '2026-11-28T02:00:00.000Z');
+		twin('twin-2', '2026-11-28T03:00:00.000Z');
+		assert.match(hostOwnedRecord(common, { path: null, branch: 'fix/x-twin' })?.path ?? '', /twin-2$/);
+		twin('twin-1', '2026-11-28T04:00:00.000Z');
+		twin('twin-2', '2026-11-28T03:00:00.000Z', '2026-11-28T05:00:00.000Z');
+		assert.match(hostOwnedRecord(common, { path: null, branch: 'fix/x-twin' })?.path ?? '', /twin-1$/);
+		twin('twin-2', '2026-11-28T03:00:00.000Z');
+		assert.match(hostOwnedRecord(common, { path: null, branch: 'fix/x-twin' })?.path ?? '', /twin-1$/, 'then the newest');
+		twin('twin-2', '2026-11-28T05:00:00.000Z');
+		assert.match(hostOwnedRecord(common, { path: null, branch: 'fix/x-twin' })?.path ?? '', /twin-2$/);
+	} finally { rmSync(common, { recursive: true, force: true }); }
+}
 // A retry after a rename whose next step failed before the state: Git is on the round's branch, the host's name gone.
 assert.equal(verdict(t3(tmpdir()), facts({ current: 'fix/x-1-a' })).kind, 'adopt');
 assert.match(why(verdict(t3(tmpdir()), facts({ current: 'fix/x-1-a', branchExists: () => true }))), /names branch chore\/probe-thing/);
@@ -114,6 +162,26 @@ for (const step of [
 	{ label: 'in-process', run: () => undefined },
 ] as RemovalStep[]) {
 	assert.match(hostOwnedPlanGap([...release, step], checkout) ?? '', new RegExp(`step "${step.label}" .*does not declare what it removes.*must honour checkout: 'keep'`), step.label);
+}
+// Another spelling of the same folder: through a junction, live or gone (#262 review N2: a gone
+// checkout had only its spelling), and in other letter case on Windows.
+{
+	const spelled = mkdtempSync(join(tmpdir(), 'wf-spelling-'));
+	try {
+		const real = join(spelled, 'real');
+		const via = join(spelled, 'via');
+		mkdirSync(join(real, 'live'), { recursive: true });
+		symlinkSync(real, via, 'junction');
+		const removes = (target: string): RemovalStep[] => [...release, { label: 'clear', cmd: 'x', args: [], removes: [target] }];
+		for (const leaf of ['live', 'gone']) {
+			assert.match(hostOwnedPlanGap(removes(real), join(via, leaf)) ?? '', /which removes .*the checkout or a folder that holds it/, `the real parent of a ${leaf} checkout spelled through a junction`);
+			assert.match(hostOwnedPlanGap(removes(via), join(real, leaf)) ?? '', /which removes .*the checkout or a folder that holds it/, `the junction over a ${leaf} checkout's real parent`);
+		}
+		if (process.platform === 'win32') {
+			assert.match(hostOwnedPlanGap(removes(join(real, 'gone')), join(real, 'GONE')) ?? '', /which removes/, 'a gone checkout in other letter case');
+			assert.match(hostOwnedPlanGap(removes(real.toUpperCase()), join(real, 'live')) ?? '', /which removes/, 'a parent in other letter case');
+		}
+	} finally { rmSync(spelled, { recursive: true, force: true }); }
 }
 
 // ── the real command ─────────────────────────────────────────────────────────
@@ -446,9 +514,10 @@ try {
 	git(clone, 'worktree', 'remove', '--force', fresh);
 	// What `git worktree remove` leaves of a JewelryX round: the folders that held its skill links (measured, #261).
 	mkdirSync(join(fresh, '.claude', 'skills'), { recursive: true });
+	symlinkSync(root, join(fresh, '.claude', 'skills', 'linked'), 'junction');
 	const after = cli(clone, ['reap', round], null);
 	assert.equal(after.status, 0, after.out);
-	assert.match(after.stdout, /reaped fix-x-1-adopt already .*the session host has since removed .*Host-owned record .*: removed/);
+	assert.match(after.stdout, /reaped fix-x-1-adopt already .*the session host has since removed .*; host-owned record .*: removed/);
 	assert.equal(after.lines.length, 0, 'nothing released twice');
 	assert.equal(existsSync(freshRecord), false);
 	// Any later reap sweeps reaped records whose checkouts are gone: the custom-base round, reaped, then removed.
@@ -461,6 +530,7 @@ try {
 	assert.equal(existsSync(featureRecord), false);
 	assert.ok(recordOf(taken), 'a record whose round was never reaped stays');
 	assert.deepEqual(readdirSync(hosted).sort(), ['t3-aaaa', 't3-bbbb', 't3-dddd', 't3-hhhh', 't3-iiii', 't3-mmmm', 't3-pppp', 't3-tttt'], 'reap removed nothing, residue included');
+	rmSync(join(fresh, '.claude', 'skills', 'linked'));
 
 	// No checkout of the repository survives (a bare layout whose only checkout was the adopted one):
 	// the teardown runs once, without one, instead of from the gone path for ever (#261).
@@ -484,6 +554,133 @@ try {
 	assert.notEqual(lonelyAgain.status, 0);
 	assert.doesNotMatch(lonelyAgain.out, /run wf reap .* again/, 'no "run it again" loop');
 	assert.equal(lonelyAgain.lines.length, 0);
+
+	// Adopt a fresh host checkout and return it, reaped when asked.
+	const adoptedCheckout = (name: string, hostBranch: string, roundBranch: string, reap = false) => {
+		const path = hostCheckout(name, hostBranch);
+		const result = cli(path, ['new', roundBranch, '--here', '--class', 'A'], t3(path, hostBranch));
+		assert.equal(result.status, 0, result.out);
+		if (reap) assert.equal(cli(path, ['reap', roundBranch], t3(path, roundBranch)).status, 0);
+		return path;
+	};
+
+	// A checkout moved with git worktree move keeps its record through its branch, and a later reap of
+	// the branch finds it there and removes nothing (#262 review S2: the sweep deleted the record, and
+	// the ordinary reap then removed the moved checkout).
+	const movedFrom = adoptedCheckout('t3-mvaa', 'chore/move-me', 'fix/x-16-moved', true);
+	const movedRecord = recordOf(movedFrom)?.file as string;
+	assert.ok(recordOf(movedFrom)?.reaped);
+	const movedTo = join(hosted, 't3-mvbb');
+	git(clone, 'worktree', 'move', movedFrom, movedTo);
+	const unrelated = cli(clone, ['reap', 'no-such-round'], null);
+	assert.doesNotMatch(unrelated.stdout, /t3-mvaa/, unrelated.out);
+	assert.ok(existsSync(movedRecord), 'the sweep keeps the record of a moved checkout');
+	const movedReap = cli(clone, ['reap', 'fix/x-16-moved'], null);
+	refused(movedReap, /nothing removed — .*t3-mvbb is the session host's checkout \(adopted as fix\/x-16-moved by wf new --here; recorded in .*wf-host-owned.*already reaped/);
+	assert.ok(existsSync(join(movedTo, contractPaths)), 'the moved checkout stays');
+	assert.equal(branchOf(movedTo), 'fix/x-16-moved');
+	git(clone, 'worktree', 'remove', '--force', movedTo);
+	assert.match(cli(clone, ['reap', 'no-such-round'], null).stdout, /host-owned record .*: removed — .*t3-mvaa is gone and its round \(fix\/x-16-moved\) was reaped/);
+	assert.equal(existsSync(movedRecord), false, 'once no worktree has its branch, it goes');
+
+	// A folder the host left with a real file in it is not residue: the record stays (#262 review N1).
+	const filled = adoptedCheckout('t3-flaa', 'chore/fill-me', 'fix/x-17-files', true);
+	const filledRecord = recordOf(filled)?.file as string;
+	git(clone, 'worktree', 'remove', '--force', filled);
+	mkdirSync(filled, { recursive: true });
+	writeFileSync(join(filled, 'precious.txt'), 'kept\n');
+	const filledReap = cli(clone, ['reap', 'fix/x-17-files'], null);
+	assert.equal(filledReap.status, 0, filledReap.out);
+	assert.match(filledReap.stdout, /host-owned record .*: kept, marked reaped, while .*t3-flaa still holds .*precious\.txt/);
+	assert.equal(filledReap.lines.length, 0);
+	assert.ok(existsSync(filledRecord));
+	assert.equal(readFileSync(join(filled, 'precious.txt'), 'utf8'), 'kept\n', 'wf deletes no file of it');
+	rmSync(filled, { recursive: true });
+	cli(clone, ['reap', 'no-such-round'], null);
+	assert.equal(existsSync(filledRecord), false);
+
+	// The host deleted the folder but Git still registers it: the orphan reap releases it once and marks
+	// the record reaped, so a repeat runs nothing; git worktree prune then lets the record go.
+	const missing = adoptedCheckout('t3-msaa', 'chore/miss-me', 'fix/x-18-missing');
+	const missingRecord = recordOf(missing)?.file as string;
+	rmSync(missing, { recursive: true, force: true });
+	const missingReap = cli(clone, ['reap', 'fix/x-18-missing'], null);
+	assert.equal(missingReap.status, 0, missingReap.out);
+	assert.ok(missingReap.lines.some((l) => l.dropped === slugForBranch('fix/x-18-missing')), missingReap.out);
+	assert.match(missingReap.stdout, /host-owned record .*: kept, marked reaped, while Git still registers a worktree at/);
+	assert.ok(JSON.parse(readFileSync(missingRecord, 'utf8')).reaped, 'marked reaped');
+	const missingAgain = cli(clone, ['reap', 'fix/x-18-missing'], null);
+	assert.equal(missingAgain.status, 0, missingAgain.out);
+	assert.match(missingAgain.stdout, /reaped fix-x-18-missing already/);
+	assert.equal(missingAgain.lines.length, 0, 'released once');
+	git(clone, 'worktree', 'prune');
+	cli(clone, ['reap', 'no-such-round'], null);
+	assert.equal(existsSync(missingRecord), false);
+
+	// A record another process holds open cannot be removed: every reap and adoption still does its
+	// work, says it once, and the next reap retries (#262 review S1: EPERM failed every reap in the repo).
+	if (process.platform === 'win32') {
+		const heldPath = join(hosted, 't3-held');
+		const heldRecord = recordHostOwned(heldPath, { branch: 'fix/x-19-held', from: 'chore/held', at: '2026-11-28T00:00:00.000Z', reaped: '2026-11-28T01:00:00.000Z' }, common);
+		const holder = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', `$f = [System.IO.File]::Open('${heldRecord}', 'Open', 'Read', 'Read'); 'held'; [Console]::In.ReadLine() | Out-Null; $f.Close()`], { stdio: ['pipe', 'pipe', 'inherit'] });
+		await new Promise<void>((done, fail) => { holder.stdout.on('data', (chunk) => { if (String(chunk).includes('held')) done(); }); holder.on('exit', (code) => fail(new Error(`holder exited ${code}`))); });
+		try {
+			const cannot = /host-owned record could not remove .*[0-9a-f]+\.json: E[A-Z]+; the next reap retries/;
+			const nothing = cli(clone, ['reap', 'no-such-round'], null);
+			assert.equal(nothing.status, 1, nothing.out);
+			assert.match(nothing.stdout, cannot);
+			assert.match(nothing.stderr, /^wf reap: no worktree for "no-such-round"/m);
+			assert.doesNotMatch(nothing.out, /\n\s+at /, 'no stack trace');
+			// An ordinary round's reap still runs (its plan removes its own worktree).
+			const ordinary = join(root, 'ordinary');
+			git(clone, 'worktree', 'add', '-q', '-b', 'fix/x-20-ordinary', ordinary, 'dev');
+			const ordinaryReap = cli(clone, ['reap', 'fix/x-20-ordinary'], null, { ignoresKeep: true });
+			assert.equal(ordinaryReap.status, 0, ordinaryReap.out);
+			assert.match(ordinaryReap.stdout, cannot);
+			assert.equal(existsSync(ordinary), false, 'the ordinary worktree is removed');
+			// An adoption still adopts, and a host-owned reap still ends 0 with the sweep in its finally.
+			const heldAdopt = hostCheckout('t3-hdaa', 'chore/held-adopt');
+			const adoptedWhileHeld = cli(heldAdopt, ['new', 'fix/x-21-held', '--here', '--class', 'A'], t3(heldAdopt, 'chore/held-adopt'));
+			assert.equal(adoptedWhileHeld.status, 0, adoptedWhileHeld.out);
+			assert.match(adoptedWhileHeld.stdout, /wf new --here: host-owned record could not remove .*: E[A-Z]+; the next reap retries/);
+			assert.equal(branchOf(heldAdopt), 'fix/x-21-held');
+			const reapWhileHeld = cli(heldAdopt, ['reap', 'fix/x-21-held'], t3(heldAdopt, 'fix/x-21-held'));
+			assert.equal(reapWhileHeld.status, 0, reapWhileHeld.out);
+			assert.match(reapWhileHeld.stdout, cannot);
+			assert.equal(existsSync(join(heldAdopt, '.wf')), false);
+			assert.ok(existsSync(heldRecord));
+		} finally {
+			holder.stdin.end();
+			await new Promise((done) => holder.on('close', done));
+		}
+		const retried = cli(clone, ['reap', 'no-such-round'], null);
+		assert.match(retried.stdout, /host-owned record .*: removed — .*t3-held is gone/);
+		assert.equal(existsSync(heldRecord), false, 'the next reap retried');
+	}
+
+	// Ignored paths the base turns into the other kind: a file where it adds a folder, a folder where it
+	// adds a file. Git's fast-forward replaces both with exit 0 (measured, #261); each is refused.
+	mkdirSync(join(peer, 'foo'));
+	writeFileSync(join(peer, 'foo', 'inner.txt'), 'base folder\n');
+	writeFileSync(join(peer, 'bar'), 'base file\n');
+	git(peer, 'add', '-A'); git(peer, 'commit', '-qm', 'foo/ and bar'); git(peer, 'push', '-q', 'origin', 'HEAD:dev');
+	writeFileSync(exclude, `${excludeBefore ?? ''}\nfoo\nbar/\n`);
+	if (process.platform === 'win32') spawnSync('git', ['-C', clone, 'config', '--unset', 'core.longpaths']);
+	try {
+		const fileHere = hostCheckout('t3-pfaa', 'chore/file-here');
+		writeFileSync(join(fileHere, 'foo'), 'precious file\n');
+		refused(cli(fileHere, ['new', 'fix/x-22-file', '--here', '--class', 'A'], t3(fileHere, 'chore/file-here')), /adds 1 path\(s\) that exist here as ignored files or folders.*: foo\. Move/);
+		assert.equal(readFileSync(join(fileHere, 'foo'), 'utf8'), 'precious file\n');
+		const folderHere = hostCheckout('t3-pfbb', 'chore/folder-here');
+		mkdirSync(join(folderHere, 'bar'));
+		writeFileSync(join(folderHere, 'bar', 'x.txt'), 'precious folder\n');
+		refused(cli(folderHere, ['new', 'fix/x-23-folder', '--here', '--class', 'A'], t3(folderHere, 'chore/folder-here')), /adds 1 path\(s\) that exist here as ignored files or folders.*: bar\. Move/);
+		assert.equal(readFileSync(join(folderHere, 'bar', 'x.txt'), 'utf8'), 'precious folder\n');
+		// Nothing changed means the shared config too (#262 review N5: core.longpaths was written first).
+		if (process.platform === 'win32') assert.equal(spawnSync('git', ['-C', clone, 'config', '--get', 'core.longpaths']).status, 1, 'core.longpaths not written by a refused adoption');
+	} finally {
+		if (excludeBefore === null) rmSync(exclude, { force: true }); else writeFileSync(exclude, excludeBefore);
+	}
 } finally {
 	rmSync(root, { recursive: true, force: true });
 }

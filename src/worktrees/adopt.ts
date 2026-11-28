@@ -23,8 +23,8 @@
 // directory (`hostOwnedRecord`), outside the checkout and outside `.wf/`. Reap reads that record and
 // never removes a recorded checkout, also after `.wf/` is gone (PR #260 review: a second forced reap
 // from another session took the ordinary path and deleted the T3 worktree). A reap that releases the
-// round marks the record reaped; the record goes once the checkout is verifiably gone (#261: it was
-// never deleted, one file per adoption for ever).
+// round marks the record reaped; the record goes once nothing keeps it (`recordKeptBecause`; #261: it
+// was never deleted, one file per adoption for ever).
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -226,8 +226,9 @@ export function baseStanding(top: string, base: string): BaseStanding {
 
 /**
  * A checkout a session host made and `wf new --here` adopted: reap never removes it. `reaped`: when a
- * reap released its round (archived the record, ran the teardown); the record goes once the checkout is
- * verifiably gone after that (`pruneHostOwned`), and never while the checkout exists.
+ * reap released its round (archived the record, ran the teardown); after that the record goes once
+ * nothing keeps it (`recordKeptBecause`: no registration or `.git` at its path, no worktree on its
+ * branch, nothing but folders and links left in its folder), by `pruneHostOwned`.
  */
 export type HostOwned = { readonly path: string; readonly branch: string; readonly from: string; readonly at: string; readonly reaped?: string };
 /** A record as read back: `file` is where it lives (`<common Git dir>/wf-host-owned/<hash>.json`), null when only the round's state has it. */
@@ -266,46 +267,123 @@ function hostOwnedRecords(common: string): HostOwnedEntry[] {
 	});
 }
 
+/** A worktree Git registers, as `git worktree list` shows it (worktree-registry.ts WorktreeEntry). */
+export type RegisteredTree = { readonly path: string; readonly branch: string | null };
+
+// Several records for one branch (an older reaped one whose checkout Git still registers, and a newer
+// adoption): the unreaped one, then the newest (#262 review N3: readdir's order decided).
+const preferred = (records: HostOwnedEntry[]) => [...records].sort((a, b) => Number(Boolean(a.reaped)) - Number(Boolean(b.reaped)) || (b.at ?? '').localeCompare(a.at ?? ''))[0] ?? null;
+
 /**
  * The host-owned record for a reap target, from the repository's common Git directory: by the
  * checkout's path when the branch still resolves to one, else by the branch (the host removed the
  * checkout and maybe the branch). A record for the branch at a different live path is another
- * checkout's, not this one's.
+ * checkout's, not this one's. `moved`: the registered worktrees, given when the target is no ordinary
+ * round; then a path that matches no record falls back to a record of the branch whose own path Git no
+ * longer registers: the same checkout, moved (`git worktree move`, #262 review S2: the moved checkout
+ * matched nothing, and the ordinary reap removed it).
  */
-export function hostOwnedRecord(common: string, { path, branch }: { path: string | null; branch: string }): HostOwnedEntry | null {
+export function hostOwnedRecord(common: string, { path, branch, moved }: { path: string | null; branch: string; moved?: readonly RegisteredTree[] }): HostOwnedEntry | null {
 	const records = hostOwnedRecords(common);
-	return path !== null
-		? records.find((record) => sameCheckout(record.path, path)) ?? null
-		: records.find((record) => record.branch === branch) ?? null;
+	if (path === null) return preferred(records.filter((record) => record.branch === branch));
+	const here = records.find((record) => sameCheckout(record.path, path));
+	if (here || !moved) return here ?? null;
+	const registered = moved.map((tree) => tree.path);
+	return preferred(records.filter((record) => record.branch === branch && checkoutGone(record.path, registered)));
 }
 
 /**
- * Pure but for the disk: whether a recorded checkout is verifiably gone: no checkout at its path (no
- * folder, or a folder without the `.git` a linked worktree has), and Git no longer registers a worktree
- * there (`registered`: the paths `git worktree list` shows). A folder deleted under a live registration
- * is not gone yet: Git would still call it a worktree. A folder left without `.git` is residue, not a
- * checkout: `git worktree remove` leaves the folders that held the round's skill links (measured
- * 2026-11-28: ~/.t3/worktrees/jeweleryx-team/t3-17e0d1e8-… kept .agents, .claude and .pi after the
- * PR #260 e2e's cleanup), and reap took that for a live checkout whose round was already reaped.
+ * Pure but for the disk: whether there is no checkout at a recorded path any more: no `.git` there (a
+ * linked worktree has one), and Git no longer registers a worktree there (`registered`: the paths `git
+ * worktree list` shows). A folder deleted under a live registration is not gone yet: Git would still
+ * call it a worktree. A folder left without `.git` is not a checkout: reap took the residue `git
+ * worktree remove` leaves (`firstFile`) for a live checkout whose round was already reaped. Reap
+ * releases an orphan by this test; deleting the record asks more (`recordKeptBecause`).
  */
 export function checkoutGone(path: string, registered: readonly string[], exists: (path: string) => boolean = existsSync): boolean {
 	return !exists(join(path, '.git')) && !registered.some((tree) => sameCheckout(tree, path));
 }
 
-/** Forget a host-owned record: its checkout is gone and nothing of the round is left to protect. */
-export function forgetHostOwned(file: string): void {
-	rmSync(file, { force: true });
+/**
+ * The first file under `path` that is neither a folder nor a link, or null when there is none (or no
+ * folder). Links are not followed. A folder it cannot read counts as holding something. `git worktree
+ * remove` leaves the folders that held a round's skill links (measured 2026-11-28:
+ * ~/.t3/worktrees/jeweleryx-team/t3-17e0d1e8-… kept .agents, .claude and .pi after the PR #260 e2e's
+ * cleanup): folders and links only.
+ */
+export function firstFile(path: string): string | null {
+	let names: string[];
+	try { names = readdirSync(path); } catch (error) {
+		// No folder: nothing left. Anything else (not a folder, no access): not verifiably empty.
+		return (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : path;
+	}
+	for (const name of names) {
+		const entry = join(path, name);
+		let stat: ReturnType<typeof lstatSync>;
+		try { stat = lstatSync(entry, { throwIfNoEntry: false }); } catch {
+			// An entry it cannot read is something left: the record stays.
+			return entry;
+		}
+		if (!stat || stat.isSymbolicLink()) continue;
+		const inner = stat.isDirectory() ? firstFile(entry) : entry;
+		if (inner !== null) return inner;
+	}
+	return null;
 }
 
 /**
- * Delete the records whose round was reaped and whose checkout is verifiably gone (#261: the folder grew
- * for ever, one record per adoption). A record whose round was never reaped stays: its stack and
- * database are still out there, and `wf reap <branch>` finds them through it. Returns what it deleted.
+ * Why a reaped record stays, or null when it may go. It stays while Git registers a worktree at its
+ * path, while a `.git` is there, while any registered worktree has its branch (or the host's original
+ * name, `from`) checked out, and while its folder holds anything but folders and links. The branch
+ * covers a checkout moved with `git worktree move`: its new path matches nothing, but its branch still
+ * names it (#262 review S2). Not covered: a checkout both moved and switched to another branch, or
+ * one copied outside Git. `exists`/`fileIn`: the disk, replaceable in pure arms.
  */
-export function pruneHostOwned(common: string, registered: readonly string[]): HostOwnedEntry[] {
-	const done = hostOwnedRecords(common).filter((record) => record.reaped && record.file && checkoutGone(record.path, registered));
-	for (const record of done) forgetHostOwned(record.file!);
-	return done;
+export function recordKeptBecause(record: Pick<HostOwned, 'path' | 'branch' | 'from'>, trees: readonly RegisteredTree[], { exists = existsSync, fileIn = firstFile }: { exists?: (path: string) => boolean; fileIn?: (path: string) => string | null } = {}): string | null {
+	if (trees.some((tree) => sameCheckout(tree.path, record.path))) return `Git still registers a worktree at ${record.path} (git worktree prune forgets it once the folder is gone)`;
+	if (exists(join(record.path, '.git'))) return `${record.path} is still a checkout (it has a .git)`;
+	const holder = trees.find((tree) => tree.branch !== null && (tree.branch === record.branch || tree.branch === record.from));
+	if (holder) return `the worktree at ${holder.path} has ${holder.branch} checked out (the same checkout moved, or one on its branch)`;
+	const left = fileIn(record.path);
+	if (left !== null) return `${record.path} still holds ${left}, not only the folders and links a removed checkout leaves`;
+	return null;
+}
+
+/**
+ * Delete a host-owned record whose round is released and that nothing keeps. Best-effort: returns
+ * null, or why it could not (the error's code). Housekeeping never gates a reap or an adoption (#262
+ * review S1: a record held open by another process made every reap in the repository throw EPERM
+ * before it did anything, and turned a finished reap into an uncaught exception).
+ */
+export function forgetHostOwned(file: string): string | null {
+	try {
+		rmSync(file, { force: true });
+		return null;
+	} catch (error) {
+		// Handled: returned to the caller, which says it once; the next reap or adoption retries.
+		return (error as NodeJS.ErrnoException).code ?? (error instanceof Error ? error.message : String(error));
+	}
+}
+
+/** What a record that could not be removed says. */
+export const forgetFailedLine = (file: string, code: string) => `could not remove ${file}: ${code}; the next reap retries`;
+
+/**
+ * Delete the records whose round was reaped and that nothing keeps (`recordKeptBecause`; #261: the
+ * folder grew for ever, one record per adoption). A record whose round was never reaped stays: its
+ * stack and database are still out there, and `wf reap <branch>` finds them through it. Never throws:
+ * returns each record it tried, with null or the error code of a removal that failed.
+ */
+export function pruneHostOwned(common: string, trees: readonly RegisteredTree[], forget: (file: string) => string | null = forgetHostOwned): { record: HostOwnedEntry; error: string | null }[] {
+	return hostOwnedRecords(common).flatMap((record) => {
+		if (!record.reaped || !record.file) return [];
+		let kept: string | null;
+		try { kept = recordKeptBecause(record, trees); } catch {
+			// A record it cannot judge stays; the sweep goes on with the next one.
+			return [];
+		}
+		return kept === null ? [{ record, error: forget(record.file) }] : [];
+	});
 }
 
 /**
@@ -350,12 +428,15 @@ export async function adoptCheckout({ adoption, base, port, log, recordState }: 
 	if (spawnSync('git', ['-C', path, 'check-ref-format', `refs/heads/${branch}`]).status !== 0 || branch.includes('@{')) throw new Error(`nothing changed — ${branch} is not a valid branch name`);
 	const action = baseAction(baseStanding(path, base), base, git(['branch', '--show-current']).trim() || from);
 	if (action.kind === 'refused') throw new Error(`nothing changed — ${action.why}`);
-	// Windows: same reason as addWorktree (workspace-allocation.ts, BJEW-602): a long tracked path
-	// fails the checkout the fast-forward does.
-	if (process.platform === 'win32') git(['config', 'core.longpaths', 'true']);
 	if (action.kind === 'fast-forward') {
 		const collisions = ignoredCollisions(path, base);
 		if (collisions.length) throw new Error(`nothing changed — ${base} adds ${collisions.length} path(s) that exist here as ignored files or folders, which the fast-forward would overwrite without a word: ${collisions.slice(0, 10).join(', ')}${collisions.length > 10 ? ', …' : ''}. Move or delete them, then rerun`);
+	}
+	// After the last refusal: in a linked worktree this writes the repository's shared .git/config, and
+	// "nothing changed" must hold (#262 review N5). Windows: same reason as addWorktree
+	// (workspace-allocation.ts, BJEW-602): a long tracked path fails the checkout the fast-forward does.
+	if (process.platform === 'win32') git(['config', 'core.longpaths', 'true']);
+	if (action.kind === 'fast-forward') {
 		git(['merge', '--ff-only', '--quiet', base]);
 		console.log(`wf new --here: fast-forwarded this checkout to ${base} (it had no commits of its own)`);
 	}
@@ -363,7 +444,9 @@ export async function adoptCheckout({ adoption, base, port, log, recordState }: 
 	// Before the rename: from here on a reap of either name finds the checkout the host's. The same
 	// moment keeps the record space bounded: reaped records whose checkouts are gone go.
 	const common = commonDir(path);
-	pruneHostOwned(common, listWorktrees(path).map((tree) => tree.path));
+	for (const { record, error } of pruneHostOwned(common, listWorktrees(path))) {
+		if (error) console.log(`wf new --here: host-owned record ${forgetFailedLine(record.file!, error)}`);
+	}
 	recordHostOwned(path, { branch, from, at }, common);
 	const current = git(['branch', '--show-current']).trim();
 	if (current !== branch) {
