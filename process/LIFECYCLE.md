@@ -59,13 +59,20 @@ sequenceDiagram
   and release branches, `main`, `master` and the remote's default branch), as the checkout's branch
   or as `<branch>`; a checkout that is already a round; tracked or untracked changes; a host branch
   name that Git no longer shows; a branch published with an upstream of its own (renaming it would
-  orphan the remote branch and its PR; an upstream that is only the base it was cut from is fine).
+  orphan the remote branch and its PR; an upstream that is only the round's base, `--base` included,
+  or a protected branch is fine). A remote branch that only shares the name, untracked, is not this
+  branch's: wf says so and adopts (the rename leaves it alone, and the own-commits rule below keeps
+  its work out).
 - The base: wf fetches it first. Only a checkout with no commits of its own is adopted, and it is
   fast-forwarded to the base (T3 cut a subagent's checkout from a local base branch months behind
   its remote, 2026-11-28). One with commits the base lacks, ahead or diverged, is refused with the
   commands: `git branch <name>-own-work HEAD && git reset --hard <base>`, then rerun, and
   `git cherry-pick <base>..<name>-own-work` after adoption to carry them into the round. Those
   commits are the agent's work: wf neither rewrites them nor makes them the round's diff unasked.
+  Before the fast-forward wf refuses, naming them, paths the base adds where this checkout has an
+  ignored file or folder: Git's `merge --ff-only` overwrites those with exit 0 (measured
+  2026-11-28, git 2.54: an ignored file's contents, an ignored file replaced by a folder, an ignored
+  folder replaced by a file).
 - The branch: wf renames the host's branch to `<branch>`. Ports, stack hostnames, the database and
   the PR branch derive from the branch name, and so do the project's branch rules. T3 keeps showing
   its old name (`t3_worktree_status`, measured). `.wf/state.json` records both as `adopted`, and
@@ -76,21 +83,61 @@ sequenceDiagram
   as a created round: the project's setup, `wf step classify`, the round folder, the state, the
   clone's `launch.json`. No existing-worktree handoff: the session is already bound.
 - A failure after the rename (setup, classify) leaves the checkout renamed with `adopted` in its
-  state and no round folder yet. Run the same command again: it resumes that adoption.
+  state and no round folder yet. Run the same command again: it resumes that adoption, with the
+  time it began kept in both the state and the record.
 - Plain `wf new` from a host checkout bound to this session is refused while `--here` would adopt
   it (no round, no work of its own): its new worktree could never be this session's. A session
   bound to a wf round (the fallback below) or to a checkout with work of its own cuts new rounds as
-  before, and so do the project root and a terminal.
+  before, and so do the project root and a terminal. To cut one on purpose from such a session (a
+  round for another session, launched on its checkout), add `--new-worktree`.
 - Reap of an adopted round may run in the bound session itself. It stops what the round started,
   runs the project's teardown, archives the round record and removes `.wf/`. The checkout and its
   branch stay: the host made them, its thread may still be bound there, and Git cannot delete a
   branch that is checked out. Remove them through the host (T3: delete the thread's worktree). A
   failed step keeps `.wf/`; run reap again (each step is repeat-safe).
 - No reap removes a recorded host checkout: not a repeat reap after `.wf/` is gone, forced or not,
-  from any session or terminal (it refuses: already reaped), and not a machine's removal plan that
-  ignores `checkout: 'keep'` (refused before any step). If the host removed the checkout first,
-  `wf reap <branch>` still releases the stack, the database and the routes, running the project's
-  tools from a surviving checkout. Reap before the host removes it, so the round record is archived.
+  from any session or terminal (it refuses: already reaped, naming the record), not a reap that
+  recovers a removal journal naming it, not a reap of a checkout moved with `git worktree move`
+  (the record is found by its branch), and not a machine's removal plan that removes it. Each step
+  of a plan declares what it removes on disk (`removes`, seams.ts); reap refuses, before any step,
+  a step that removes the checkout or a folder holding it (compared through junctions and, on
+  Windows, in any letter case, also once the checkout is gone), and a step that declares nothing (a
+  command can remove a checkout by branch or from its working folder, so its name proves nothing).
+  A declaration is trusted: a step that declares `[]` and removes the checkout anyway passes. The
+  guard fails closed on an omission, not on a false declaration.
+- If the host removed the checkout first, `wf reap <branch>` still releases the stack, the
+  database and the routes, once: the project's tools run from a surviving checkout, or without one
+  when none survives. A failed step names its error and keeps the record for the retry. Reap
+  before the host removes it, so the round record is archived.
+- The record (`<common Git dir>/wf-host-owned/<hash>.json`) is marked reaped when a reap releases
+  the round. After that it is deleted, by the reap that finds it so or by any later reap or
+  adoption, only when nothing keeps it: Git registers no worktree at its path, there is no `.git`
+  there, no registered worktree has its branch (or the host's original name) checked out, and its
+  folder holds nothing but folders and links (what `git worktree remove` leaves of the skill
+  links). A checkout moved with `git worktree move` keeps its record through its branch. Not
+  covered: a checkout that was moved and also switched to another branch, or copied outside Git;
+  its record can go while it stands, and a later reap of its new branch would treat it as an
+  ordinary checkout.
+- A plain worktree (no `.wf/`) on the branch of a reaped host record is that record's checkout to
+  wf, as a moved one is: `wf reap <branch>` refuses it and names the record's old path, and the
+  record stays while that worktree holds the branch. Remove such a worktree with
+  `git worktree remove`. An ordinary round (its own `.wf/state.json`, no adoption) and a removal
+  journal's recovery never take a record by branch: they reap as wf's.
+- A record wf cannot delete (another process holds it open) is said once, `could not remove
+  <file>: <code>; the next reap retries`, and left. It never stops a reap or an adoption.
+- A record written by #260 for a round reaped then has no reaped mark, and no sweep deletes it.
+  `wf reap <branch>` for it, once the checkout is gone, runs the release again (repeat-safe) and
+  then deletes it.
+- T3 and the renamed branch (T3's bundle read and a bench round measured, 2026-11-28): T3 deletes
+  a branch only when a worktree it was creating fails before the agent starts, so never a branch
+  wf renamed, and after the rename the old name no longer exists for anything to delete. Its
+  storage cleanup keeps a worktree whose branch differs from the thread's ("repository or branch
+  changed"), records Git's branch for a live thread, and removes worktrees with
+  `git worktree remove` only, never `git branch -D`. Measured: archiving the subagent thread kept
+  its worktree and the round's branch; T3 showed the old name until the thread's next turn, then
+  the round's. `git worktree remove` leaves the folders of the round's skill links; reap treats
+  such a folder (no `.git`, not registered) as removed, and deletes the record only while the
+  folder holds nothing but folders and links.
 - Without delegation (a bare-repository project, where T3 cannot make worktrees), the fallback is
   the existing-worktree launch above. It does not wake its parent.
 
@@ -98,7 +145,8 @@ sequenceDiagram
 
 Create worktrees only with:
 `wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]...`
-(or adopt a session host's own checkout with `--here`, above).
+(or adopt a session host's own checkout with `--here`, or cut one from it on purpose with
+`--new-worktree`, above).
 
 - The default base is `origin/<the project's base branch>`.
 - The command makes the worktree, runs the setup of the project, then runs `wf step classify`.

@@ -58,11 +58,11 @@ export function removalPlan({ branch, path, slug, checkout, tools }: Parameters<
 	// the host owns its folder and branch, so the plan ends after the teardown.
 	return [
 		...releaseCheckoutSteps(path),
-		...teardown({ slug, worktree: path, ...(tools ? { tools } : {}) }),
+		...teardown({ slug, worktree: path, ...(tools !== undefined ? { tools } : {}) }),
 		...(checkout === 'keep' ? [] : [
-			{ label: 'wt remove', cmd: 'wt', args: ['remove', branch, '--no-delete-branch', '--force', '--foreground', '-y'] },
+			{ label: 'wt remove', cmd: 'wt', args: ['remove', branch, '--no-delete-branch', '--force', '--foreground', '-y'], removes: [path] },
 			{ label: 'rm -rf worktree', rm: path },
-			{ label: 'git worktree prune', cmd: 'git', args: ['worktree', 'prune'] },
+			{ label: 'git worktree prune', cmd: 'git', args: ['worktree', 'prune'], removes: [path] },
 		]),
 	];
 }

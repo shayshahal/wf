@@ -32,6 +32,9 @@ the project and the class guidance that it links.
      `delegate_task` with `isolation: "worktree"`), add `--here` and run it from that checkout. It
      makes this checkout the round: it brings a fresh checkout up to the base, renames the branch to
      `<branch>` and runs the project setup. Then run `wf next` there. A refusal names what to fix.
+     Plain `wf new` refuses in such a checkout while it is fresh (no round, no work of its own).
+     To cut a separate worktree from it on purpose (a round another session will run), add
+     `--new-worktree`.
    - To give a round to a subagent from a host that has one, delegate it with its own worktree and
      tell it to start with `wf new <branch> --here`. Where the host cannot (a bare-repository
      project), use `wf new` here and the existing-checkout launch that it prints.

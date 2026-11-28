@@ -21,12 +21,13 @@ import { mergedImplementationGap } from '../round/delivered-round.ts';
 import type { State } from '../round/state.ts';
 import type { RemovalStep } from '../seams.ts';
 import { listWorktrees, removalPlan, resolveWorktree, slugForBranch } from './worktree.ts';
+import { worktreePathKey } from './worktree-registry.ts';
 import { readWorkspaceCleanup, runWorkspaceCleanup } from './workspace-cleanup.ts';
 import { reapWorkspaceGap } from './session-workspace.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { runRemovalStep } from './removal.ts';
-import { hostOwnedRecord, recordHostOwned, sameCheckout } from './adopt.ts';
-import type { HostOwned } from './adopt.ts';
+import { checkoutGone, forgetFailedLine, forgetHostOwned, hostOwnedRecord, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout } from './adopt.ts';
+import type { HostOwnedEntry } from './adopt.ts';
 
 // Pure: the uncommitted round paperwork in `git status --porcelain --untracked-files=all` output.
 // The root REVIEW.md is written after deliver commits the round folder, so it is uncommitted on
@@ -193,12 +194,23 @@ export async function runReap(argv: string[]) {
 	// not, from any session: its record lives in the common Git directory and outlives `.wf/` (PR #260
 	// review: a second forced reap from the parent took the ordinary path and deleted the T3 worktree).
 	const adoptedHere = resolved && !recovering ? adoptedRecord(resolved) : null;
-	const owned = hostOwnedRecord(common, { path: resolved, branch }) ?? (resolved && adoptedHere ? { path: resolved, ...adoptedHere } : null);
+	// A checkout moved with `git worktree move` matches its record by branch (#262 review S2). Not an
+	// ordinary round's checkout (its own state, no adoption) and not a journal's recovery: those are wf's.
+	const ordinary = resolved !== null && !adoptedHere && existsSync(join(resolved, '.wf', 'state.json'));
+	const owned = hostOwnedRecord(common, { path: resolved, branch, moved: recovering || ordinary ? undefined : trees }) ?? (resolved && adoptedHere ? { path: resolved, ...adoptedHere, file: null } : null);
 	if (owned) {
-		process.exitCode = await reapHostOwned({ branch, path: resolved ?? owned.path, owned, recovering, trees, lock: `${journal}.lock` });
+		try {
+			process.exitCode = await reapHostOwned({ branch, path: resolved ?? owned.path, owned, recovering, journal, common, trees, lock: `${journal}.lock` });
+		} finally { sweepHostOwned(common, trees); }
 		return;
 	}
-	if (resolved === null) throw unresolved;
+	sweepHostOwned(common, trees);
+	if (resolved === null) {
+		// Nothing of that name to reap: said once, without a stack trace (#261: a finished orphan reap's repeat lands here).
+		console.error(`wf reap: ${unresolved instanceof Error ? unresolved.message : String(unresolved)}`);
+		process.exitCode = 1;
+		return;
+	}
 	const path = resolved;
 	// A shell cd/force flag cannot free a native chat's workspace. Check the resolved recovery
 	// path too, before even constructing teardown steps or acquiring/reclaiming a cleanup lock.
@@ -269,29 +281,62 @@ function adoptedRecord(path: string): State['adopted'] | null {
 	}
 }
 
-/**
- * Pure: why a plan for a host-owned checkout cannot run, or null. Every machine's plan is asked for
- * `checkout: 'keep'`, but the seam is a team's to plug (PR #260 review): a plan that still removes the
- * checkout, unregisters a worktree or prunes registrations is refused before any step runs.
- */
-export function hostOwnedPlanGap(steps: readonly RemovalStep[], path: string): string | null {
-	const spell = (p: string) => {
-		const plain = resolve(p).replace(/\\/g, '/').replace(/\/+$/, '');
-		return process.platform === 'win32' ? plain.toLowerCase() : plain;
-	};
-	// The checkout, anything inside it, or a folder that holds it.
-	const touches = (target: string) => {
-		const [a, b] = [spell(target), spell(path)];
-		return a === b || b.startsWith(`${a}/`) || a.startsWith(`${b}/`);
-	};
-	const bad = steps.find((step) => (step.rm !== undefined && touches(step.rm))
-		|| step.cmd === 'wt'
-		|| (step.cmd === 'git' && step.args?.includes('worktree') && step.args.some((arg) => arg === 'remove' || arg === 'prune')));
-	if (!bad) return null;
-	return `the removal plan for ${path} has step "${bad.label}" (${bad.rm !== undefined ? `rm -rf ${bad.rm}` : `${bad.cmd} ${bad.args?.join(' ') ?? ''}`}), but this checkout belongs to the session host; this machine's removalPlan must honour checkout: 'keep'`;
+// Delete the host-owned records whose round was reaped and that nothing keeps, and say so. Best-effort:
+// a record that cannot be removed is said and left for the next reap (#262 review S1).
+function sweepHostOwned(common: string, trees: ReturnType<typeof listWorktrees>) {
+	for (const { record, error } of pruneHostOwned(common, trees)) {
+		console.log(error ? `host-owned record ${forgetFailedLine(record.file!, error)}` : `host-owned record ${record.file}: removed — ${record.path} is gone and its round (${record.branch}) was reaped`);
+	}
 }
 
-const hostOwnedLine = (path: string, branch: string) => `${path} is the session host's checkout (adopted as ${branch} by wf new --here); it is not wf's to remove: remove it from the host (T3: the thread's worktree) once no session needs it`;
+// Forget a released record that nothing keeps, best-effort; what to say about it.
+function forgetRecord(owned: HostOwnedEntry, file: string | null, trees: ReturnType<typeof listWorktrees>): string {
+	if (file === null) return 'host-owned record (none): only the round\'s state had it';
+	const kept = recordKeptBecause(owned, trees);
+	if (kept) return `host-owned record ${file}: kept, marked reaped, while ${kept}; the next reap or adoption removes it after that`;
+	const error = forgetHostOwned(file);
+	return error ? `host-owned record ${forgetFailedLine(file, error)}` : `host-owned record ${file}: removed — nothing of the round is left to protect`;
+}
+
+// A path as spelled (resolved against reap's cwd, `/`, lower case on Windows) and as the file system
+// names it, through its nearest existing folder (worktreePathKey): a junction or a short name is the
+// same folder, also once the checkout itself is gone (#262 review N2: a gone checkout had only its
+// spelling, so a declaration through a junction passed).
+function spellings(p: string): string[] {
+	const fold = (s: string) => (process.platform === 'win32' ? s.toLowerCase() : s);
+	const plain = fold(resolve(p).replace(/\\/g, '/').replace(/\/+$/, ''));
+	try { return [...new Set([plain, worktreePathKey(p)])]; } catch {
+		// No existing ancestor at all (a missing drive): the spelling is all there is to judge.
+		return [plain];
+	}
+}
+
+/**
+ * Pure but for resolving paths: why a plan for a host-owned checkout cannot run, or null. Every
+ * machine's plan is asked for `checkout: 'keep'`, but the seam is a team's to plug (PR #260 review).
+ * Each step is judged by what it removes, not by its command's name (#261: `wt.exe`, `rmdir`, a
+ * path-qualified `wt` got past the name list): its `rm`, and the paths it declares in `removes`
+ * (seams.ts RemovalStep). A step that removes the checkout or a folder holding it is refused, and so is
+ * a step that does not declare: a command can remove a checkout by its branch (`wt remove <branch>`),
+ * from its working folder (`wt remove`, `rm -rf .`) or prune every registration, and an in-process
+ * step shows nothing at all, so no reading of its arguments can clear it. Removing something inside
+ * the checkout is the round's own (JewelryX's saved logins in .verify/auth) and passes.
+ */
+export function hostOwnedPlanGap(steps: readonly RemovalStep[], path: string): string | null {
+	const checkout = spellings(path);
+	const holds = (target: string) => spellings(target).some((a) => checkout.some((b) => a === b || b.startsWith(`${a}/`)));
+	for (const step of steps) {
+		const shown = step.rm !== undefined ? `rm -rf ${step.rm}` : step.cmd !== undefined ? `${step.cmd} ${step.args.join(' ')}` : 'in-process';
+		if (step.rm === undefined && step.removes === undefined) {
+			return `the removal plan for ${path} has step "${step.label}" (${shown}), which does not declare what it removes (removes: [...]); this checkout belongs to the session host, so every step must say it leaves it: this machine's removalPlan must honour checkout: 'keep' and declare each step's removals`;
+		}
+		const hit = [...(step.rm !== undefined ? [step.rm] : []), ...(step.removes ?? [])].find(holds);
+		if (hit !== undefined) return `the removal plan for ${path} has step "${step.label}" (${shown}), which removes ${hit}: the checkout or a folder that holds it, and this checkout belongs to the session host; this machine's removalPlan must honour checkout: 'keep'`;
+	}
+	return null;
+}
+
+const hostOwnedLine = (path: string, branch: string, file: string | null) => `${path} is the session host's checkout (adopted as ${branch} by wf new --here; ${file ? `recorded in ${file}` : 'recorded in its .wf/state.json'}); it is not wf's to remove: remove it from the host (T3: the thread's worktree) once no session needs it`;
 
 /**
  * Reap whatever kind of host-owned target `wf reap` named: a live adopted round (`reapAdopted`), a
@@ -299,20 +344,31 @@ const hostOwnedLine = (path: string, branch: string) => `${path} is the session 
  * checkout the host already removed (`reapOrphan`: release the stack and the project's resources,
  * which otherwise leak — PR #260 review). Never removes the checkout. Returns the exit code.
  */
-async function reapHostOwned({ branch, path, owned, recovering, trees, lock }: { branch: string; path: string; owned: HostOwned; recovering: boolean; trees: ReturnType<typeof listWorktrees>; lock: string }): Promise<number> {
+async function reapHostOwned({ branch, path, owned, recovering, journal, common, trees, lock }: { branch: string; path: string; owned: HostOwnedEntry; recovering: boolean; journal: string; common: string; trees: ReturnType<typeof listWorktrees>; lock: string }): Promise<number> {
 	if (recovering) {
-		console.error(`wf reap: nothing removed — a removal journal for ${branch} names ${path}, but ${hostOwnedLine(path, owned.branch)}. Remove the journal in the repository's Git directory (wf-reap-*.json) once you have checked it`);
+		console.error(`wf reap: nothing removed — the removal journal ${journal} for ${branch} names ${path}, but ${hostOwnedLine(path, owned.branch, owned.file)}. Remove that journal once you have checked it`);
 		return 1;
 	}
 	const slug = slugForBranch(owned.branch);
-	if (!existsSync(path)) {
+	// Gone: no folder, or only the residue `git worktree remove` leaves (folders of skill links, no .git).
+	if (!existsSync(path) || checkoutGone(path, trees.map((tree) => tree.path))) {
+		if (owned.reaped) {
+			// Released already, by the reap that archived the round: nothing of the round is left to free.
+			console.log(`reaped ${slug} already (${owned.reaped}); the session host has since removed ${path}; ${forgetRecord(owned, owned.file, trees)}`);
+			return 0;
+		}
 		// The project's teardown runs its tools (a database drop) from a checkout: the gone one's cannot.
-		const tools = trees.find((tree) => !tree.bare && existsSync(tree.path) && !sameCheckout(tree.path, path))?.path;
-		return reapOrphan({ branch: owned.branch, path, slug, tools, force: reapRuns(process.env, null), lock });
+		// None left at all (a bare layout whose only checkout was this one): null, and the project runs
+		// them without one (#261: they ran from the gone path and reap said "run it again" for ever).
+		const tools = trees.find((tree) => !tree.bare && existsSync(tree.path) && !sameCheckout(tree.path, path))?.path ?? null;
+		return reapOrphan({ branch: owned.branch, path, slug, tools, owned, common, trees, force: reapRuns(process.env, null), lock });
 	}
 	const state = readState(path);
 	if (!state) {
-		console.error(`wf reap: nothing removed — ${hostOwnedLine(path, owned.branch)}. Its round was already reaped (no .wf/state.json)`);
+		// A plain worktree on a reaped host branch is found through that branch (#262 re-review N-a): the
+		// record names the host's old path, and this worktree keeps it while it holds the branch.
+		const elsewhere = sameCheckout(owned.path, path) ? '' : `; the record names ${owned.path}, and this worktree keeps it while it has ${owned.branch} checked out: remove this worktree with git worktree remove if it is not a host's`;
+		console.error(`wf reap: nothing removed — ${hostOwnedLine(path, owned.branch, owned.file)}. Its round was already reaped${owned.reaped ? ` (${owned.reaped})` : ''} (no .wf/state.json); the record goes by itself once the host has removed the checkout${elsewhere}`);
 		return 1;
 	}
 	const mergedGap = mergedImplementationGap(path, state);
@@ -341,7 +397,7 @@ const ARCHIVED = 'reap-archived';
  * it (`git branch -D` refuses). Each step is repeat-safe and `.wf/` goes last, so a failed reap is
  * retried by running it again. Returns the exit code.
  */
-export async function reapAdopted({ branch, path, slug, state, owned, force, lock }: { branch: string; path: string; slug: string; state: State; owned: HostOwned; force: boolean; lock: string }): Promise<number> {
+export async function reapAdopted({ branch, path, slug, state, owned, force, lock }: { branch: string; path: string; slug: string; state: State; owned: HostOwnedEntry; force: boolean; lock: string }): Promise<number> {
 	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep' });
 	const planGap = hostOwnedPlanGap(steps, path);
 	if (planGap) { console.error(`wf reap: nothing removed — ${planGap}`); return 1; }
@@ -356,8 +412,13 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 	if (held.kind === 'refused') { console.error(`wf reap: ${held.why}`); return 1; }
 	try {
 		// Before `.wf/` goes, the record that outlives it (a round adopted before the record existed has
-		// only state.adopted): from then on no reap removes this checkout.
-		recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at });
+		// only state.adopted): from then on no reap removes this checkout. A checkout moved since its
+		// adoption gets its record at the new path, and the old one goes (best-effort).
+		const file = recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at });
+		if (owned.file !== null && owned.file !== file) {
+			const error = forgetHostOwned(owned.file);
+			console.log(error ? `host-owned record ${forgetFailedLine(owned.file, error)}` : `host-owned record ${owned.file}: moved to ${file} — the checkout moved to ${path}`);
+		}
 		const marker = join(path, '.wf', ARCHIVED);
 		let kept: ReturnType<typeof keepRoundPaperwork> | null = null;
 		if (!existsSync(marker)) {
@@ -374,6 +435,8 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 			}
 		}
 		writeCloneLaunch(slug, null);
+		// Released: the record says so, and goes by itself once the host has removed the checkout (#261).
+		recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at, reaped: new Date().toISOString() });
 		rmSync(join(path, '.wf'), { recursive: true, force: true });
 		console.log('launch.json entries: ok');
 		console.log(`round record ${join(path, '.wf')}: removed — this checkout is no longer a round`);
@@ -386,15 +449,18 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 /**
  * An adopted round whose checkout the host removed before wf reaped it: its stack, database and
  * routes are still there. Run the plan for the gone path (process sweeps by path find the strays or
- * nothing), with the project's tools taken from a surviving checkout. `.wf/` went with the checkout,
- * so nothing is archived and no friction line is written. Repeat-safe like every teardown step.
+ * nothing), with the project's tools taken from a surviving checkout, or none (`tools` null). `.wf/`
+ * went with the checkout, so nothing is archived and no friction line is written. Once every step is
+ * done the record is marked reaped, so a repeat finds nothing to do, and deleted unless something
+ * still keeps it (`recordKeptBecause`: a registration Git has not pruned, a file left in the folder).
+ * A failed step keeps the record and names the step and its error.
  */
-async function reapOrphan({ branch, path, slug, tools, force, lock }: { branch: string; path: string; slug: string; tools: string | undefined; force: boolean; lock: string }): Promise<number> {
-	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep', ...(tools ? { tools } : {}) });
+async function reapOrphan({ branch, path, slug, tools, owned, common, trees, force, lock }: { branch: string; path: string; slug: string; tools: string | null; owned: HostOwnedEntry; common: string; trees: ReturnType<typeof listWorktrees>; force: boolean; lock: string }): Promise<number> {
+	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep', tools });
 	const planGap = hostOwnedPlanGap(steps, path);
 	if (planGap) { console.error(`wf reap: nothing removed — ${planGap}`); return 1; }
 	if (!force) {
-		console.log(`the session host already removed ${path} (adopted as ${branch}); its stack and the project's resources remain`);
+		console.log(`the session host already removed ${path} (adopted as ${branch}); its stack and the project's resources remain${tools ? '' : '; no checkout of this repository survives, so the project\'s tools would run without one'}`);
 		for (const step of steps) console.log(`would: ${step.rm ? `rm -rf ${step.rm}` : step.run ? step.label : `${step.cmd} ${step.args!.join(' ')}`}`);
 		console.log(`would: take ${slug}'s entries out of the clone's .claude/launch.json`);
 		console.log('(dry run: WF_FORCE_REAP=1 wf reap releases them)');
@@ -407,13 +473,20 @@ async function reapOrphan({ branch, path, slug, tools, force, lock }: { branch: 
 			const outcome = await runRemovalStep(step);
 			console.log(outcome.say);
 			if (!outcome.ok) {
-				console.error(`wf reap: incomplete at "${step.label}"; every step is repeat-safe: run wf reap ${branch} again`);
+				console.error(`wf reap: incomplete at "${step.label}" — ${outcome.say}${tools ? ` (the project's tools ran from ${tools})` : ' (no checkout of this repository survives: the project\'s tools ran without one)'}. Clear that cause, then run wf reap ${branch} again: the steps are repeat-safe, and the record ${owned.file ?? '(none)'} stays until they all succeed`);
 				return 1;
 			}
 		}
 		writeCloneLaunch(slug, null);
 		console.log('launch.json entries: ok');
-		console.log(`reaped ${slug}: checkout ${path}: already removed by the session host; its stack and the project's resources are released${tools ? ` (the project's tools ran from ${tools})` : ''}. The round record went with the checkout: nothing archived`);
+		const file = recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at, reaped: new Date().toISOString() }, common);
+		// A record found by its branch at an older path (a checkout moved, then removed) is replaced by this one.
+		if (owned.file !== null && owned.file !== file) {
+			const error = forgetHostOwned(owned.file);
+			if (error) console.log(`host-owned record ${forgetFailedLine(owned.file, error)}`);
+		}
+		console.log(`reaped ${slug}: checkout ${path}: already removed by the session host; its stack and the project's resources are released${tools ? ` (the project's tools ran from ${tools})` : ' (no checkout of this repository survives: the project\'s tools ran without one)'}. The round record went with the checkout: nothing archived`);
+		console.log(forgetRecord({ ...owned, path }, file, trees));
 		return 0;
 	} finally { held.release(); }
 }

@@ -24,7 +24,10 @@ Use the worktree of the round as the command cwd and as the session workspace. `
 binding rules for start, resume and cleanup.
 - If the host gave this session a checkout of its own (a subagent's worktree), make that checkout
   the round with `wf new <branch> --here`. Do not cut a second worktree beside it: this session can
-  never be bound to that one.
+  never be bound to that one. Plain `wf new` refuses while it is fresh (no round, no work of its
+  own); `--new-worktree` cuts one on purpose, for a round another session will run. If the host
+  removes that checkout before the reap, `wf reap <branch>` still releases the round's stack and
+  database. Reap never removes the checkout.
 - Keep the entry that created the worktree. `wf status --inspect` and the entry refusals name it.
 - A different harness can use the same entry.
 - A different machine configuration is not automatically interchangeable.

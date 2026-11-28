@@ -6,6 +6,7 @@
 //         6-8 s, restoring a cached mongodump ~11 s (measured 2026-09-24), and a snapshot needs a
 //         key that knows which project files decide the data.
 import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { appendFileSync, closeSync, existsSync, openSync, readdirSync, rmSync } from 'node:fs';
 import type { SpawnSyncOptions } from 'node:child_process';
@@ -62,9 +63,21 @@ export function clearUploads(worktree: string): number {
 	return entries.length;
 }
 
-// Drops `database` through the worktree's python. A missing database is not an error (MongoDB).
-export function dropDatabase({ worktree, database, mongoUrl, log, exec = run }: { worktree: string; database: string; mongoUrl: string; log?: string; exec?: Run }): void {
-	exec('drop', 'uv', ['run', '--quiet', '--directory', join(worktree, 'packages', 'backend'), 'python', '-c', 'import sys; from pymongo import MongoClient; MongoClient(sys.argv[1]).drop_database(sys.argv[2])', mongoUrl, database], {}, log);
+// The python that reaches MongoDB: the worktree's backend environment (pymongo is the backend's), or,
+// with no checkout of the repository left (null: an adopted round whose host removed the only one,
+// #261), uv's own throwaway environment with pymongo, run from the home folder: a gone checkout is no
+// working directory. Before #261 that drop ran `uv --directory <gone checkout>` and failed on every
+// retry, so reap said "run it again" for ever.
+export function backendPython(worktree: string | null): { args: string[]; cwd?: string } {
+	return worktree === null
+		? { args: ['run', '--quiet', '--no-project', '--with', 'pymongo', 'python'], cwd: homedir() }
+		: { args: ['run', '--quiet', '--directory', join(worktree, 'packages', 'backend'), 'python'] };
+}
+
+// Drops `database` through the worktree's python (or none: backendPython). A missing database is not an error (MongoDB).
+export function dropDatabase({ worktree, database, mongoUrl, log, exec = run }: { worktree: string | null; database: string; mongoUrl: string; log?: string; exec?: Run }): void {
+	const python = backendPython(worktree);
+	exec('drop', 'uv', [...python.args, '-c', 'import sys; from pymongo import MongoClient; MongoClient(sys.argv[1]).drop_database(sys.argv[2])', mongoUrl, database], python.cwd ? { cwd: python.cwd } : {}, log);
 }
 
 // Pure: the databases a pytest run left behind. The backend names each run's database
@@ -82,14 +95,16 @@ const running = (pid: number) => {
 	try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException).code === 'EPERM'; }
 };
 
-// Drops every stranded test database, through the worktree's python. Only in a MongoDB on this
-// machine: a pid says nothing about a run on another machine that shares a MongoDB.
-export function dropStrandedTestDatabases({ worktree, mongoUrl }: { worktree: string; mongoUrl: string }): void {
+// Drops every stranded test database, through the worktree's python (or none: backendPython). Only in
+// a MongoDB on this machine: a pid says nothing about a run on another machine that shares a MongoDB.
+export function dropStrandedTestDatabases({ worktree, mongoUrl }: { worktree: string | null; mongoUrl: string }): void {
 	if (!['127.0.0.1', 'localhost', '[::1]'].includes(new URL(mongoUrl).hostname)) return;
-	const python = (code: string, args: string[]) => ['run', '--quiet', '--directory', join(worktree, 'packages', 'backend'), 'python', '-c', `import sys; from pymongo import MongoClient; c = MongoClient(sys.argv[1]); ${code}`, mongoUrl, ...args];
-	const list = spawnSync('uv', python('print("\\n".join(c.list_database_names()))', []), { encoding: 'utf8' });
+	const backend = backendPython(worktree);
+	const where = backend.cwd ? { cwd: backend.cwd } : {};
+	const python = (code: string, args: string[]) => [...backend.args, '-c', `import sys; from pymongo import MongoClient; c = MongoClient(sys.argv[1]); ${code}`, mongoUrl, ...args];
+	const list = spawnSync('uv', python('print("\\n".join(c.list_database_names()))', []), { encoding: 'utf8', ...where });
 	if (list.status !== 0) throw new Error(`worktree db: listing databases failed (exit ${list.status})`);
 	const stranded = strandedTestDatabases(list.stdout.split(/\r?\n/).filter(Boolean), running);
-	if (stranded.length) run('drop stranded test databases', 'uv', python('[c.drop_database(d) for d in sys.argv[2:]]', stranded));
+	if (stranded.length) run('drop stranded test databases', 'uv', python('[c.drop_database(d) for d in sys.argv[2:]]', stranded), where);
 	console.log(`worktree db: ${stranded.length} stranded test database(s) dropped${stranded.length ? `: ${stranded.join(', ')}` : ''}`);
 }

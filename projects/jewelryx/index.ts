@@ -112,6 +112,7 @@ export function stackUrls({ slug, port }: Stack): Origins {
 //   database.up({ worktree, slug, port }) start it (awaited before the seed)
 //   database.seedUrl({ slug, port }) where the seeder writes, when not database.url
 //   database.teardown({ slug, worktree }) the steps that remove it, run while the worktree exists
+//                                 (worktree null: no checkout of the repository is left to run them from)
 //   names(slug)                   the browser origins { b2b, admin, api }, when the machine names them
 //   servers(slug)                 { origins, wrap } for the dev servers (dev.ts), when not direct
 //   teardown({ slug, worktree })  steps after the database's
@@ -121,13 +122,13 @@ export type Machine = {
 		url: (o: { slug: string; port?: Port }) => string;
 		up: (o: { worktree: string; log?: string } & Stack) => Promise<void>;
 		seedUrl?: (o: Stack) => string;
-		teardown: (o: { slug: string; worktree: string }) => RemovalStep[];
+		teardown: (o: { slug: string; worktree: string | null }) => RemovalStep[];
 	};
 	/** Prepare shared infrastructure outside the owned server tree. */
 	prepareServe?: () => void;
 	names?: (slug: string) => Origins;
 	servers?: (slug: string) => { origins: Origins; wrap: Wrap } | null;
-	teardown: (o: { slug: string; worktree: string }) => RemovalStep[];
+	teardown: (o: { slug: string; worktree: string | null }) => RemovalStep[];
 };
 // The kit's own (KIT): a person's machine with one MongoDB and their clone of JewelryX (kit and env
 // plan, step 3).
@@ -158,9 +159,10 @@ const KIT: Machine = {
 		},
 		// Then whatever test databases killed pytest runs left, any worktree's (db.ts): a reap is the
 		// one moment wf already cleans the MongoDB, and nothing else ever drops them.
+		// A database is nothing on disk: `removes: []` (seams.ts RemovalStep).
 		teardown: ({ slug, worktree }) => [
-			{ label: 'drop database', run: () => dropDatabase({ worktree, database: worktreeDatabase(slug), mongoUrl: KIT.database.url({ slug }) }) },
-			{ label: 'drop stranded test databases', run: () => dropStrandedTestDatabases({ worktree, mongoUrl: KIT.database.url({ slug }) }) },
+			{ label: 'drop database', removes: [], run: () => dropDatabase({ worktree, database: worktreeDatabase(slug), mongoUrl: KIT.database.url({ slug }) }) },
+			{ label: 'drop stranded test databases', removes: [], run: () => dropStrandedTestDatabases({ worktree, mongoUrl: KIT.database.url({ slug }) }) },
 		],
 	},
 	teardown: () => [],
@@ -278,7 +280,7 @@ export async function setupWorkspaceResources(context: import('../../src/worktre
 /** Neutral cleanup drops only this allocated workspace database, never globally stranded test databases. */
 export function workspaceResourceTeardown({ worktree, slug, log }: import('../../src/worktrees/workspace-project.ts').WorkspaceProjectContext): RemovalStep[] {
 	const mongoUrl = machine().database.url({ slug });
-	return [{ label: 'drop workspace database', run: () => dropDatabase({ worktree, database: worktreeDatabase(slug), mongoUrl, log }) }];
+	return [{ label: 'drop workspace database', removes: [], run: () => dropDatabase({ worktree, database: worktreeDatabase(slug), mongoUrl, log }) }];
 }
 
 export { createJewelryxWorkspaceProject } from './workspace-resources.ts';
@@ -307,8 +309,9 @@ export const stopCheckoutStack = (worktree: string): string | null => stopCjxSta
 // Each step tolerates "already gone". `worktree` is there only when the steps run before the folder
 // goes (the kit's removal plan); Shay's run after it (wt's post-remove hook). `tools`: another
 // checkout to run the database drop from when `worktree` is gone (an adopted round whose session host
-// removed the checkout first, PR #260 review); the browsers are only ever `worktree`'s own.
-export function teardown({ slug, worktree, tools = worktree }: { slug: string; worktree: string; tools?: string }): RemovalStep[] {
+// removed the checkout first, PR #260 review), or null when no checkout of the repository is left: the
+// drop then runs without one (db.ts backendPython, #261). The browsers are only ever `worktree`'s own.
+export function teardown({ slug, worktree, tools = worktree }: { slug: string; worktree: string; tools?: string | null }): RemovalStep[] {
 	const m = machine();
 	// Browsers first: they hold the folder itself, so a database drop that needs the worktree still
 	// runs while nothing is parked in it.

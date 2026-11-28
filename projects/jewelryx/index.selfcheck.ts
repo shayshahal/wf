@@ -69,6 +69,10 @@ check('a component is not a page', pageOf('packages/frontend/b2b/src/lib/x.svelt
 // that step and read red on main until 2026-10-25.
 const down = teardown({ slug: 'fix-bjew-1', worktree: 'C:/wt/fix-bjew-1' });
 check('with no machine plugged in, a teardown closes this checkout\'s browsers, then drops the worktree\'s database and stranded test databases, in-process', down.map((s) => s.label).join() === "close this checkout's browsers,drop database,drop stranded test databases" && down.every((s) => typeof s.run === 'function' && !s.cmd), down.map((s) => s.label).join());
+// Each step says what it removes on disk (seams.ts RemovalStep), so reap can release a host's checkout
+// with it (#261): the saved logins inside the checkout, and nothing else.
+check('every teardown step declares its removals: the browsers step its saved logins, the database steps nothing on disk', JSON.stringify(down.map((s) => s.removes)) === JSON.stringify([[join('C:/wt/fix-bjew-1', '.verify', 'auth')], [], []]), JSON.stringify(down.map((s) => s.removes)));
+check('a teardown with no checkout left (tools null) still has every step', teardown({ slug: 'fix-bjew-1', worktree: 'C:/gone/t3-x', tools: null }).map((s) => s.label).join() === down.map((s) => s.label).join());
 // The backend's names (tests/support/database.py): <name>_test_<pid>_<8 hex>[_<suffix>]; pid 7 is running.
 const stranded = strandedTestDatabases(['jewelryx', 'jewelryx_fix-bjew-1', 'jewelryx_test_9304_2cb586fe', 'jewelryx_bench-suites_test_15260_b50c2d2b', 'jewelryx_test_9304_2cb586fe_fx', 'jewelryx_test_7_71d9a288', 'jewelryx-test', 'jewelryx_fix-test_1'], (pid) => pid === 7);
 check('stranded: a dead run\'s database and its suffixed one; not a running run\'s, a worktree\'s or one named by hand', stranded.join() === 'jewelryx_test_9304_2cb586fe,jewelryx_bench-suites_test_15260_b50c2d2b,jewelryx_test_9304_2cb586fe_fx', stranded.join());
