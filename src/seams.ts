@@ -20,6 +20,8 @@ import type { QuestionReply } from './round/state.ts';
 // checkout a session host owns (`wf new --here`) is released only by a plan whose every step
 // declares its removals and none of them is the checkout, inside it or a folder that holds it
 // (reap.ts hostOwnedPlanGap): a plan written before the declaration existed is refused, not trusted.
+// A declaration itself is trusted: a step that declares `[]` and removes the checkout anyway passes.
+// The guard fails closed on an omission, not on a false declaration (PR #262 review).
 export type RemovalStep = { label: string; removes?: readonly string[] } & (
 	| { cmd: string; args: string[]; env?: Record<string, string>; rm?: never; run?: never }
 	| { rm: string; cmd?: never; args?: never; env?: never; run?: never }

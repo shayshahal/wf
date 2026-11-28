@@ -448,8 +448,9 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
  * routes are still there. Run the plan for the gone path (process sweeps by path find the strays or
  * nothing), with the project's tools taken from a surviving checkout, or none (`tools` null). `.wf/`
  * went with the checkout, so nothing is archived and no friction line is written. Once every step is
- * done the record is marked reaped and, the checkout being verifiably gone, deleted: a repeat finds
- * nothing to do. A failed step keeps the record and names the step and its error.
+ * done the record is marked reaped, so a repeat finds nothing to do, and deleted unless something
+ * still keeps it (`recordKeptBecause`: a registration Git has not pruned, a file left in the folder).
+ * A failed step keeps the record and names the step and its error.
  */
 async function reapOrphan({ branch, path, slug, tools, owned, common, trees, force, lock }: { branch: string; path: string; slug: string; tools: string | null; owned: HostOwnedEntry; common: string; trees: ReturnType<typeof listWorktrees>; force: boolean; lock: string }): Promise<number> {
 	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep', tools });

@@ -393,6 +393,8 @@ export function pruneHostOwned(common: string, trees: readonly RegisteredTree[],
  * contents with the base's, replaced an ignored file `foo` with the base's folder `foo/`, and an
  * ignored folder `bar/` (and the file in it) with the base's file `bar`, all with exit 0. Untracked
  * files that are not ignored need no check: adoption refuses any (`dirty`), and Git refuses them too.
+ * On a case-insensitive file system an ignored `Case.txt` collides with an added `case.txt` and is
+ * refused: there it is the same file, so that refusal is right (PR #262 review N7, measured).
  */
 export function ignoredCollisions(top: string, base: string): string[] {
 	const added = execFileSync('git', ['-C', top, 'diff', '--name-only', '--no-renames', '--diff-filter=A', '-z', 'HEAD', base], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 * 1024 * 1024 }).split('\0').filter(Boolean);

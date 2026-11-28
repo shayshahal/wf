@@ -97,19 +97,32 @@ sequenceDiagram
   failed step keeps `.wf/`; run reap again (each step is repeat-safe).
 - No reap removes a recorded host checkout: not a repeat reap after `.wf/` is gone, forced or not,
   from any session or terminal (it refuses: already reaped, naming the record), not a reap that
-  recovers a removal journal naming it, and not a machine's removal plan that removes it. Each step
+  recovers a removal journal naming it, not a reap of a checkout moved with `git worktree move`
+  (the record is found by its branch), and not a machine's removal plan that removes it. Each step
   of a plan declares what it removes on disk (`removes`, seams.ts); reap refuses, before any step,
-  a step that removes the checkout or a folder holding it, and a step that declares nothing (a
+  a step that removes the checkout or a folder holding it (compared through junctions and, on
+  Windows, in any letter case, also once the checkout is gone), and a step that declares nothing (a
   command can remove a checkout by branch or from its working folder, so its name proves nothing).
+  A declaration is trusted: a step that declares `[]` and removes the checkout anyway passes. The
+  guard fails closed on an omission, not on a false declaration.
 - If the host removed the checkout first, `wf reap <branch>` still releases the stack, the
   database and the routes, once: the project's tools run from a surviving checkout, or without one
   when none survives. A failed step names its error and keeps the record for the retry. Reap
   before the host removes it, so the round record is archived.
 - The record (`<common Git dir>/wf-host-owned/<hash>.json`) is marked reaped when a reap releases
-  the round, and deleted once the checkout is verifiably gone (no checkout at its path, only at most
-  the folders of skill links `git worktree remove` leaves, and Git no longer registers it): by the
-  reap that finds it so, or by any later reap or adoption. It is never deleted while the checkout
-  exists.
+  the round. After that it is deleted, by the reap that finds it so or by any later reap or
+  adoption, only when nothing keeps it: Git registers no worktree at its path, there is no `.git`
+  there, no registered worktree has its branch (or the host's original name) checked out, and its
+  folder holds nothing but folders and links (what `git worktree remove` leaves of the skill
+  links). A checkout moved with `git worktree move` keeps its record through its branch. Not
+  covered: a checkout that was moved and also switched to another branch, or copied outside Git;
+  its record can go while it stands, and a later reap of its new branch would treat it as an
+  ordinary checkout.
+- A record wf cannot delete (another process holds it open) is said once, `could not remove
+  <file>: <code>; the next reap retries`, and left. It never stops a reap or an adoption.
+- A record written by #260 for a round reaped then has no reaped mark, and no sweep deletes it.
+  `wf reap <branch>` for it, once the checkout is gone, runs the release again (repeat-safe) and
+  then deletes it.
 - T3 and the renamed branch (T3's bundle read and a bench round measured, 2026-11-28): T3 deletes
   a branch only when a worktree it was creating fails before the agent starts, so never a branch
   wf renamed, and after the rename the old name no longer exists for anything to delete. Its
@@ -118,7 +131,8 @@ sequenceDiagram
   `git worktree remove` only, never `git branch -D`. Measured: archiving the subagent thread kept
   its worktree and the round's branch; T3 showed the old name until the thread's next turn, then
   the round's. `git worktree remove` leaves the folders of the round's skill links; reap treats
-  such a folder (no `.git`, not registered) as removed.
+  such a folder (no `.git`, not registered) as removed, and deletes the record only while the
+  folder holds nothing but folders and links.
 - Without delegation (a bare-repository project, where T3 cannot make worktrees), the fallback is
   the existing-worktree launch above. It does not wake its parent.
 
