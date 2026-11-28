@@ -75,6 +75,14 @@ try {
 		unchanged(repo);
 	}
 
+	// 2026-11-28: the refusal names the route a session that cannot rebind can still take.
+	assert.match(cli(repo, ['next'], bound(other, 'round/two')).stderr, /for a round not started yet, a subagent .*wf new <branch> --here/);
+	assert.match(cli(repo, ['next'], { kind: 'bound', path: root, branch: 'chore/t3-made', attached: true }).stderr, /this session has its own host checkout .*run wf new <branch> --here/);
+	// A session whose own checkout is already a round belongs to that round; --here would refuse it (PR #260 review).
+	const inRound = cli(repo, ['next'], { kind: 'bound', path: other, branch: 'round/two', attached: true }).stderr;
+	assert.match(inRound, /this session belongs to the round at .*continue that round there/);
+	assert.doesNotMatch(inRound, /--here/);
+	unchanged(repo);
 	// The shell can cd into the round, but the native binding still names the other worktree.
 	mkdirSync(join(repo, 'nested'));
 	refused(cli(join(repo, 'nested'), ['step', 'build'], bound(other, 'round/two')), /workspace does not match/);

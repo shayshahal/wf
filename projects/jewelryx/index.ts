@@ -305,12 +305,14 @@ export const stopCheckoutStack = (worktree: string): string | null => stopCjxSta
 
 // What removing a worktree leaves behind, in order: the database's steps, then the machine's own.
 // Each step tolerates "already gone". `worktree` is there only when the steps run before the folder
-// goes (the kit's removal plan); Shay's run after it (wt's post-remove hook).
-export function teardown({ slug, worktree }: { slug: string; worktree: string }): RemovalStep[] {
+// goes (the kit's removal plan); Shay's run after it (wt's post-remove hook). `tools`: another
+// checkout to run the database drop from when `worktree` is gone (an adopted round whose session host
+// removed the checkout first, PR #260 review); the browsers are only ever `worktree`'s own.
+export function teardown({ slug, worktree, tools = worktree }: { slug: string; worktree: string; tools?: string }): RemovalStep[] {
 	const m = machine();
 	// Browsers first: they hold the folder itself, so a database drop that needs the worktree still
 	// runs while nothing is parked in it.
-	return [...closeBrowsers(worktree), ...m.database.teardown({ slug, worktree }), ...m.teardown({ slug, worktree })];
+	return [...closeBrowsers(worktree), ...m.database.teardown({ slug, worktree: tools }), ...m.teardown({ slug, worktree: tools })];
 }
 
 // After `wf new` made the worktree and its round folder: the repro scaffold, and the lines to print.

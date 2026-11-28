@@ -1,10 +1,43 @@
 // session-workspace.ts — a native chat's workspace cannot be rebound by changing the shell's cwd.
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { isAbsolute, relative, sep } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { isAbsolute, join, relative, sep } from 'node:path';
+import { readState } from '../round/state.ts';
 import { seams } from '../seams.ts';
 
-/** Refuse round work outside the native session's bound workspace; ordinary terminals have no gap. */
+/**
+ * A session the host gave a checkout of its own (T3's subagent worktree) can run a round there:
+ * `wf new <branch> --here` adopts it. Named when such a session is refused for another round's path,
+ * because a separate `wf new` checkout can never be bound to it (2026-11-28: T3's delegate_task offers
+ * only the project root or a fresh T3 worktree, so a subagent that ran plain `wf new` was refused by
+ * every next step). Not when its checkout is already a round: then the session belongs to that round.
+ */
+export const adoptGuidance = (bound: string) => `this session has its own host checkout (${bound}): to run the round in it, run wf new <branch> --here --class A|B|C [--id <id>] from that checkout instead of a separate wf new`;
+
+// What a session bound elsewhere can do, by what it is bound to.
+function routeFor(binding: { path: string; attached?: boolean }): string {
+	if (!binding.attached) return 'for a round not started yet, a subagent the host gives its own checkout (T3: delegate_task with isolation "worktree") can instead run it there with wf new <branch> --here';
+	if (existsSync(join(binding.path, '.wf', 'state.json'))) return `this session belongs to the round at ${binding.path}: continue that round there, and run this one from a session bound to its own path`;
+	return adoptGuidance(binding.path);
+}
+
+// The round's adoption record (state.adopted), read here so every caller gets the same rule: run.ts's
+// guard, and `wf agree`/`wf review`, which check their named round themselves (PR #260 review: they
+// passed no adoption and refused every adopted round). Unreadable state is no adoption: strict check.
+function adoptionOf(worktree: string): { from: string; branch: string } | null {
+	try { return readState(worktree)?.adopted ?? null; } catch {
+		// A corrupt state is reported by the command that reads it; here it only loses the allowance.
+		return null;
+	}
+}
+
+/**
+ * Refuse round work outside the native session's bound workspace; ordinary terminals have no gap.
+ * An adopted round (state.adopted: `wf new --here` renamed the host's branch `from` to the round's
+ * `branch`): the host keeps reporting the old name (T3, measured 2026-11-28: still the old name 20 s
+ * after `git branch -m`), so at the adopted path that one stale name is accepted while Git is on the
+ * round's branch; any other difference still refuses. The path match is what JX-1426 needed.
+ */
 export async function roundWorkspaceGap(worktree: string): Promise<string | null> {
 	const binding = await seams.sessionWorkspace?.();
 	if (!binding) return null;
@@ -23,11 +56,14 @@ export async function roundWorkspaceGap(worktree: string): Promise<string | null
 		target = target.toLowerCase();
 		bound = bound.toLowerCase();
 	}
-	if (target !== bound) return `native session workspace does not match the round workspace (session: ${binding.path}); ${guidance}`;
+	if (target !== bound) return `native session workspace does not match the round workspace (session: ${binding.path}); ${guidance}; ${routeFor(binding)}`;
 	const branch = spawnSync('git', ['-C', worktree, 'branch', '--show-current'], { encoding: 'utf8' });
 	if (branch.status !== 0) return `cannot verify the round workspace: Git branch unavailable; ${guidance}`;
-	if (binding.branch !== null && binding.branch !== branch.stdout.trim()) return `native session branch does not match the round's actual Git branch; ${guidance}`;
-	return null;
+	const actual = branch.stdout.trim();
+	if (binding.branch === null || binding.branch === actual) return null;
+	const adopted = binding.attached === true ? adoptionOf(worktree) : null;
+	if (adopted && binding.branch === adopted.from && actual === adopted.branch) return null;
+	return `native session branch does not match the round's actual Git branch; ${guidance}`;
 }
 
 /**
