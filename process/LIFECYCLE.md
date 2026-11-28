@@ -118,6 +118,11 @@ sequenceDiagram
   covered: a checkout that was moved and also switched to another branch, or copied outside Git;
   its record can go while it stands, and a later reap of its new branch would treat it as an
   ordinary checkout.
+- A plain worktree (no `.wf/`) on the branch of a reaped host record is that record's checkout to
+  wf, as a moved one is: `wf reap <branch>` refuses it and names the record's old path, and the
+  record stays while that worktree holds the branch. Remove such a worktree with
+  `git worktree remove`. An ordinary round (its own `.wf/state.json`, no adoption) and a removal
+  journal's recovery never take a record by branch: they reap as wf's.
 - A record wf cannot delete (another process holds it open) is said once, `could not remove
   <file>: <code>; the next reap retries`, and left. It never stops a reap or an adoption.
 - A record written by #260 for a round reaped then has no reaped mark, and no sweep deletes it.

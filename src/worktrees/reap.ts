@@ -365,7 +365,10 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 	}
 	const state = readState(path);
 	if (!state) {
-		console.error(`wf reap: nothing removed — ${hostOwnedLine(path, owned.branch, owned.file)}. Its round was already reaped${owned.reaped ? ` (${owned.reaped})` : ''} (no .wf/state.json); the record goes by itself once the host has removed the checkout`);
+		// A plain worktree on a reaped host branch is found through that branch (#262 re-review N-a): the
+		// record names the host's old path, and this worktree keeps it while it holds the branch.
+		const elsewhere = sameCheckout(owned.path, path) ? '' : `; the record names ${owned.path}, and this worktree keeps it while it has ${owned.branch} checked out: remove this worktree with git worktree remove if it is not a host's`;
+		console.error(`wf reap: nothing removed — ${hostOwnedLine(path, owned.branch, owned.file)}. Its round was already reaped${owned.reaped ? ` (${owned.reaped})` : ''} (no .wf/state.json); the record goes by itself once the host has removed the checkout${elsewhere}`);
 		return 1;
 	}
 	const mergedGap = mergedImplementationGap(path, state);

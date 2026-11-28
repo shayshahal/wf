@@ -617,6 +617,47 @@ try {
 	cli(clone, ['reap', 'no-such-round'], null);
 	assert.equal(existsSync(missingRecord), false);
 
+	// The by-branch fallback is the moved checkout's alone (#262 re-review F1): an ordinary round on the
+	// branch of a reaped host record, the recovery of an interrupted ordinary reap, and a record whose
+	// own checkout Git still registers never take that record, and they reap as wf's (checkout not kept).
+	const plannedKeep = (result: ReturnType<typeof cli>) => result.lines.find((l) => l.plan)?.plan as { checkout?: string } | undefined;
+	const reusedFrom = adoptedCheckout('t3-ruaa', 'chore/reuse-me', 'fix/x-30-reused');
+	const ordinaryState = { ...state(reusedFrom) } as Record<string, unknown>;
+	delete ordinaryState.adopted;
+	assert.equal(cli(reusedFrom, ['reap', 'fix/x-30-reused'], t3(reusedFrom, 'fix/x-30-reused')).status, 0);
+	const reusedRecord = recordOf(reusedFrom)?.file as string;
+	git(clone, 'worktree', 'remove', '--force', reusedFrom);
+	const reusedTo = join(root, 'ordinary-reused');
+	git(clone, 'worktree', 'add', '-q', reusedTo, 'fix/x-30-reused');
+	mkdirSync(join(reusedTo, '.wf'));
+	writeFileSync(join(reusedTo, '.wf/state.json'), JSON.stringify(ordinaryState));
+	const ordinaryReap = cli(clone, ['reap', 'fix/x-30-reused'], null);
+	assert.doesNotMatch(ordinaryReap.stderr, /session host's checkout/, ordinaryReap.out);
+	assert.ok(plannedKeep(ordinaryReap), ordinaryReap.out);
+	assert.notEqual(plannedKeep(ordinaryReap)?.checkout, 'keep', 'an ordinary round reaps as wf\'s, not as the old record\'s checkout');
+	assert.ok(existsSync(reusedRecord), 'the old record stays while a worktree holds its branch');
+	// The ordinary reap above archived .wf/; its removal journal's recovery is wf's too, never the record's.
+	rmSync(join(reusedTo, '.wf'), { recursive: true, force: true });
+	const reusedJournal = join(common, `wf-reap-${createHash('sha256').update('fix/x-30-reused').digest('hex')}.json`);
+	writeFileSync(reusedJournal, JSON.stringify({ branch: 'fix/x-30-reused', path: reusedTo, token: 'fixture', directory: null, next: 0, merged: false }));
+	const recovered = cli(clone, ['reap', 'fix/x-30-reused'], null);
+	assert.doesNotMatch(recovered.stderr, /the removal journal .* names .* session host's checkout/, recovered.out);
+	assert.notEqual(plannedKeep(recovered)?.checkout, 'keep', recovered.out);
+	rmSync(reusedJournal, { force: true });
+	// Without .wf/ and without a journal, the plain worktree on the reaped record's branch is refused,
+	// naming the record's old path (#262 re-review N-a).
+	refused(cli(clone, ['reap', 'fix/x-30-reused'], null), /session host's checkout .*already reaped.*the record names .*t3-ruaa, and this worktree keeps it while it has fix\/x-30-reused checked out: remove this worktree with git worktree remove/);
+	git(clone, 'worktree', 'remove', '--force', reusedTo);
+	// A record whose checkout Git still registers (it switched to another branch) is that checkout's:
+	// a plain worktree now on the record's branch does not take it.
+	const switched = adoptedCheckout('t3-swaa', 'chore/switch-me', 'fix/x-31-switched');
+	git(switched, 'switch', '-q', '-c', 'chore/elsewhere');
+	const onRecordBranch = join(root, 'plain-switched');
+	git(clone, 'worktree', 'add', '-q', onRecordBranch, 'fix/x-31-switched');
+	const plainReap = cli(clone, ['reap', 'fix/x-31-switched'], null);
+	assert.doesNotMatch(plainReap.stderr, /session host's checkout/, plainReap.out);
+	assert.notEqual(plannedKeep(plainReap)?.checkout, 'keep', plainReap.out);
+
 	// A record another process holds open cannot be removed: every reap and adoption still does its
 	// work, says it once, and the next reap retries (#262 review S1: EPERM failed every reap in the repo).
 	if (process.platform === 'win32') {
