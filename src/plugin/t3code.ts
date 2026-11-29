@@ -6,8 +6,24 @@ import type { NativePresentation, Seams } from '../seams.ts';
 import { decisionSheetGuidance } from '../round/presentation.ts';
 import { readT3BoundWorkspace } from './t3-workspace.ts';
 
-/** In a T3 thread, what expects the person's reply goes through wf, so the reply can wake the thread after T3 stopped it. */
-export const T3_INBOX_GUIDANCE = 'Inbox in a T3 thread: everything that expects the person\'s reply goes through wf, which files it under this T3 thread, so the reply starts a new turn here even after T3 has stopped this session (a finished subagent included). Ask with `wf ask "<question>" --body <file>|- [--thread <name>] [--attach <path>]` (body: markdown with :::question blocks); it records q<n> and sends at once. A reply arrives as a new turn that starts "Plannotator Inbox: <title> (<reply id>)": run `wf inbox` to save it, record the ruling with `wf decide`, and answer in that thread through wf with that reply id: `wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer. Never answer with the plannotator_inbox tool or any other Inbox tool of the harness: it files the message under the agent session, which ends with the task, and splits the thread across two senders. That tool is only for messages that expect no reply and belong to no wf thread. If wf says the Inbox did not confirm the wake, pass its sign-in line on to the person once. A parent that delegated this round gets one more task completion each time a reply wakes this thread: read it as the child\'s next result.';
+/**
+ * In a T3 thread that names itself (T3CODE_THREAD_ID), what expects the person's reply goes through wf, so the
+ * reply can wake the thread after T3 stopped it. The T3 and Plannotator specifics live here, not in the portable
+ * skill (AGENTS.md; #263 review N10).
+ */
+export const T3_INBOX_GUIDANCE = [
+	'Inbox in a T3 thread: T3 stops a finished subagent at once and an idle session after 30 minutes. Everything that expects the person\'s reply goes through wf, which files it under this T3 thread, so the reply starts a new turn here even after T3 has stopped this session (a finished subagent included). The plannotator_inbox tool files under the agent session instead, whose reply waits until something starts that session again.',
+	'Ask with `wf ask "<question>" --body <file>|- [--thread <name>] [--attach <path>]` (body: markdown with :::question blocks); it records q<n> and sends at once. If wf says q<n> was not sent (the Inbox refused it), correct it with `wf ask --q <n> --body <file>|- [--thread <name> | --reply-to <message id>]`, which replaces the unsent message, or drop it with `wf ask --withdraw <n> "<why>"`; never close it with `wf decide`, which records a decision.',
+	'A reply arrives as a new turn that starts "Plannotator Inbox: <title> (<reply id>)". A reply to a `wf review` message (T2 or checkpoint) is its verdict: run the `wf review --done` that review printed, then `wf next`. Any other reply: run `wf inbox` to save it, then record the ruling with `wf decide`. A reply that came after its question was decided is not saved by `wf inbox` (it reads only open questions): its words are in the wake; record what it changes with `wf decide`, or ask again with `wf ask --reply-to <reply id>`.',
+	'Answer in that thread through wf with that reply id: `wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer. Never answer with the plannotator_inbox tool or any other Inbox tool of the harness: it files the message under the agent session, which ends with the task, and splits the thread across two senders. That tool is only for messages that expect no reply and belong to no wf thread.',
+	'The wake needs the person\'s T3 sign-in (plannotator t3 login, 30 days). If wf says the Inbox did not confirm the wake, pass its sign-in line on to the person once; the question stays recorded, read the reply with `wf inbox` when you next work. A reply wakes the thread that sent the message, not whichever thread resumes the round later. A parent that delegated this round gets one more task completion each time a reply wakes this thread: read it as the child\'s next result.',
+].join(' ');
+
+/** The same session without T3CODE_THREAD_ID: wf cannot name the thread, so nothing promises the wake. */
+export const T3_INBOX_GUIDANCE_UNNAMED = 'Inbox in this T3 session: T3CODE_THREAD_ID is not set, so wf cannot file Inbox messages under this T3 thread and a reply wakes this session only while its process runs (T3 stops a finished subagent at once). Still ask through wf (`wf ask --body`), which records the question; read replies with `wf inbox` when you next work.';
+
+/** The Inbox line of the T3 guidance: the wake is promised only where wf can name the thread (inboxSessionEnv). */
+export const t3InboxGuidance = (env: NodeJS.ProcessEnv) => (env.T3CODE_THREAD_ID?.trim() ? T3_INBOX_GUIDANCE : T3_INBOX_GUIDANCE_UNNAMED);
 
 const insideT3Session = (env: NodeJS.ProcessEnv) => Boolean(
 	(env.T3_MCP_URL?.trim() && env.T3_MCP_BEARER_TOKEN?.trim())
@@ -41,8 +57,9 @@ export function t3Presentation(env: NodeJS.ProcessEnv): NativePresentation | nul
 			// 2026-11-29: T3 ends a delegated child's Pi process as soon as its task finishes, and an idle one after
 			// 30 min. A reply to a message the agent's own Inbox tool sent (filed under that Pi session) waited
 			// until something started the session again; one sent through wf (filed under this T3 thread) started a
-			// new turn in the finished child 55 ms after the person sent it.
-			T3_INBOX_GUIDANCE,
+			// new turn in the finished child 55 ms after the person sent it. The tag needs T3CODE_THREAD_ID, which
+			// the credentials that select this presentation do not imply (an ACP route may lack it).
+			t3InboxGuidance(env),
 			'Keep absolute paths in handoffs and verify each file target exists before linking it. Native round presentation belongs in the session bound to that same worktree.',
 			'Plans/agreements and reviews: show the compact decision sheet and relevant generated view inline in this chat. Use html_preview to inspect layout/console, then html_render before asking for a verdict. A file path or printed handoff is not a presentation.',
 			'Live app: preview_open, then preview_navigate to the project URL or its environment-port target. Keep the returned tabId for subsequent actions; operate only your own tab.',

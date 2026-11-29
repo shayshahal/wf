@@ -9,7 +9,7 @@ import { WF_ROOT } from '../paths.ts';
 import { agreementSha } from '../round/agreement.ts';
 import { approvalIdentity, trackerNotePath } from '../gates/content-identity.ts';
 import { lastField, readVerdict } from '../gates/review-format.ts';
-import { T3_INBOX_GUIDANCE, t3Presentation, t3WorkspaceHandoff } from './t3code.ts';
+import { T3_INBOX_GUIDANCE, T3_INBOX_GUIDANCE_UNNAMED, t3Presentation, t3WorkspaceHandoff } from './t3code.ts';
 
 assert.equal(t3Presentation({}), null);
 assert.equal(t3Presentation({ T3CODE_PROJECT_ROOT: '  ', T3_MCP_URL: '' }), null);
@@ -22,7 +22,7 @@ assert.equal(t3Presentation({ T3_MCP_URL: 'http://localhost/session', T3_MCP_BEA
 assert.equal(t3Presentation({ T3_ACP_MCP_ENDPOINT: 'http://localhost/acp' }), null);
 assert.equal(t3Presentation({ T3_ACP_MCP_AUTHORIZATION: 'secret-not-for-output' }), null);
 assert.ok(t3Presentation({ T3_ACP_MCP_ENDPOINT: 'http://localhost/acp', T3_ACP_MCP_AUTHORIZATION: 'secret-not-for-output' }));
-const native = t3Presentation({ T3_MCP_URL: 'http://localhost/session', T3_MCP_BEARER_TOKEN: 'secret-not-for-output' });
+const native = t3Presentation({ T3_MCP_URL: 'http://localhost/session', T3_MCP_BEARER_TOKEN: 'secret-not-for-output', T3CODE_THREAD_ID: 'mcp:thread' });
 assert.ok(native);
 assert.ok(!native.guidance.includes('secret-not-for-output'));
 assert.match(native.guidance, /discover their names and input schemas/);
@@ -30,9 +30,16 @@ assert.match(native.guidance, /discover their names and input schemas/);
 assert.match(native.guidance, /delegate_task with isolation "worktree".*wf new <branch> --here .*then wf next/);
 // 2026-11-29: a reply wakes a finished T3 subagent only when wf sent the message (filed under the T3 thread).
 assert.ok(native.guidance.includes(T3_INBOX_GUIDANCE));
-assert.match(T3_INBOX_GUIDANCE, /everything that expects the person's reply goes through wf/);
+// #263 review N7: the wake is promised only where wf can tag the thread (T3CODE_THREAD_ID); the ACP route may lack it.
+const unnamed = t3Presentation({ T3_ACP_MCP_ENDPOINT: 'http://localhost/acp', T3_ACP_MCP_AUTHORIZATION: 'secret-not-for-output' });
+assert.ok(unnamed && !unnamed.guidance.includes(T3_INBOX_GUIDANCE) && unnamed.guidance.includes(T3_INBOX_GUIDANCE_UNNAMED));
+assert.match(T3_INBOX_GUIDANCE_UNNAMED, /T3CODE_THREAD_ID is not set/);
+assert.match(T3_INBOX_GUIDANCE, /everything that expects the person's reply goes through wf/i);
 assert.match(T3_INBOX_GUIDANCE, /wf ask "<question>" --body <file>\|- /);
-assert.match(T3_INBOX_GUIDANCE, /"Plannotator Inbox: <title> \(<reply id>\)": run `wf inbox` .*`wf decide`/);
+assert.match(T3_INBOX_GUIDANCE, /"Plannotator Inbox: <title> \(<reply id>\)"\. A reply to a `wf review` message .*`wf review --done`.*then `wf next`\. Any other reply: run `wf inbox` .*`wf decide`/);
+assert.match(T3_INBOX_GUIDANCE, /`wf ask --q <n> --body .*`wf ask --withdraw <n>.*never close it with `wf decide`/);
+assert.match(T3_INBOX_GUIDANCE, /after its question was decided is not saved by `wf inbox`/);
+assert.match(T3_INBOX_GUIDANCE, /plannotator t3 login/);
 assert.match(T3_INBOX_GUIDANCE, /`wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer/);
 assert.match(T3_INBOX_GUIDANCE, /Never answer with the plannotator_inbox tool/);
 assert.match(T3_INBOX_GUIDANCE, /one more task completion each time a reply wakes this thread/);

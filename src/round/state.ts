@@ -81,6 +81,9 @@ export type State = {
 
 	questions?: Question[];
 	answered?: Question[];
+	// Questions the agent withdrew before they were sent (`wf ask --withdraw`): kept for the record, never a
+	// decision, so `wf next` and the agreement never read them as an answer (2026-11-29, #263 review).
+	withdrawn?: (Question & { withdrawn: string; reason?: string })[];
 	// Answers that say the agreement must change (`wf decide --revise`, ask.ts): each carries the
 	// agreement material sha at the moment it was recorded, so it is open until that sha moves. `wf next`
 	// sends the round back to agree while any is open (agree.ts). `sha` is required: the only producer

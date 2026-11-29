@@ -300,10 +300,27 @@ function parseThreadMessage(value: unknown): ThreadMessage {
 	if (replyTo !== undefined && replyTo !== null && typeof replyTo !== 'string') {
 		throw new InboxError('unexpected-reply', `read_thread answered message ${value.id} with a reply_to that is not an id`);
 	}
-	// A Mark read on the person's side adds notes that say a question was set aside or reopened. They are
-	// replies to the asking message by reply_to, but they answer nothing.
-	const note = [value.set_aside, value.reopened].some((ids) => Array.isArray(ids) && ids.length > 0);
-	return { id: value.id, person: value.author.kind === 'person', replyTo: replyTo ?? null, body: value.body, note };
+	return { id: value.id, person: value.author.kind === 'person', replyTo: replyTo ?? null, body: value.body, note: isInboxNote(value) };
+}
+
+/**
+ * Whether a person-authored message is one of the Inbox's own notes, which answer nothing: Mark read's
+ * set-aside (`set_aside`) and a late Undo's reopened note (`reopened`), the note that carries a 👍 to the
+ * agent (`ack_of`, body "The person reacted 👍 Looks good to your message…"), a ship, moved or Tidy note,
+ * and a scheduled run's note. The same test as the Inbox's own isInboxNote (plannotator 0.29.7, read from
+ * the installed binary 2026-11-29). They are replies by reply_to, so without it a 👍 on an agent's later
+ * message in the question's tree would read as the person's newest answer (#263 review, S3).
+ * Measured on a throwaway Inbox (0.29.7, PLANNOTATOR_DATA_DIR in a temp dir, 2026-11-29): read_thread,
+ * plain and `format: "full"`, lists no `ack_of` note at all, and shows the 👍 as `ack: { label, at,
+ * reaction }` on the agent message it is on; the store keeps the note (author person, reply_to that
+ * message, `ack_of` set). This test is what keeps a release that lists the note from changing the answer.
+ * A 👍 on a message with an open question is refused there (`question_open`).
+ */
+export function isInboxNote(m: Json): boolean {
+	if (!isRecord(m.author) || m.author.kind !== 'person') return false;
+	const listed = (v: unknown) => Array.isArray(v) && v.length > 0;
+	const scheduled = isRecord(m.scheduled_run) && m.scheduled_run.run === undefined;
+	return listed(m.set_aside) || listed(m.reopened) || (typeof m.ack_of === 'string' && m.ack_of !== '') || Boolean(m.ship_note) || Boolean(m.moved_note) || scheduled || isRecord(m.tidy);
 }
 
 function parseThread(content: Json): ThreadMessage[] {
@@ -318,7 +335,8 @@ function parseThread(content: Json): ThreadMessage[] {
  * agent posted as a reply, the person's answer to that, ...); a message whose parent is outside that
  * tree is another branch and is ignored. The latest person message in the tree wins: core shows a
  * correction made while the question is still open, and never reopens an answered one (it keeps the
- * highest sequence it has seen). Notes (set aside, reopened) answer nothing. The text is the raw body.
+ * highest sequence it has seen). Notes (isInboxNote: set aside, reopened, a reaction, ...) answer nothing.
+ * The text is the raw body.
  */
 function answerTo(messages: ThreadMessage[], ref: string): { ref: string; text: string; sequence: number } | null {
 	const asked = messages.findIndex((m) => m.id === ref);
@@ -414,8 +432,10 @@ export function createReviewInbox(options: InboxOptions & { available: () => boo
 		guideHandoff: GUIDE_HANDOFF,
 		async send({ worktree, thread, subject, body, guide, patch, key }) {
 			assertThreadName(thread);
-			const content = await callTool(options, 'review', worktree, 'submit_guide', { guide, patch, body, review: true, subject, thread, idempotency_key: key, project_path: worktree });
-			return parseSent(content);
+			const answer = await callToolAnswer(options, 'review', worktree, 'submit_guide', { guide, patch, body, review: true, subject, thread, idempotency_key: key, project_path: worktree });
+			// The verdict is a reply too: in a T3 thread the person must be signed in for it to wake this thread.
+			const notice = wakeNotice(options.env ?? process.env, answer.text);
+			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
 		},
 		async verdict({ worktree, ref }) {
 			return verdictOn(await callTool(options, 'verdict', worktree, 'read_thread', { message_id: ref, format: 'full', project_path: worktree }), ref);

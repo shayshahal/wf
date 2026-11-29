@@ -292,6 +292,22 @@ try {
 		check('the answer is found among them', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
 		f.personReplies(a.ref, 'Marked read again', { set_aside: [`${a.ref}/q-1`] });
 		check('a note after the answer does not replace it', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		// S3 (#263 review): a 👍 on the agent's later message in the question's tree. Measured on a throwaway
+		// Inbox (0.29.7, 2026-11-29): read_thread shows it as `ack` on that agent message and lists no note; the
+		// store keeps the note (author person, reply_to that message, ack_of). Neither is the person's answer.
+		const reacted = f.state();
+		reacted.messages.push({ id: 'msg_93', thread_id: a.ref, reply_to: real, author: { kind: 'agent', host: 't3', session: 's', name: null }, body: 'Noted, merging now.', ack: { label: 'Looks good', at: '2026-11-29T10:12:49.176Z', reaction: { emoji: '👍', label: 'Looks good' } } });
+		f.write(reacted);
+		check('a reaction shown on the agent message changes nothing', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		f.personReplies('msg_93', 'The person reacted 👍 Looks good to your message (msg_93).', { ack_of: 'msg_93' });
+		check('the 👍 note (ack_of) is not the person\'s answer', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		for (const [what, extra] of [['ship', { ship_note: { pr: 'o/r#1' } }], ['moved', { moved_note: { to: 'msg_x' } }], ['tidy', { tidy: { at: 'now' } }], ['scheduled run', { scheduled_run: { id: 'r1' } }]] as const) {
+			f.personReplies('msg_93', `${what} note`, extra);
+			check(`a ${what} note is not the person's answer`, (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		}
+		const ran = f.personReplies('msg_93', 'Ran it: exit 0.', { scheduled_run: { id: 'r1', run: { exit: 0 } } });
+		const after = await f.inbox.read({ worktree, ref: a.ref });
+		check('a person reply that is not a note still counts after them (a scheduled run that ran)', after?.ref === ran, JSON.stringify(after));
 	}
 	{
 		// An old original with older chatter, and a second question in the same thread: only the original tree counts.

@@ -52,7 +52,8 @@ export type ReviewInbox = {
 	available: () => boolean;
 	/** What the agent does to write the guide for the diff in `patchFile` into `guideFile`, then `rerun`. */
 	guideHandoff: (o: { patchFile: string; guideFile: string; rerun: string }) => string;
-	send: (o: { worktree: string; thread: string; subject: string; body: string; guide: unknown; patch: string; key: string }) => Promise<{ ref: string; url: string }>;
+	/** `notice`: what the transport could not promise about the verdict reply (as QuestionInbox.post's), said once. */
+	send: (o: { worktree: string; thread: string; subject: string; body: string; guide: unknown; patch: string; key: string }) => Promise<{ ref: string; url: string; notice?: string }>;
 	/** The person's latest verdict on review `ref`, or null while they have not given one. */
 	verdict: (o: { worktree: string; ref: string }) => Promise<InboxReviewVerdict | null>;
 };

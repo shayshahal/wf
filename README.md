@@ -370,6 +370,16 @@ Each question has a retry-safe message reference in `.wf/state.json`; replies ar
 until the agent records the person's ruling with `wf decide --q <n>`. Agreement changes still
 use `--revise`; T1/T2 still use `wf agree`/`wf review`. `wf next` never polls the Inbox.
 
+An agent asks in its own words with `wf ask --body <file>|- [--thread <name> | --reply-to <message id>]
+[--attach <path>]...`: the question is recorded with its message before it is sent, and a retry
+posts once. `wf inbox --reply-to <message id> --body -` answers in a thread with a message that
+expects no reply. An empty `--reply-to` is refused. A message the Inbox refuses leaves its question
+recorded and unsent without holding up the others: `wf ask --q <n> --body …` (or the same words
+again) replaces the unsent message, and `wf ask --withdraw <n> "<why>"` drops it without recording
+a decision. In a T3 thread wf files these messages under the thread, so a reply wakes a finished
+subagent (the T3 plugin's guidance; `process/LIFECYCLE.md`). Inbox notes (a 👍, set aside,
+reopened) are never read as the person's answer.
+
 ## T2 in the Inbox
 
 With Plannotator's Inbox code review on (Settings → Capabilities → Code review, 0.29+), `wf review`
