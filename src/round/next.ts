@@ -30,6 +30,7 @@ import { currentBranch, headSha } from '../git-head.ts';
 import { lastField, readVerdict } from '../gates/review-format.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { seams } from '../seams.ts';
+import type { Seams } from '../seams.ts';
 import { readState, resolveRoundBase, toplevelOf, writeState } from './state.ts';
 import type { Question, RoundClass, State } from './state.ts';
 import { stepHistory } from './friction.ts';
@@ -412,6 +413,12 @@ export function snapshotOf(toplevel: string): Snapshot {
 // A private expected abort inside writeState: no stale side-effect reaches persisted authority.
 class NextCorrectionRace extends Error {}
 
+/** Pure: the host's reviewer line under a `work assess` instruction, or null for any other instruction. */
+export function reviewerHandoffLine(say: string, o: { worktree: string; branch: string; entry: string }, handoff: Seams['reviewerHandoff']): string | null {
+	if (!handoff || !/^work assess:/.test(say)) return null;
+	return handoff({ worktree: o.worktree, branch: o.branch, brief: `${wfEntryCommand(o.entry)} brief assess` });
+}
+
 export async function runNext() {
 	const toplevel = toplevelOf();
 	const state = readState(toplevel);
@@ -465,6 +472,8 @@ export async function runNext() {
 		else if (stopped.kind === 'stopped') console.error(`wf serve: released idle server tree ${stopped.pid}`);
 	}
 	console.log(say);
+	const reviewer = reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
+	if (reviewer) console.log(reviewer);
 	// The wait line is what the person owes, told verbatim; how to reach them goes on its own line.
 	const inbox = /^wait /.test(say) ? inboxNextLine(current, Boolean(seams.inbox)) : null;
 	if (inbox) console.log(inbox);

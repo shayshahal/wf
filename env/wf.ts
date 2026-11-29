@@ -6,7 +6,7 @@ import { run } from '../src/run.ts';
 import { herdrOpener } from './adapters/herdr.ts';
 import { herdrWorkspaceHandoff, runHerdrWorkspaces } from './adapters/herdr-workspaces.ts';
 import { processCwds } from './adapters/processes.ts';
-import { rexWorkspaceHandoff, runRexWorkspaces } from './adapters/rex-workspaces.ts';
+import { rexReviewerHandoff, rexWorkspaceHandoff, runRexWorkspaces } from './adapters/rex-workspaces.ts';
 import { annotateFile, isPlannotatorPresent } from './adapters/plannotator.ts';
 import { questionInbox, reviewInbox } from './adapters/plannotator-inbox.ts';
 import { plannotatorReviewGuidance, reviewDiff } from './adapters/plannotator-review.ts';
@@ -28,6 +28,7 @@ export async function runEnvWf(entry: string, argv: string[]) {
 	const models = piModelsForProvider(env.PI_PROVIDER);
 	// Herdr first: a Herdr pane inside a Rex terminal is still driven through Herdr's workspaces.
 	const workspaceHandoff = herdrWorkspaceHandoff(env) ?? rexWorkspaceHandoff(env);
+	const reviewerHandoff = rexReviewerHandoff(env);
 	await run(argv, {
 		entry,
 		madeBy: 'env',
@@ -38,6 +39,7 @@ export async function runEnvWf(entry: string, argv: string[]) {
 		inbox: questionInbox,
 		opener: herdrOpener,
 		...(workspaceHandoff ? { workspaceHandoff } : {}),
+		...(reviewerHandoff ? { reviewerHandoff } : {}),
 		processCwds,
 		commands: {
 			herdr: runHerdrWorkspaces,

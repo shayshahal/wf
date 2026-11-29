@@ -112,6 +112,9 @@ export type Seams = {
 	sessionWorkspace: (() => Promise<SessionWorkspace> | null) | null;
 	/** Session-owned binding instructions, never a second workspace allocation or a claim it opened. */
 	workspaceHandoff: ((worktree: string) => string) | null;
+	/** How this host starts the fresh reviewer `work assess` asks for, printed under that line; null when the
+	 * host has nothing beyond the kit's "another session, harness or subagent". Never runs the reviewer. */
+	reviewerHandoff: ((o: { worktree: string; branch: string; brief: string }) => string | null) | null;
 	inbox: QuestionInbox | null;
 	commands: Record<string, Command>;
 	models: Models;
@@ -161,6 +164,8 @@ export const seams: Seams = {
 	sessionWorkspace: null,
 	// Native hosts supply their existing-checkout launch; terminal sessions use the printed path.
 	workspaceHandoff: null,
+	// The kit names no reviewer host; an env that has one (a tool that starts an agent) prints it.
+	reviewerHandoff: null,
 	// Optional async question transport. Replies are saved by `wf inbox`, ruled on by `wf decide`.
 	inbox: null,
 	// wf subcommands the env adds: name → (argv) => void.
