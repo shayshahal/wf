@@ -302,6 +302,8 @@ try {
 		['a missing attachment', ['ask', '--body', bodyFile, '--attach', join(askDir, 'missing.png')]],
 		['a body with no question and no text', ['ask', '--body', join(askDir, 'base.txt')]],
 		['a note without --reply-to', ['inbox', '--body', bodyFile]],
+		['an unreadable --body file', ['ask', '--body', join(askDir, 'missing.md')]],
+		['an unreadable note --body file', ['inbox', '--reply-to', 'r1', '--body', join(askDir, 'missing.md')]],
 	] as const) {
 		const refused = runCli('ok', [...args]);
 		assert.equal(refused.status, 2, `${label}: ${refused.stdout}${refused.stderr}`);

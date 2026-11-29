@@ -153,7 +153,7 @@ export async function runAsk(argv: string[]): Promise<void> {
 		refuseCaller();
 	}
 	const { toplevel } = roundState('ask');
-	const body = a.body !== undefined ? readBodyArg(a.body) : null;
+	const body = a.body !== undefined ? readBodyArg('ask', a.body) : null;
 	if (a.body !== undefined && !body?.trim()) {
 		console.error('wf ask: --body is empty');
 		refuseCaller();

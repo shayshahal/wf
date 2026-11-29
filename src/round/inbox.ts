@@ -86,9 +86,14 @@ export function sameAsk(state: State, worktree: string, ask: { to: string; text:
 	return (state.questions ?? []).find((q) => q.to === ask.to && q.text === ask.text && q.inbox_message && content(q.inbox_message) === content(askEnvelope(worktree, q, o))) ?? null;
 }
 
-// The body of `--body <file>`, or of `--body -` (stdin).
-export function readBodyArg(arg: string): string {
-	return readFileSync(arg === '-' ? 0 : arg, 'utf8');
+// The body of `--body <file>`, or of `--body -` (stdin). A file that cannot be read is the caller's mistake.
+export function readBodyArg(cmd: string, arg: string): string {
+	try {
+		return readFileSync(arg === '-' ? 0 : arg, 'utf8');
+	} catch (e) {
+		console.error(`wf ${cmd}: --body ${arg}: ${(e as Error).message}`);
+		refuseCaller();
+	}
 }
 
 // Absolute paths of the files to attach, or the first one that is not a file. Relative to the cwd the
@@ -222,7 +227,7 @@ export async function runInbox(argv: string[]): Promise<void> {
 }
 
 async function runNote(worktree: string, args: { replyTo: string; body: string | null; words: string[]; attach: string[] }): Promise<void> {
-	const body = (args.body !== null ? readBodyArg(args.body) : args.words.join(' ')).trim();
+	const body = (args.body !== null ? readBodyArg('inbox', args.body) : args.words.join(' ')).trim();
 	const attachments = resolveAttachments(args.attach);
 	if (!body || 'missing' in attachments) {
 		console.error(`wf inbox: ${!body ? 'the message is empty' : `${(attachments as { missing: string }).missing} is not a file`}\n${INBOX_USAGE}`);
