@@ -7,7 +7,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wfSync } from '../in-process-wf.ts';
-import { nextAction, unpostedSections } from './next.ts';
+import { nextAction, reviewerHandoffLine, unpostedSections } from './next.ts';
 import type { Snapshot } from './next.ts';
 import { readState, legacyStateGap, WF_STATE_VERSION } from './state.ts';
 import { WF_ROOT } from '../paths.ts';
@@ -80,6 +80,15 @@ check('a work packet names no model and no forced delegation', !/model/.test(bui
 check('the current session may work the build: the packet is the whole instruction', buildSay.startsWith('work build:') && buildSay.includes('do exactly what it prints') && steps(base({ step: 'build' })).join() === 'build', buildSay);
 const assessSay = say(base({ step: 'assess' }));
 check('the assess packet requires a fresh independent reviewer context and names no model', assessSay.startsWith('work assess:') && assessSay.includes('fresh independent reviewer context') && !/model/.test(assessSay), assessSay);
+{
+	const seen: unknown[] = [];
+	const host = (o: { worktree: string; branch: string; brief: string }) => { seen.push(o); return `reviewer: ${o.brief}`; };
+	const at = { worktree: 'C:/wt', branch: 'feat/x', entry: 'C:/wf/wf.mjs' };
+	check('a host reviewer line goes under the assess packet only, with the same brief command, and never without a host',
+		reviewerHandoffLine(assessSay, at, host) === 'reviewer: node "C:/wf/wf.mjs" brief assess'
+		&& reviewerHandoffLine(buildSay, at, host) === null && reviewerHandoffLine('wait user: x', at, host) === null
+		&& reviewerHandoffLine(assessSay, at, null) === null && seen.length === 1 && assessSay.includes('`node "C:/wf/wf.mjs" brief assess`'), JSON.stringify(seen));
+}
 check('the build effects are exactly the step transition, no repair or question', steps(base({ step: 'build' })).join() === 'build' && repairs(base({ step: 'build' })) === 0 && asks(base({ step: 'build' })).length === 0, buildSay);
 check('a blocked build waits on the user with the question', say(base({ step: 'build', files: { agreement: null, assessment: null, review: null, blocked: 'Question: which label?\n' } })) === 'wait user: blocked — which label?');
 

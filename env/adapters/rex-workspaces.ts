@@ -122,6 +122,30 @@ export function runRexWorkspaces(argv: string[]): void {
 	} else console.log(JSON.stringify(result));
 }
 
+/** Pure: a `rex_agent` name for a branch's reviewer: lowercase letters, digits, - and _, starting with a letter, at most 32. */
+export function reviewerAgentName(branch: string): string {
+	const slug = (branch.split('/').pop() ?? branch).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+	return `review-${slug || 'round'}`.slice(0, 32).replace(/-+$/, '');
+}
+
+/**
+ * Inside Rex, `work assess` names the reviewer host Shay installed: Pi's rex_agent tool (pi-rex-agents)
+ * starts the reviewer as a new Pi session in its own background tab, so it is a fresh context he can
+ * watch, and returns its answer when it finishes. The assessment itself is the file the brief names;
+ * the tool's answer is only the reviewer's summary. A new Pi session is a fresh context, which is what
+ * wf requires (round/references/review.md); rex_agent starts only Pi, by Shay's choice (2026-11-29).
+ */
+export function rexReviewerHandoff(env: NodeJS.ProcessEnv): Seams['reviewerHandoff'] {
+	if (!insideRex(env)) return null;
+	return ({ worktree, branch, brief }) => {
+		const call = { action: 'start', name: reviewerAgentName(branch), cwd: worktree.replace(/\\/g, '/'), prompt: `You are the independent reviewer for this wf round. Run \`${brief}\` in this worktree and do exactly what it prints.`, timeoutSeconds: 3600 };
+		return [
+			`reviewer in Rex: from Pi, rex_agent ${JSON.stringify(call)}`,
+			'It opens a background tab for the reviewer and returns its answer when it finishes. Then run wf next. If the reviewer stops for the user, ask the user to answer it in that tab. Without the rex_agent tool, use another session.',
+		].join('\n');
+	};
+}
+
 /** Print an explicit existing-checkout handoff inside Rex; an authenticated native session handoff keeps priority. */
 export function rexWorkspaceHandoff(env: NodeJS.ProcessEnv): Seams['workspaceHandoff'] {
 	if (!insideRex(env)) return null;
