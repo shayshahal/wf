@@ -38,6 +38,11 @@ export type Question = {
 	inbox_message?: InboxEnvelope;
 	// The transport reference survives a session restart; a received reply is not yet a round ruling.
 	inbox?: { ref: string; url: string; reply?: QuestionReply };
+	// The last send of `inbox_message` that has no `inbox` ref yet, written before the transport is called.
+	// Without `outcome` the send is in flight or its process died: like 'unknown', the message may be in the
+	// Inbox, so it is neither replaced nor withdrawn until a retry says (#266 review SF1). 'not-sent': the
+	// transport refused it or never reached the Inbox. 'key-used': its key already holds an earlier message.
+	inbox_send?: { at: string; outcome?: 'not-sent' | 'key-used' | 'unknown'; code?: string };
 };
 // .wf/state.json. Every field is optional: each command writes only its own (writeState merges),
 // and a hand-cut worktree has only what `wf step` wrote.

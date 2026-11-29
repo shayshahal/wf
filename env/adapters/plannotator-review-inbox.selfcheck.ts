@@ -63,6 +63,9 @@ try {
   const t3Sent = await t3Inbox.send({ worktree: dir, thread: 'wf review fix/r', subject: 'T2 review: fix/r', body: 'T2 review', guide: { title: 'g' }, patch: 'diff --git a/x b/x\n', key: 'wf-review-2' });
   assert.equal(t3Sent.ref, 'msg_review2');
   assert.match(t3Sent.notice ?? '', /plannotator t3 login/);
+  // #266 review SF4: a review's verdict is read with `wf review --done`; `wf inbox` reads open questions only.
+  assert.match(t3Sent.notice ?? '', /read the verdict with the wf review --done command/);
+  assert.doesNotMatch(t3Sent.notice ?? '', /wf inbox when/);
   console.log('plannotator review inbox: ok');
 } finally {
   rmSync(dir, { recursive: true, force: true });

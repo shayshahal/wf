@@ -36,10 +36,13 @@ assert.ok(unnamed && !unnamed.guidance.includes(T3_INBOX_GUIDANCE) && unnamed.gu
 assert.match(T3_INBOX_GUIDANCE_UNNAMED, /T3CODE_THREAD_ID is not set/);
 assert.match(T3_INBOX_GUIDANCE, /everything that expects the person's reply goes through wf/i);
 assert.match(T3_INBOX_GUIDANCE, /wf ask "<question>" --body <file>\|- /);
-assert.match(T3_INBOX_GUIDANCE, /"Plannotator Inbox: <title> \(<reply id>\)"\. A reply to a `wf review` message .*`wf review --done`.*then `wf next`\. Any other reply: run `wf inbox` .*`wf decide`/);
+assert.match(T3_INBOX_GUIDANCE, /"Plannotator Inbox: <title> \(<reply id>\)"; the reply id is the `msg_…` in the parentheses\. A reply to a `wf review` message .*`wf review --done`.*then `wf next`\. Any other reply: run `wf inbox` .*`wf decide`/);
 assert.match(T3_INBOX_GUIDANCE, /`wf ask --q <n> --body .*`wf ask --withdraw <n>.*never close it with `wf decide`/);
 assert.match(T3_INBOX_GUIDANCE, /after its question was decided is not saved by `wf inbox`/);
 assert.match(T3_INBOX_GUIDANCE, /plannotator t3 login/);
+// #266 review SF1 and SF4: a send in doubt is retried, not replaced; a review's verdict is not read with `wf inbox`.
+assert.match(T3_INBOX_GUIDANCE, /may have reached the Inbox \(a timeout\), retry it unchanged with `wf inbox`; do not replace or withdraw it/);
+assert.match(T3_INBOX_GUIDANCE, /read a question's reply with `wf inbox` and a review's verdict with the `wf review --done`/);
 assert.match(T3_INBOX_GUIDANCE, /`wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer/);
 assert.match(T3_INBOX_GUIDANCE, /Never answer with the plannotator_inbox tool/);
 assert.match(T3_INBOX_GUIDANCE, /one more task completion each time a reply wakes this thread/);

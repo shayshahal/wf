@@ -13,7 +13,7 @@
 //   packages/server/inbox-mcp.ts, packages/core/inbox-types.ts, packages/shared/inbox/store.ts.
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
-import type { InboxReviewVerdict, QuestionInbox, ReviewInbox } from '../../src/seams.ts';
+import type { InboxReviewVerdict, InboxSendOutcome, QuestionInbox, ReviewInbox } from '../../src/seams.ts';
 import { isPlannotatorPresent, plannotatorBin } from './plannotator.ts';
 
 /** Why a call failed, as a tag a caller can branch on without matching message text. */
@@ -31,13 +31,28 @@ export type InboxErrorReason =
 export class InboxError extends Error {
 	readonly _tag = 'InboxError' as const;
 	readonly reason: InboxErrorReason;
-	/** The Inbox's own refusal code (`idempotency_conflict`, ...), when reason is 'refused'. */
+	/** The Inbox's own refusal code (`validation_error`, `idempotency_key_reused`, ...), when reason is 'refused'. */
 	readonly code: string | null;
-	constructor(reason: InboxErrorReason, message: string, code: string | null = null, options: { cause?: unknown } = {}) {
-		super(`wf inbox: ${message}`, options);
+	/** Whether the tool call itself went out: a call that died during the handshake never reached the tool. */
+	readonly toolCalled: boolean;
+	constructor(reason: InboxErrorReason, message: string, code: string | null = null, options: { cause?: unknown; toolCalled?: boolean } = {}) {
+		super(`wf inbox: ${message}`, { cause: options.cause });
 		this.name = 'InboxError';
 		this.reason = reason;
 		this.code = code;
+		this.toolCalled = options.toolCalled ?? true;
+	}
+
+	/**
+	 * What became of a send (seams.ts InboxSendOutcome), or undefined when it may have landed. A refusal posts
+	 * nothing and leaves the key unused, except `idempotency_key_reused`: the key already holds an earlier
+	 * message, with other content (measured on 0.29.7, 2026-11-29). A timeout, an exit or an unreadable answer
+	 * after the tool call went out may follow a post the Inbox took (#266 review SF1).
+	 */
+	get sendOutcome(): InboxSendOutcome | undefined {
+		if (this.reason === 'refused') return { outcome: this.code === 'idempotency_key_reused' ? 'key-used' : 'not-sent', code: this.code };
+		if (this.reason === 'unavailable' || this.reason === 'invalid-key' || this.reason === 'start-failed' || !this.toolCalled) return { outcome: 'not-sent', code: null };
+		return undefined;
 	}
 }
 
@@ -146,10 +161,18 @@ const T3_MCP_URL = 'http://127.0.0.1:3773/mcp';
  * What a send could not promise, for the agent to say once: in a T3 thread, a send whose result does not say
  * the reply arrives by itself. The Inbox then holds the reply (`t3_wait`) until the person signs in again or
  * T3 answers; a T3 sign-in lasts 30 days. Null outside T3, where the session's own connection wakes it.
+ * `readLater` is how the agent reads that reply without the wake: `wf inbox` for a question, the `wf review <round> --done`
+ * that `wf review` printed for a review's verdict (#266 review SF4: the review notice named `wf inbox`, which
+ * reads open questions only).
  */
-export function wakeNotice(env: NodeJS.ProcessEnv, sendText: string): string | null {
+export function wakeNotice(env: NodeJS.ProcessEnv, sendText: string, readLater: string): string | null {
 	if (!env.T3CODE_THREAD_ID?.trim() || sendText.includes(REPLY_ARRIVES)) return null;
-	return `wf inbox: the Inbox did not confirm that the reply will wake this T3 thread once T3 has stopped it. The reply waits in the Inbox ("Waiting for T3 Code…"). If the window says sign in, the person runs: plannotator t3 login --url ${T3_MCP_URL}. If T3 was not answering, the reply goes in once it runs again. Until then, read the reply with wf inbox when you next work.`;
+	return `wf inbox: the Inbox did not confirm that the reply will wake this T3 thread once T3 has stopped it. The reply waits in the Inbox ("Waiting for T3 Code…"). If the window says sign in, the person runs: plannotator t3 login --url ${T3_MCP_URL}. If T3 was not answering, the reply goes in once it runs again. Until then, ${readLater} when you next work.`;
+}
+
+/** A Plannotator message id: `msg_` and a ULID (THREAD_ID in 0.29.7's inbox code; read from the binary 2026-11-29). */
+export function messageIdGap(id: string): string | null {
+	return /^msg_[0-9A-Za-z]+$/.test(id) ? null : `--reply-to ${JSON.stringify(id)} is not an Inbox message id (msg_ and 26 letters and digits, as in the wake line's "(msg_…)")`;
 }
 
 /** send_message's arguments for one envelope. A reply_to message joins that thread: no thread name beside it. */
@@ -218,7 +241,7 @@ async function callToolAnswer(options: InboxOptions, operation: InboxOperation, 
 				else reject(outcome.error);
 			});
 		};
-		const fail = (reason: InboxErrorReason, message: string, cause?: unknown) => settle({ ok: false, error: new InboxError(reason, message, null, { cause }) });
+		const fail = (reason: InboxErrorReason, message: string, cause?: unknown) => settle({ ok: false, error: new InboxError(reason, message, null, { cause, toolCalled: phase === 'tools/call' }) });
 		const send = (message: Json) => child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
 
 		const timer = setTimeout(() => fail('timeout', withStderr(`${tool}: no answer to ${phase} within ${options.timeoutMs} ms from ${where()}; killed it`)), options.timeoutMs);
@@ -367,9 +390,10 @@ export function createQuestionInbox(options: InboxOptions): QuestionInbox {
 			// Without a thread or reply_to, thread = key: one question, one thread of its own, joined again by the
 			// same key. The idempotency key makes a retried post answer with the first message, never a second.
 			const answer = await callToolAnswer(options, 'post', envelope.worktree, 'send_message', sendMessageArgs(envelope));
-			const notice = wakeNotice(options.env ?? process.env, answer.text);
+			const notice = wakeNotice(options.env ?? process.env, answer.text, 'read the reply with wf inbox');
 			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
 		},
+		messageIdGap,
 		async read({ worktree, ref }) {
 			const content = await callTool(options, 'read', worktree, 'read_thread', { message_id: ref, project_path: worktree });
 			return answerTo(parseThread(content), ref);
@@ -434,7 +458,7 @@ export function createReviewInbox(options: InboxOptions & { available: () => boo
 			assertThreadName(thread);
 			const answer = await callToolAnswer(options, 'review', worktree, 'submit_guide', { guide, patch, body, review: true, subject, thread, idempotency_key: key, project_path: worktree });
 			// The verdict is a reply too: in a T3 thread the person must be signed in for it to wake this thread.
-			const notice = wakeNotice(options.env ?? process.env, answer.text);
+			const notice = wakeNotice(options.env ?? process.env, answer.text, 'read the verdict with the wf review --done command printed above');
 			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
 		},
 		async verdict({ worktree, ref }) {

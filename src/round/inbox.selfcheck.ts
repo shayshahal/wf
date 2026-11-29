@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import type { QuestionInbox } from '../seams.ts';
 import { WF_ROOT } from '../paths.ts';
 import { addAskedQuestion, addQuestion, closeQuestion, openQuestionGate, questionLines } from './ask.ts';
-import { applyReply, askEnvelope, inboxFailureLine, inboxKey, inboxLines, inboxNextLine, noteKey, parseInboxArgs, pendingPosts, questionPrompt, replaceableAsk, replyToGap, sameAsk, sendNote, syncInbox, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
+import { applyReply, askEnvelope, flagValueGap, inboxFailureLine, inboxKey, inboxLines, inboxNextLine, noteKey, parseInboxArgs, pendingPosts, questionPrompt, replaceableAsk, replyToGap, sameAsk, sendInDoubt, sendNote, sendOutcomeOf, syncInbox, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
 import { readState, writeState } from './state.ts';
 import type { Question, QuestionReply, State } from './state.ts';
 
@@ -36,24 +36,32 @@ if (process.argv[2] === 'cli') {
 // Modes: ok, notice (a send that could not promise the wake), fail, none (no transport configured), inbox
 // (refuses as the Inbox does, measured on Plannotator 0.29.7 2026-11-29: a message id as a thread name
 // (validation_error), a reply_to that names no message (message_not_found), and here a body marked MALFORMED;
-// a refused send leaves its key unused, and an accepted key with other content is idempotency_key_reused).
+// a refused send leaves its key unused, and an accepted key with other content is idempotency_key_reused;
+// a refusal says so on the error, as the Plannotator adapter's InboxError does), lands (the first send of each
+// key lands and then times out with no outcome on the error, like the adapter's 30 s deadline: #266 review SF1).
 if (process.argv[2] === 'cli-run') {
 	const { run } = await import('../run.ts');
 	const mode = process.argv[3];
 	const log = join(process.cwd(), '.wf/posts.jsonl');
 	const posts = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { key: string; ref: string; body: string; thread?: string; reply_to?: string }) : []);
+	const refuse = (code: string, text: string) => Object.assign(new Error(`wf inbox: the Inbox refused send_message: ${code}: ${text}`), { sendOutcome: { outcome: code === 'idempotency_key_reused' ? 'key-used' : 'not-sent', code } });
+	const timedOut = join(process.cwd(), '.wf/timed-out.txt');
 	const inbox: QuestionInbox = {
 		post: async (o) => {
 			if (mode === 'fail') throw new Error('transport unavailable');
 			const known = posts().find((p) => p.key === o.key);
-			if (mode === 'inbox') {
-				if (o.thread?.startsWith('msg_')) throw new Error(`wf inbox: the Inbox refused send_message: validation_error: thread: "${o.thread}" is a message id, and thread takes a name.`);
-				if (o.reply_to && !o.reply_to.startsWith('msg_ok') && !posts().some((p) => p.ref === o.reply_to)) throw new Error(`wf inbox: the Inbox refused send_message: message_not_found: No message ${o.reply_to}.`);
-				if (o.body.includes('MALFORMED')) throw new Error('wf inbox: the Inbox refused send_message: validation_error: a :::question block has no prompt');
-				if (known && (known.body !== o.body || known.thread !== o.thread || known.reply_to !== o.reply_to)) throw new Error('wf inbox: the Inbox refused send_message: idempotency_key_reused: This idempotency_key was already used for a different message.');
+			if (mode === 'inbox' || mode === 'lands') {
+				if (o.thread?.startsWith('msg_')) throw refuse('validation_error', `thread: "${o.thread}" is a message id, and thread takes a name.`);
+				if (o.reply_to && !o.reply_to.startsWith('msg_ok') && !posts().some((p) => p.ref === o.reply_to)) throw refuse('message_not_found', `No message ${o.reply_to}.`);
+				if (o.body.includes('MALFORMED')) throw refuse('validation_error', 'a :::question block has no prompt');
+				if (known && (known.body !== o.body || known.thread !== o.thread || known.reply_to !== o.reply_to)) throw refuse('idempotency_key_reused', 'This idempotency_key was already used for a different message.');
 			}
 			const ref = known?.ref ?? `m${posts().length + 1}`;
 			if (!known) appendFileSync(log, `${JSON.stringify({ ...o, ref })}\n`);
+			if (mode === 'lands' && !(existsSync(timedOut) && readFileSync(timedOut, 'utf8').includes(o.key))) {
+				appendFileSync(timedOut, `${o.key}\n`);
+				throw new Error('wf inbox: send_message: no answer to tools/call within 30000 ms from plannotator inbox mcp; killed it');
+			}
 			return { ref, url: `http://localhost/#thread=${ref}`, ...(mode === 'notice' ? { notice: 'NOTICE: sign in to T3 again' } : {}) };
 		},
 		read: async () => null,
@@ -148,11 +156,21 @@ try {
 		if (crash) { crash = false; throw new Error('interrupted after send'); }
 		return message;
 	} };
-	assert.deepEqual((await syncInbox(crashDir, interrupted)).failures, [{ n: 1, op: 'post', error: 'interrupted after send' }]);
+	const crashKey = inboxKey(crashDir, question);
+	assert.deepEqual((await syncInbox(crashDir, interrupted)).failures, [{ n: 1, op: 'post', error: 'interrupted after send', outcome: 'unknown', code: null, where: `the thread "${crashKey}"` }], 'an error that does not say what became of the message may have posted');
 	assert.equal(readState(crashDir)?.questions?.[0].inbox, undefined);
+	assert.equal(readState(crashDir)?.questions?.[0].inbox_send?.outcome, 'unknown', 'the send in doubt is recorded');
+	assert.throws(() => replaceableAsk(readState(crashDir)!, { to: 'user', text: question.text }, 1), /ended without an answer[^]*Retry it unchanged first/, 'a send in doubt is not replaced');
+	assert.throws(() => withdrawQuestion(readState(crashDir)!, 1, null), /may be in the Inbox[^]*--even-if-sent/, 'nor withdrawn without saying so');
 	await syncInbox(crashDir, interrupted);
 	assert.equal(crashFake.sent.size, 1);
 	assert.equal(readState(crashDir)?.questions?.[0].inbox?.ref, 'm1');
+	assert.equal(readState(crashDir)?.questions?.[0].inbox_send, undefined, 'a send that settled leaves no record of doubt');
+	// A process that died between the send and its outcome leaves the send with no outcome: in doubt too.
+	const died = { ...question, inbox_message: { key: 'k', subject: 's', body: 'b' }, inbox_send: { at: t } };
+	assert.match(sendInDoubt(died) ?? '', /in flight or its process died/);
+	assert.equal(sendInDoubt({ ...died, inbox_send: { at: t, outcome: 'not-sent' } }), null, 'a definite refusal is not in doubt');
+	assert.equal(withdrawQuestion({ questions: [died] }, 1, 'why', 'w', true).state.withdrawn?.[0].n, 1, '--even-if-sent withdraws a send in doubt');
 	const updateDir = repo('update', { ...pending, questions: [{ ...question, inbox_message: {
 		key: inboxKey(join(root, 'update'), question), subject: 'old subject', body: 'old template before wf updated',
 	} }] });
@@ -182,7 +200,24 @@ try {
 	} });
 	assert.equal(readState(lateDir)?.questions?.[0].inbox, undefined);
 	assert.equal(readState(lateDir)?.answered?.[0].inbox?.reply, undefined);
-	console.log('  ok   concurrent direct answer and stale reply preserve question identity');
+	// #266 review, mutation H: a question corrected after the sync froze its envelope (another `wf ask --q 2`
+	// while q1 is being posted) goes out as corrected, never as the frozen copy. And while q1's send is in
+	// flight, it can be neither replaced nor withdrawn: the person may be getting it.
+	const correctDir = repo('corrected-mid-sync', { ...pending, last_question: 0, questions: [] });
+	writeState(correctDir, (s) => addAskedQuestion(s, correctDir, { to: 'user', text: 'A?' }, { body: 'a', thread: 'T' }, t).state);
+	writeState(correctDir, (s) => addAskedQuestion(s, correctDir, { to: 'user', text: 'B?' }, { body: 'old b', thread: 'T' }, t).state);
+	const correctPosts: string[] = [];
+	await syncInbox(correctDir, { post: async (o) => {
+		if (!correctPosts.length) {
+			assert.throws(() => withdrawQuestion(readState(correctDir)!, 1, null), /in flight/, 'q1 in flight is not withdrawn');
+			assert.throws(() => replaceableAsk(readState(correctDir)!, { to: 'user', text: 'A?' }, 1), /in flight/, 'q1 in flight is not replaced');
+			writeState(correctDir, (s) => addAskedQuestion(s, correctDir, { to: 'user', text: 'B?' }, { body: 'new b', thread: 'T' }, t, 2).state);
+		}
+		correctPosts.push(o.body.split('\n')[0]);
+		return { ref: `m${correctPosts.length}`, url: 'u' };
+	}, read: async () => null });
+	assert.deepEqual(correctPosts, ['a', 'new b'], 'q2 goes out as it is now, not as the sync froze it');
+	console.log('  ok   concurrent direct answer and stale reply preserve question identity; a corrected envelope is posted as corrected');
 
 	// Real dispatcher + wf decide own consumption, BLOCKED answer placement and explicit revision.
 	const decisionDir = repo('decide', received);
@@ -275,6 +310,18 @@ try {
 	assert.throws(() => replaceableAsk(first.state, { to: 'user', text: 'x' }, 9), /no open question q9/);
 	assert.throws(() => replaceableAsk({ questions: [{ ...question, to: 'colleague' }] }, { to: 'user', text: 'x' }, 1), /q1 is to colleague/);
 	assert.equal(replaceableAsk({ questions: [question] }, { to: 'user', text: question.text }), null, 'a plain question never frozen has no message to replace');
+	// SF2 (#266 review): a question the round asked keeps its words, or `wf next` waits on BLOCKED.md forever.
+	const blockedAsk: State = { questions: [{ ...question, source: 'BLOCKED.md', inbox_message: { key: 'k', subject: 's', body: 'b' } }] };
+	assert.throws(() => replaceableAsk(blockedAsk, { to: 'user', text: 'Totally different?' }, 1), /q1 comes from BLOCKED\.md/, '--q on a BLOCKED.md question');
+	assert.throws(() => replaceableAsk(blockedAsk, { to: 'user', text: question.text }), /q1 comes from BLOCKED\.md/, 'the same words with a body of the agent\'s own');
+	assert.throws(() => replaceableAsk({ questions: [{ ...question, source: 'assessment:f1' }] }, { to: 'user', text: 'x' }, 1), /comes from assessment:f1/);
+	// SF1: a definite refusal is corrected in place; the correction has not been sent, so no doubt is carried over.
+	const refusedOnce: State = { ...first.state, questions: first.state.questions?.map((q) => (q.n === 2 ? { ...q, inbox_send: { at: t, outcome: 'not-sent' as const, code: 'validation_error' } } : q)) };
+	const fixedOnce = addAskedQuestion(refusedOnce, root, { to: 'user', text: 'Which queue?' }, { body: 'fixed', thread: 'T' }, t, 2);
+	assert.ok(fixedOnce.replaced && fixedOnce.question.inbox_send === undefined, 'a corrected question starts with no send record');
+	const unknownOnce: State = { ...first.state, questions: first.state.questions?.map((q) => (q.n === 2 ? { ...q, inbox_send: { at: t, outcome: 'unknown' as const } } : q)) };
+	assert.throws(() => addAskedQuestion(unknownOnce, root, { to: 'user', text: 'Which queue?' }, { body: 'fixed', thread: 'T' }, t), /ended without an answer/, 'the same words with another body after a timeout: not replaced');
+	assert.ok(addAskedQuestion(unknownOnce, root, { to: 'user', text: 'Which queue?' }, { body: 'b', thread: 'T' }, t).reused, 'the same ask again is a retry of the same message');
 	// Withdrawal: never a decision, only for a never-sent question the agent asked.
 	const gone = withdrawQuestion(first.state, 2, 'asked by mistake', 'w');
 	assert.deepEqual([gone.state.questions?.length, gone.state.withdrawn?.map((q) => [q.n, q.withdrawn, q.reason]), gone.state.answered, gone.state.decisions], [(first.state.questions?.length ?? 0) - 1, [[2, 'w', 'asked by mistake']], undefined, undefined]);
@@ -285,7 +332,25 @@ try {
 	assert.match(replyToGap('') ?? '', /--reply-to is empty/);
 	assert.match(replyToGap('  ') ?? '', /--reply-to is empty/);
 	assert.match(replyToGap('msg 1') ?? '', /not a message id/);
-	assert.match(inboxFailureLine({ n: 4, op: 'post', error: 'refused' }), /q4 was not sent: refused[^]*wf ask --q 4 --body[^]*wf ask --withdraw 4/);
+	// SF3 (#266 review): `--reply-to $ID --body -` with ID unset and unquoted.
+	assert.match(replyToGap('--body') ?? '', /--reply-to got "--body", which is a flag: an unset variable/);
+	assert.equal(flagValueGap('subject', '--- a rule, not a flag'), null);
+	assert.match(flagValueGap('thread', '--') ?? '', /which is a flag/);
+	const msgShape = (id: string) => (/^msg_[0-9A-Za-z]+$/.test(id) ? null : 'not msg_');
+	assert.equal(replyToGap('msg_01ABC', msgShape), null);
+	assert.equal(replyToGap('(msg_01ABC)', msgShape), 'not msg_', 'the transport\'s own id test is asked');
+	// SF1: the failure line fits what became of the message, and carries the Inbox's code.
+	const refusedLine = inboxFailureLine({ n: 4, op: 'post', error: 'the Inbox refused send_message: validation_error: x', outcome: 'not-sent', code: 'validation_error', where: 'the thread "T"' });
+	assert.match(refusedLine, /q4 was not sent: the Inbox refused[^]*Nothing was posted \(refused: validation_error\)[^]*wf ask --q 4 --body[^]*wf ask --withdraw 4/);
+	const unknownLine = inboxFailureLine({ n: 4, op: 'post', error: 'timed out', outcome: 'unknown', code: null, where: 'the thread "T"' });
+	assert.match(unknownLine, /q4 may have reached the Inbox: timed out[^]*Retry it unchanged[^]*do not replace it[^]*the thread "T"/);
+	assert.ok(!/wf ask --q 4 --body|wf ask --withdraw 4/.test(unknownLine), 'an unknown outcome is never told to replace or withdraw');
+	const reusedLine = inboxFailureLine({ n: 4, op: 'post', error: 'idempotency_key_reused: x', outcome: 'key-used', code: 'idempotency_key_reused', where: 'the thread of message msg_9' });
+	assert.match(reusedLine, /q4 is already in the Inbox under its key[^]*Do not replace it or ask it again[^]*the thread of message msg_9[^]*wf decide --q 4/);
+	assert.ok(!/wf ask --q 4 --body/.test(reusedLine), 'a used key is never told to replace');
+	assert.deepEqual(sendOutcomeOf(new Error('timeout')), { outcome: 'unknown', code: null });
+	assert.deepEqual(sendOutcomeOf(Object.assign(new Error('r'), { sendOutcome: { outcome: 'not-sent', code: 'validation_error' } })), { outcome: 'not-sent', code: 'validation_error' });
+	assert.deepEqual(sendOutcomeOf(Object.assign(new Error('r'), { sendOutcome: { outcome: 'sent?', code: null } })), { outcome: 'unknown', code: null }, 'an outcome it does not know is unknown');
 	assert.equal(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_1', 'b'));
 	assert.notEqual(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_2', 'b'));
 	assert.notEqual(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_1', 'c'));
@@ -293,6 +358,10 @@ try {
 	assert.ok(noteKey(root, 'msg_1', 'b').length <= 120);
 	assert.deepEqual(takeRepeated(['--attach', 'a', 'x', '--attach', 'b'], 'attach'), { values: ['a', 'b'], rest: ['x'] });
 	assert.throws(() => takeRepeated(['--attach'], 'attach'), /needs a value/);
+	assert.throws(() => takeRepeated(['--attach', '--body', '-'], 'attach'), /--attach got "--body", which is a flag/);
+	assert.throws(() => parseInboxArgs(['--reply-to', '--body', '-']), /--reply-to got "--body", which is a flag/);
+	assert.throws(() => parseInboxArgs(['--reply-to', 'msg_1', '--body', '--subject', 'f']), /--body got "--subject"/);
+	assert.throws(() => parseInboxArgs(['--reply-to', '(msg_1)', 'hi'], msgShape), /not msg_/);
 	assert.deepEqual(parseInboxArgs([]), { sync: true });
 	assert.deepEqual(parseInboxArgs(['--reply-to', 'msg_1', 'thanks', '--attach', 'f']), { sync: false, replyTo: 'msg_1', body: null, words: ['thanks'], attach: ['f'] });
 	assert.throws(() => parseInboxArgs(['thanks']), /--reply-to <message id>.*wf ask --body/);
@@ -357,15 +426,22 @@ try {
 		['--withdraw with another flag', ['ask', '--withdraw', '1', '--body', bodyFile]],
 		['--withdraw that is not a number', ['ask', '--withdraw', 'x']],
 		['--withdraw of no open question', ['ask', '--withdraw', '1']],
+		['--even-if-sent without --withdraw', ['ask', '--even-if-sent', '--body', bodyFile]],
+		// SF3 (#266 review): `--reply-to $ID --body -` with ID unset and unquoted; the next flag is no value.
+		['ask --reply-to --body -', ['ask', '--reply-to', '--body', '-']],
+		['ask --thread --body -', ['ask', '--thread', '--body', '-']],
+		['inbox --reply-to --body -', ['inbox', '--reply-to', '--body', '-']],
+		['ask --attach --body -', ['ask', '--attach', '--body', '-']],
 	] as const) {
 		const refused = runCli('ok', [...args]);
 		assert.equal(refused.status, 2, `${label}: ${refused.stdout}${refused.stderr}`);
+		if (/^(ask|inbox) --\w+(-to)? --body -$/.test(label)) assert.match(refused.stderr, /got "--body", which is a flag: an unset variable/, label);
 		assert.equal(readState(askDir)?.questions?.length ?? 0, 0, `${label}: nothing recorded`);
 		assert.equal(sentPosts().length, 0, `${label}: nothing sent`);
 	}
 	const failedAsk = runCli('fail', ['ask', '--body', bodyFile, '--thread', 'TEST', '--attach', bodyFile]);
 	assert.equal(failedAsk.status, 2, failedAsk.stderr);
-	assert.match(failedAsk.stderr, /q1 was not sent: transport unavailable\n {2}A retry sends the same message/);
+	assert.match(failedAsk.stderr, /q1 may have reached the Inbox: transport unavailable\n {2}Retry it unchanged/, 'an error that says nothing of the message is an unknown outcome');
 	assert.equal(readState(askDir)?.questions?.[0].text, 'Did the reply wake the child?', 'a failed send leaves the question recorded, its text from the body');
 	assert.equal(readState(askDir)?.questions?.[0].inbox, undefined);
 	const sentAsk = runCli('notice', ['ask', '--body', '-', '--thread', 'TEST', '--attach', bodyFile], readFileSync(bodyFile, 'utf8'));
@@ -413,7 +489,7 @@ try {
 		const refusedAsk = inboxCli(['ask', '--body', '-', '--thread', 'S1'], malformed);
 		assert.equal(refusedAsk.status, 2, `attempt ${attempt}: ${refusedAsk.stderr}`);
 		assert.equal(refusedAsk.stderr.split('q1 was not sent').length - 1, 1, `attempt ${attempt}: reported once`);
-		assert.match(refusedAsk.stderr, /validation_error[^]*wf ask --q 1 --body[^]*wf ask --withdraw 1/);
+		assert.match(refusedAsk.stderr, /q1 was not sent: [^\n]*validation_error[^]*Nothing was posted \(refused: validation_error\)[^]*wf ask --q 1 --body[^]*wf ask --withdraw 1/);
 	}
 	assert.deepEqual([readState(wedgeDir)?.questions?.length, readState(wedgeDir)?.questions?.[0].inbox, wedgePosts().length], [1, undefined, 0]);
 	// (3) corrected, same words: q1's unsent message is replaced, sent once, under q1's own key.
@@ -453,16 +529,65 @@ try {
 	const syncClean = inboxCli(['inbox']);
 	assert.equal(syncClean.status, 0, syncClean.stderr);
 	assert.equal(wedgePosts().length, 3, 'three messages in all: q1, q2 and q4, each once');
-	// A replacement after the Inbox did take the old message (its ref lost): the same key with other words is
-	// refused there (idempotency_key_reused), never posted twice.
+	// The Inbox took the message, then wf died before saving its ref: the send stays in doubt, so a corrected
+	// ask is refused before it overwrites the message under that key, and a plain retry finds the ref.
 	const lostRef = inboxCli(['ask', 'Which team?', '--body', '-', '--thread', 'S1-team'], 'Which team?');
 	assert.equal(lostRef.status, 0, lostRef.stderr);
-	writeState(wedgeDir, (s) => ({ questions: s.questions?.map((q) => (q.n === 5 ? { ...q, inbox: undefined } : q)) }));
+	writeState(wedgeDir, (s) => ({ questions: s.questions?.map((q) => (q.n === 5 ? { ...q, inbox: undefined, inbox_send: { at: t } } : q)) }));
 	const overLost = inboxCli(['ask', 'Which team?', '--body', '-', '--thread', 'S1-team'], 'Which team, again?');
 	assert.equal(overLost.status, 2);
-	assert.match(overLost.stderr, /q5 was not sent: [^\n]*idempotency_key_reused/);
+	assert.match(overLost.stderr, /q5's send at [^\n]* is in flight or its process died[^]*Retry it unchanged first/);
 	assert.equal(wedgePosts().length, 4, 'not posted twice');
+	const healed = inboxCli(['inbox']);
+	assert.equal(healed.status, 0, healed.stderr);
+	assert.deepEqual([readState(wedgeDir)?.questions?.find((q) => q.n === 5)?.inbox?.ref, wedgePosts().length], ['m4', 4], 'the retry answers with the message that landed');
+	// A key that already holds other content (an older wf replaced a message that had landed): said as such,
+	// with where the message is, never "correct it"; withdrawn only on purpose.
+	writeState(wedgeDir, (s) => ({ questions: s.questions?.map((q) => (q.n === 5 ? { ...q, inbox: undefined, inbox_send: undefined, inbox_message: { ...q.inbox_message!, body: 'Which team, again?' } } : q)) }));
+	const keyUsed = inboxCli(['inbox']);
+	assert.equal(keyUsed.status, 2);
+	assert.match(keyUsed.stderr, /q5 is already in the Inbox under its key: [^\n]*idempotency_key_reused[^]*Do not replace it or ask it again[^]*the thread "S1-team"[^]*wf decide --q 5/);
+	assert.ok(!/wf ask --q 5 --body/.test(keyUsed.stderr), keyUsed.stderr);
+	assert.equal(readState(wedgeDir)?.questions?.find((q) => q.n === 5)?.inbox_send?.code, 'idempotency_key_reused', 'the Inbox\'s code is kept with the send');
+	const keyUsedFix = inboxCli(['ask', '--q', '5', '--body', '-', '--thread', 'S1-team'], 'Which team, really?');
+	assert.equal(keyUsedFix.status, 2, 'a used key is not replaced');
+	assert.match(keyUsedFix.stderr, /q5's key already holds an earlier message/);
+	assert.equal(inboxCli(['ask', '--withdraw', '5']).status, 2, 'nor withdrawn without saying so');
+	const withdrawnAnyway = inboxCli(['ask', '--withdraw', '5', '--even-if-sent', 'the person has the earlier one']);
+	assert.equal(withdrawnAnyway.status, 0, withdrawnAnyway.stderr);
+	assert.equal(wedgePosts().length, 4, 'nothing posted twice');
 	console.log('  ok   S1: a refused send is corrected in place (same q, same key), never blocks the others, and is withdrawn without a decision');
+
+	// SF1 (#266 review): the post lands and the call times out (the adapter's 30 s deadline). Before: "correct it
+	// with --q or withdraw it", which left the key holding the old message (refused for good) or the person
+	// holding a question wf had closed.
+	const landsDir = repo('lands', { ...pending, last_question: 0, questions: [] });
+	const landsCli = (args: string[], input?: string) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'cli-run', 'lands', ...args], { cwd: landsDir, encoding: 'utf8', input });
+	const landsPosts = () => readFileSync(join(landsDir, '.wf/posts.jsonl'), 'utf8').split('\n').filter(Boolean);
+	const landed = landsCli(['ask', '--body', '-', '--thread', 'SF1'], wellFormed);
+	assert.equal(landed.status, 2, landed.stderr);
+	assert.match(landed.stderr, /q1 may have reached the Inbox: send_message: no answer[^]*Retry it unchanged[^]*the thread "SF1"/);
+	assert.ok(!/wf ask --q 1 --body|wf ask --withdraw 1 "/.test(landed.stderr), `no replace or withdraw advice: ${landed.stderr}`);
+	const landedFix = landsCli(['ask', '--q', '1', '--body', '-', '--thread', 'SF1'], ':::question\nShip it?\n\n- [ ] Yes, today\n:::\n');
+	assert.equal(landedFix.status, 2, 'a send in doubt is not replaced');
+	assert.match(landedFix.stderr, /ended without an answer[^]*Retry it unchanged first/);
+	const landedWithdraw = landsCli(['ask', '--withdraw', '1', 'timed out']);
+	assert.equal(landedWithdraw.status, 2, 'a send in doubt is not withdrawn');
+	assert.match(landedWithdraw.stderr, /may be in the Inbox[^]*--even-if-sent/);
+	assert.equal(readState(landsDir)?.withdrawn, undefined);
+	const landedRetry = landsCli(['inbox']);
+	assert.equal(landedRetry.status, 0, landedRetry.stderr);
+	assert.deepEqual([readState(landsDir)?.questions?.[0].inbox?.ref, readState(landsDir)?.questions?.[0].inbox_send, landsPosts().length], ['m1', undefined, 1], 'the plain retry heals it: one message, its ref saved');
+	console.log('  ok   SF1: a send whose outcome is unknown is retried unchanged, not replaced or withdrawn; a used key says where the message is');
+
+	// SF2 (#266 review): `wf ask --q` on BLOCKED.md's question would change the words `wf next` matches.
+	const sourcedDir = repo('sourced', { ...pending, last_question: 1, questions: [{ ...question, n: 1, text: 'Which DB?', source: 'BLOCKED.md' }] });
+	const sourcedCli = (args: string[], input?: string) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'cli-run', 'ok', ...args], { cwd: sourcedDir, encoding: 'utf8', input });
+	const overBlocked = sourcedCli(['ask', '--q', '1', 'Totally different?', '--body', '-', '--thread', 'T'], 'Totally different?');
+	assert.equal(overBlocked.status, 2, overBlocked.stderr);
+	assert.match(overBlocked.stderr, /q1 comes from BLOCKED\.md/);
+	assert.deepEqual([readState(sourcedDir)?.questions?.map((q) => q.text), existsSync(join(sourcedDir, '.wf/posts.jsonl'))], [['Which DB?'], false]);
+	console.log('  ok   SF2: a question the round asked is never replaced');
 	console.log('\nall arms green');
 } finally {
 	rmSync(root, { recursive: true, force: true });

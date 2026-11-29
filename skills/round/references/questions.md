@@ -44,9 +44,18 @@ One thread has one sender: the transport of wf.
 - If wf says `q<n>` was not sent (the Inbox refused it), the question stays recorded and the
   others still go out. Do not close it with `wf decide`: that records a decision. Instead:
   - Correct it: `wf ask --q <n> --body <file>|- [--thread <name> | --reply-to <message id>]`. The
-    same words asked again do the same. It replaces the unsent message and keeps `q<n>`.
+    same words asked again do the same. It replaces the unsent message and keeps `q<n>`. To
+    change the question's words, name it with `--q <n>`: other words without it open a new question.
   - Or drop it: `wf ask --withdraw <n> "<why>"`. It is recorded as withdrawn, not as a decision.
-- A reply can wake the session. It starts with `Plannotator Inbox: <title> (<reply id>)`. Then:
+- If wf says `q<n>` may have reached the Inbox (the send timed out or was cut off), retry it
+  unchanged: `wf inbox`. Do not replace or withdraw it: the person may already have it, and wf
+  refuses both until a retry says sent or refused.
+- If wf says `q<n>` is already in the Inbox under its key, the person has an earlier message.
+  Do not ask it again; record their reply with `wf decide`.
+- A question the round asked (`wf ask --blocked`, an assessment ruling) keeps its words: it
+  closes with its answer, never with `--q` or `--withdraw`.
+- A reply can wake the session. Its wake line names the reply id; the harness guidance that wf
+  prints shows the line. Then:
   1. A reply to a review that `wf review` sent is its verdict: run the `wf review --done` that
      the review printed, then `wf next`.
   2. Any other reply: run `wf inbox` to save it, then record the ruling with `wf decide`.
@@ -56,8 +65,8 @@ One thread has one sender: the transport of wf.
   4. Answer in the same thread through wf, with that reply id:
      - `wf ask --reply-to <reply id> --body -` when you ask again.
      - `wf inbox --reply-to <reply id> --body -` when you expect no answer.
-- `--reply-to` takes the id itself. An empty value is refused: it is an unset variable, not a
-  new thread.
+- `--reply-to` takes the id itself. An empty value, or one that is another flag (`--reply-to $ID
+  --body -` with `ID` unset), is refused: it is an unset variable, not a new thread. Quote variables.
 - Do not answer with the Inbox tool of the harness. It can send as another sender. The thread
   splits, and your thread list shows only one half.
 - Use the Inbox tool only for a message that expects no reply and belongs to no wf thread.

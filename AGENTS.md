@@ -22,6 +22,12 @@ and eslint. Label this evidence focused, not a complete-suite result. Run the fu
 when useful; publication does not require it. When a check fails, isolate it and capture diagnostic
 evidence before another full run. A later green alone does not explain an intermittent failure.
 
+A throwaway Plannotator Inbox for a test runs with `PLANNOTATOR_INBOX_CONNECT=0` and
+`PLANNOTATOR_DATA_DIR` in a temp dir: without the first, `plannotator inbox` registers itself in the
+machine's agent configs (`~/.codex/config.toml`, `~/.codex/AGENTS.md`,
+`~/.gemini/config/mcp_config.json`), whatever the data dir (measured by the #266 reviewer,
+2026-11-29). Never send to Shay's running Inbox from a test.
+
 ## Core and projects
 
 - Core (everything outside `projects/` and `env/`) names no project and no project technology: no

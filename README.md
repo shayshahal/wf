@@ -373,12 +373,18 @@ use `--revise`; T1/T2 still use `wf agree`/`wf review`. `wf next` never polls th
 An agent asks in its own words with `wf ask --body <file>|- [--thread <name> | --reply-to <message id>]
 [--attach <path>]...`: the question is recorded with its message before it is sent, and a retry
 posts once. `wf inbox --reply-to <message id> --body -` answers in a thread with a message that
-expects no reply. An empty `--reply-to` is refused. A message the Inbox refuses leaves its question
-recorded and unsent without holding up the others: `wf ask --q <n> --body …` (or the same words
-again) replaces the unsent message, and `wf ask --withdraw <n> "<why>"` drops it without recording
-a decision. In a T3 thread wf files these messages under the thread, so a reply wakes a finished
-subagent (the T3 plugin's guidance; `process/LIFECYCLE.md`). Inbox notes (a 👍, set aside,
-reopened) are never read as the person's answer.
+expects no reply. An empty `--reply-to`, or one that is another flag (an unset variable), is
+refused. A message the Inbox refuses leaves its question recorded and unsent without holding up the
+others: `wf ask --q <n> --body …` (or the same words again) replaces the unsent message, and
+`wf ask --withdraw <n> "<why>"` drops it without recording a decision. A send whose outcome is
+unknown (a timeout, a process cut off after the post) may already be in the person's Inbox: it is
+retried unchanged, and wf refuses to replace or withdraw it until a retry says sent or refused
+(`--withdraw <n> --even-if-sent` overrides, on purpose). A question the round asked (BLOCKED.md, an
+assessment ruling) is never replaced or withdrawn. In a T3 thread wf files these messages under the
+thread, so a reply wakes a finished subagent (the T3 plugin's guidance; `process/LIFECYCLE.md`).
+The Inbox's own notes that Plannotator 0.29.7 marks (a 👍, set aside, reopened, ship, moved, Tidy,
+a scheduled run's note) are not read as the person's answer; a note kind a later release adds is
+read as a reply until the adapter learns it.
 
 ## T2 in the Inbox
 

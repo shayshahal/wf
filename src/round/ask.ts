@@ -7,7 +7,7 @@
 //   wf ask ["<question>"] --body <file>|- [--thread <name> | --reply-to <message id>] [--subject …] [--attach <path>]...
 //                                                                        → q<n>, sent to the person's Inbox at once
 //   wf ask --q <n> ["<question>"] --body …                               → replaces q<n>'s unsent message (same q, same key)
-//   wf ask --withdraw <n> ["<why>"]                                      → q<n>, never sent, withdrawn: no decision recorded
+//   wf ask --withdraw <n> [--even-if-sent] ["<why>"]                     → q<n>, never sent, withdrawn: no decision recorded
 // With --body (or --thread, --reply-to, --attach) the question carries the agent's own Inbox message:
 // its markdown (:::question blocks), where it lands, its files. It is recorded before it is sent, and
 // sent through the round's transport (inbox.ts), never only in the Inbox. Without "<question>" the
@@ -27,7 +27,7 @@ import { readState, roundFile, toplevelOf, writeState } from './state.ts';
 import type { Question, State } from './state.ts';
 import { isAssessmentRulingSource } from './agreement.ts';
 import { seams } from '../seams.ts';
-import { askEnvelope, questionPrompt, readBodyArg, replaceableAsk, replyToGap, resolveAttachments, sameAsk, syncAndShow, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
+import { askEnvelope, flagValue, questionPrompt, readBodyArg, replaceableAsk, replyToGap, resolveAttachments, sameAsk, syncAndShow, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
 import type { AskTransport } from './inbox.ts';
 
 const PEOPLE = ['user', ...people];
@@ -87,8 +87,7 @@ export function parseArgs<V extends string, B extends string = never>(argv: stri
 	for (let i = 0; i < argv.length; i++) {
 		const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
 		if (name && valued.includes(name as V)) {
-			if (i + 1 >= argv.length) throw new Error(`--${name} needs a value`);
-			out[name] = argv[++i];
+			out[name] = flagValue(argv, i++, name);
 		} else if (name && booleans.includes(name as B)) out[name] = true;
 		else if (name) throw new Error(`unknown flag ${argv[i]}`);
 		else out.positionals.push(argv[i]);
@@ -126,7 +125,9 @@ export function addAskedQuestion(state: State, worktree: string, ask: { to: stri
 	const target = replaceableAsk(state, ask, replace);
 	if (target) {
 		// n and asked stay, so the key stays: a never-sent message under it can be replaced (see replaceableAsk).
+		// The refused send's record goes: the new message has not been sent.
 		const updated: Question = { ...target, text: ask.text };
+		delete updated.inbox_send;
 		const question = { ...updated, inbox_message: askEnvelope(worktree, updated, transport) };
 		return { state: { ...state, questions: (state.questions ?? []).map((q) => (q === target ? question : q)) }, question, reused: false, replaced: true };
 	}
@@ -139,10 +140,10 @@ export function addAskedQuestion(state: State, worktree: string, ask: { to: stri
 // Pure: a question number as `wf ask --q`/`--withdraw` and `wf decide --q` take it (`3` or `q3`), or null.
 const questionNumber = (arg: string) => (/^q?\d+$/.test(arg.trim()) ? Number(arg.trim().replace(/^q/, '')) : null);
 
-function runWithdraw(a: { withdraw?: string; positionals: string[] }, others: boolean): void {
+function runWithdraw(a: { withdraw?: string; 'even-if-sent'?: true; positionals: string[] }, others: boolean): void {
 	const n = questionNumber(a.withdraw ?? '');
 	if (n === null || others) {
-		console.error(n === null ? `wf ask: --withdraw ${a.withdraw} is not a question number` : 'wf ask --withdraw <n> ["<why>"] takes no other flag');
+		console.error(n === null ? `wf ask: --withdraw ${a.withdraw} is not a question number` : 'wf ask --withdraw <n> [--even-if-sent] ["<why>"] takes no other flag');
 		refuseCaller();
 	}
 	const { toplevel } = roundState('ask');
@@ -150,7 +151,7 @@ function runWithdraw(a: { withdraw?: string; positionals: string[] }, others: bo
 	const done = { question: null as Question | null };
 	try {
 		writeState(toplevel, (state) => {
-			const result = withdrawQuestion(state, n, reason);
+			const result = withdrawQuestion(state, n, reason, undefined, a['even-if-sent'] === true);
 			done.question = result.question;
 			return result.state;
 		});
@@ -169,7 +170,11 @@ export async function runAsk(argv: string[]): Promise<void> {
 		console.error(`wf ask: ${(e as Error).message}`);
 		refuseCaller();
 	}
-	const a = parse('ask', argv, ['to', 'default', 'body', 'thread', 'reply-to', 'subject', 'q', 'withdraw'], ['blocked']);
+	const a = parse('ask', argv, ['to', 'default', 'body', 'thread', 'reply-to', 'subject', 'q', 'withdraw'], ['blocked', 'even-if-sent']);
+	if (a['even-if-sent'] && a.withdraw === undefined) {
+		console.error('wf ask: --even-if-sent goes with --withdraw <n> only');
+		refuseCaller();
+	}
 	if (a.withdraw !== undefined) {
 		runWithdraw(a, attach.length > 0 || [a.to, a.default, a.body, a.thread, a['reply-to'], a.subject, a.q, a.blocked].some((v) => v !== undefined));
 		return;
@@ -187,7 +192,7 @@ export async function runAsk(argv: string[]): Promise<void> {
 		: to !== 'user' ? `--body, --thread, --reply-to, --subject and --attach send to the person's Inbox: only a question --to user goes there`
 		: a.thread !== undefined && a['reply-to'] !== undefined ? '--thread names a new or existing thread, --reply-to answers in the thread of that message: give one'
 		: a.thread !== undefined ? threadNameGap(a.thread)
-		: a['reply-to'] !== undefined ? replyToGap(a['reply-to'])
+		: a['reply-to'] !== undefined ? replyToGap(a['reply-to'], seams.inbox?.messageIdGap ?? null)
 		// The message is the agent's own words: a default not in them never reaches the person, and
 		// BLOCKED.md's Question line would record one question while the body asks another.
 		: a.body !== undefined && a.default !== undefined ? '--default is not sent with --body: write the default into the body (Recommended: …) and leave --default out'
@@ -221,7 +226,7 @@ export async function runAsk(argv: string[]): Promise<void> {
 		source = 'BLOCKED.md';
 	}
 	if (!text) {
-		console.error(`usage: wf ask "<question>" [--to ${PEOPLE.join('|')}] [--default "<default>"] · wf ask --blocked · wf ask ["<question>"] --body <file>|- [--thread <name> | --reply-to <message id>] [--subject "<one line>"] [--attach <path>]... [--q <n> (replaces q<n>'s unsent message)] · wf ask --withdraw <n> ["<why>"]${body ? ' (the body has no :::question block: give the question\'s text)' : ''}`);
+		console.error(`usage: wf ask "<question>" [--to ${PEOPLE.join('|')}] [--default "<default>"] · wf ask --blocked · wf ask ["<question>"] --body <file>|- [--thread <name> | --reply-to <message id>] [--subject "<one line>"] [--attach <path>]... [--q <n> (replaces q<n>'s unsent message)] · wf ask --withdraw <n> [--even-if-sent] ["<why>"]${body ? ' (the body has no :::question block: give the question\'s text)' : ''}`);
 		refuseCaller();
 	}
 	if (!sending) {
@@ -239,7 +244,7 @@ export async function runAsk(argv: string[]): Promise<void> {
 			return result.state;
 		});
 	} catch (e) {
-		console.error(`wf ask --q: ${(e as Error).message}`);
+		console.error(`wf ask: ${(e as Error).message}`);
 		process.exit(2);
 	}
 	const q = asked.question as Question;

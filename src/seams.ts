@@ -61,10 +61,21 @@ export type ReviewInbox = {
 // `post` sends one envelope (state.ts InboxEnvelope); a retry with its key answers with the first message.
 // `notice` is what the transport could not promise about this send (a reply that will not wake the
 // session that asked), said once by the command.
+// A failed `post` throws; its error's `sendOutcome` (InboxSendOutcome) says what became of the message.
+// `messageIdGap`: why a `--reply-to` value is not one of this transport's message ids, or null.
 export type QuestionInbox = {
 	post: (o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] }) => Promise<{ ref: string; url: string; notice?: string }>;
 	read: (o: { worktree: string; ref: string }) => Promise<QuestionReply | null>;
+	messageIdGap?: (id: string) => string | null;
 };
+/**
+ * What an error thrown by QuestionInbox.post says about its message, as the error's `sendOutcome`.
+ * 'not-sent': nothing was posted (the Inbox refused it, or the call never reached the Inbox); `code` is the
+ * transport's own refusal code when it gave one. 'key-used': the key already names an earlier message with
+ * other content, and that message is in the Inbox. An error without `sendOutcome` may have posted (a timeout,
+ * a process that died, an answer that could not be read): only a retry of the same message tells.
+ */
+export type InboxSendOutcome = { readonly outcome: 'not-sent' | 'key-used'; readonly code: string | null };
 /** A native review handoff names exact artifacts; the session, not wf, invokes its UI tools. */
 export type ReviewPresentation = {
 	readonly worktree: string;
