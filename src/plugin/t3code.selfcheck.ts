@@ -9,7 +9,7 @@ import { WF_ROOT } from '../paths.ts';
 import { agreementSha } from '../round/agreement.ts';
 import { approvalIdentity, trackerNotePath } from '../gates/content-identity.ts';
 import { lastField, readVerdict } from '../gates/review-format.ts';
-import { t3Presentation, t3WorkspaceHandoff } from './t3code.ts';
+import { T3_INBOX_GUIDANCE, t3Presentation, t3WorkspaceHandoff } from './t3code.ts';
 
 assert.equal(t3Presentation({}), null);
 assert.equal(t3Presentation({ T3CODE_PROJECT_ROOT: '  ', T3_MCP_URL: '' }), null);
@@ -28,6 +28,14 @@ assert.ok(!native.guidance.includes('secret-not-for-output'));
 assert.match(native.guidance, /discover their names and input schemas/);
 // 2026-11-28: the subagent route first, the existing-worktree launch as the fallback.
 assert.match(native.guidance, /delegate_task with isolation "worktree".*wf new <branch> --here .*then wf next/);
+// 2026-11-29: a reply wakes a finished T3 subagent only when wf sent the message (filed under the T3 thread).
+assert.ok(native.guidance.includes(T3_INBOX_GUIDANCE));
+assert.match(T3_INBOX_GUIDANCE, /everything that expects the person's reply goes through wf/);
+assert.match(T3_INBOX_GUIDANCE, /wf ask "<question>" --body <file>\|- /);
+assert.match(T3_INBOX_GUIDANCE, /"Plannotator Inbox: <title> \(<reply id>\)": run `wf inbox` .*`wf decide`/);
+assert.match(T3_INBOX_GUIDANCE, /`wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer/);
+assert.match(T3_INBOX_GUIDANCE, /Never answer with the plannotator_inbox tool/);
+assert.match(T3_INBOX_GUIDANCE, /one more task completion each time a reply wakes this thread/);
 assert.match(native.guidance, /fallback: wf new <branch> from the project root, then thread_launch with workspaceStrategy\.type existing_worktree/);
 assert.match(native.guidance, /adopted checkout \(wf new --here\): reap may run in the bound thread itself/);
 assert.equal(t3WorkspaceHandoff({}), null);

@@ -6,7 +6,8 @@
 //
 // The Inbox is shared, so the data dir is whatever the user configured: unlike the review adapter
 // (plannotator.ts), this one never sets PLANNOTATOR_DATA_DIR. The stdio server takes its identity
-// (agent_session, agent_host) from the Pi or Claude session it runs inside; nothing is faked here.
+// (agent_session, agent_host) from the Pi or Claude session it runs inside, or from the T3 Code thread when
+// there is one (inboxSessionEnv names it); nothing is faked here.
 //
 // Upstream contract read from backnotprop/plannotator main (2026-10-12):
 //   packages/server/inbox-mcp.ts, packages/core/inbox-types.ts, packages/shared/inbox/store.ts.
@@ -96,8 +97,8 @@ function parseIncoming(line: string): Incoming | null {
 	return 'result' in value ? { kind: 'result', id, result: value.result } : null;
 }
 
-/** A tools/call result as its structuredContent, or why it is not one. */
-function parseToolResult(result: unknown, tool: string): Json {
+/** A tools/call result as its structuredContent and its text, or why it is not one. */
+function parseToolResult(result: unknown, tool: string): ToolAnswer {
 	if (!isRecord(result)) throw new InboxError('protocol', `${tool} answered with a result that is not an object`);
 	if (result.isError === true) {
 		const first = Array.isArray(result.content) ? result.content.find((c: unknown) => isRecord(c) && typeof c.text === 'string') : undefined;
@@ -107,7 +108,60 @@ function parseToolResult(result: unknown, tool: string): Json {
 		throw new InboxError('refused', `the Inbox refused ${tool}: ${text}`, code);
 	}
 	if (!isRecord(result.structuredContent)) throw new InboxError('protocol', `${tool} answered without structuredContent`);
-	return result.structuredContent;
+	const text = Array.isArray(result.content) ? result.content.flatMap((c: unknown) => (isRecord(c) && typeof c.text === 'string' ? [c.text] : [])).join('\n') : '';
+	return { structured: result.structuredContent, text };
+}
+
+/** What one tool call answered: the structuredContent wf relies on, and the text the agent would read. */
+type ToolAnswer = { structured: Json; text: string };
+
+// ── who the Inbox files a message under
+
+/**
+ * The environment of a `plannotator inbox mcp` call. In a T3 Code thread (T3CODE_THREAD_ID) the call names the
+ * thread itself (PLANNOTATOR_SESSION_TAG `t3:<thread>`): the Inbox files the message under host `t3` and wakes
+ * that thread with the person's reply through T3, after T3 has ended the agent's process. Measured 2026-11-29
+ * (T3 0.1.14-nightly, Plannotator 0.29.6): T3 ends a delegated child's Pi process 0.4 s after its task finishes,
+ * and a reply filed under the Pi session waited until something started it again; one filed under the T3
+ * thread went in 55 ms after the person sent it and the child resumed with its history. The stdio server
+ * already prefers the T3 thread, unless an inherited tag names another session (inboxHostSessionFromEnv in
+ * apps/hook/server/inbox-mcp-shim.ts): naming it keeps agree, review and ask on one sender, whatever the
+ * shell inherited. Outside T3 the environment is passed as it is: the session the shell names (Pi, Claude
+ * Code) is the sender, and its own connection delivers the reply while it runs.
+ */
+export function inboxSessionEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const t3Thread = env.T3CODE_THREAD_ID?.trim();
+	return t3Thread ? { ...env, PLANNOTATOR_SESSION_TAG: `t3:${t3Thread}` } : env;
+}
+
+// The send result's last sentence when the reply will start a turn by itself (packages/server/inbox-mcp.ts
+// INBOX_REPLY_ARRIVES_TEXT, 0.29.6). Its other endings say the reply waits: no T3 sign-in reaches the thread,
+// T3 refused a lapsed one, or T3 did not answer the lookup within its few seconds.
+const REPLY_ARRIVES = 'reply arrives in this session by itself, as a new message';
+
+// Where T3 runs on this machine (T3 Settings → Environments → Copy MCP URL), for the sign-in command.
+const T3_MCP_URL = 'http://127.0.0.1:3773/mcp';
+
+/**
+ * What a send could not promise, for the agent to say once: in a T3 thread, a send whose result does not say
+ * the reply arrives by itself. The Inbox then holds the reply (`t3_wait`) until the person signs in again or
+ * T3 answers; a T3 sign-in lasts 30 days. Null outside T3, where the session's own connection wakes it.
+ */
+export function wakeNotice(env: NodeJS.ProcessEnv, sendText: string): string | null {
+	if (!env.T3CODE_THREAD_ID?.trim() || sendText.includes(REPLY_ARRIVES)) return null;
+	return `wf inbox: the Inbox did not confirm that the reply will wake this T3 thread once T3 has stopped it. The reply waits in the Inbox ("Waiting for T3 Code…"). If the window says sign in, the person runs: plannotator t3 login --url ${T3_MCP_URL}. If T3 was not answering, the reply goes in once it runs again. Until then, read the reply with wf inbox when you next work.`;
+}
+
+/** send_message's arguments for one envelope. A reply_to message joins that thread: no thread name beside it. */
+export function sendMessageArgs(o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] }): Json {
+	return {
+		body: o.body,
+		subject: o.subject,
+		...(o.reply_to ? { reply_to: o.reply_to } : { thread: o.thread ?? o.key }),
+		...(o.attachments?.length ? { attachments: o.attachments } : {}),
+		idempotency_key: o.key,
+		project_path: o.worktree,
+	};
 }
 
 // ── one call
@@ -118,11 +172,16 @@ function describeExit(code: number | null, signal: NodeJS.Signals | null) {
 
 /** Runs `tool` once through a fresh `plannotator inbox mcp` and returns its structuredContent. */
 async function callTool(options: InboxOptions, operation: InboxOperation, worktree: string, tool: string, args: Json): Promise<Json> {
+	return (await callToolAnswer(options, operation, worktree, tool, args)).structured;
+}
+
+/** Runs `tool` once through a fresh `plannotator inbox mcp` and returns its structuredContent and text. */
+async function callToolAnswer(options: InboxOptions, operation: InboxOperation, worktree: string, tool: string, args: Json): Promise<ToolAnswer> {
 	const { file, args: argv } = options.command(operation);
-	return new Promise<Json>((resolve, reject) => {
+	return new Promise<ToolAnswer>((resolve, reject) => {
 		let child: ChildProcessWithoutNullStreams;
 		try {
-			child = spawn(file, argv, { cwd: worktree, env: options.env ?? process.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+			child = spawn(file, argv, { cwd: worktree, env: inboxSessionEnv(options.env ?? process.env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
 		} catch (cause) {
 			reject(new InboxError('start-failed', `could not start ${file} in ${worktree}: ${cause instanceof Error ? cause.message : 'unknown error'}`, null, { cause }));
 			return;
@@ -139,7 +198,7 @@ async function callTool(options: InboxOptions, operation: InboxOperation, worktr
 		// A call is over once the process is gone: the success path closes stdin and waits for it to
 		// exit, every failure path kills it. The answer is delivered after that, so a caller never
 		// holds a result while a process of this call still runs.
-		const settle = (outcome: { ok: true; value: Json } | { ok: false; error: InboxError }) => {
+		const settle = (outcome: { ok: true; value: ToolAnswer } | { ok: false; error: InboxError }) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
@@ -284,12 +343,14 @@ function assertThreadName(key: string) {
 /** A QuestionInbox over the given command. Exported for the selfcheck, which runs a fake server. */
 export function createQuestionInbox(options: InboxOptions): QuestionInbox {
 	return {
-		async post({ worktree, key, subject, body }) {
-			assertThreadName(key);
-			// thread = key: one question, one thread of its own, joined again by the same key. The idempotency
-			// key makes a retried post answer with the first message instead of posting twice.
-			const content = await callTool(options, 'post', worktree, 'send_message', { body, subject, thread: key, idempotency_key: key, project_path: worktree });
-			return parseSent(content);
+		async post(envelope) {
+			assertThreadName(envelope.key);
+			if (envelope.thread !== undefined) assertThreadName(envelope.thread);
+			// Without a thread or reply_to, thread = key: one question, one thread of its own, joined again by the
+			// same key. The idempotency key makes a retried post answer with the first message, never a second.
+			const answer = await callToolAnswer(options, 'post', envelope.worktree, 'send_message', sendMessageArgs(envelope));
+			const notice = wakeNotice(options.env ?? process.env, answer.text);
+			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
 		},
 		async read({ worktree, ref }) {
 			const content = await callTool(options, 'read', worktree, 'read_thread', { message_id: ref, project_path: worktree });

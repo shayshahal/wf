@@ -57,8 +57,11 @@ export type ReviewInbox = {
 	verdict: (o: { worktree: string; ref: string }) => Promise<InboxReviewVerdict | null>;
 };
 // A question inbox carries messages, not round decisions or human gate approvals.
+// `post` sends one envelope (state.ts InboxEnvelope); a retry with its key answers with the first message.
+// `notice` is what the transport could not promise about this send (a reply that will not wake the
+// session that asked), said once by the command.
 export type QuestionInbox = {
-	post: (o: { worktree: string; key: string; subject: string; body: string }) => Promise<{ ref: string; url: string }>;
+	post: (o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] }) => Promise<{ ref: string; url: string; notice?: string }>;
 	read: (o: { worktree: string; ref: string }) => Promise<QuestionReply | null>;
 };
 /** A native review handoff names exact artifacts; the session, not wf, invokes its UI tools. */

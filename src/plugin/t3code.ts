@@ -6,6 +6,9 @@ import type { NativePresentation, Seams } from '../seams.ts';
 import { decisionSheetGuidance } from '../round/presentation.ts';
 import { readT3BoundWorkspace } from './t3-workspace.ts';
 
+/** In a T3 thread, what expects the person's reply goes through wf, so the reply can wake the thread after T3 stopped it. */
+export const T3_INBOX_GUIDANCE = 'Inbox in a T3 thread: everything that expects the person\'s reply goes through wf, which files it under this T3 thread, so the reply starts a new turn here even after T3 has stopped this session (a finished subagent included). Ask with `wf ask "<question>" --body <file>|- [--thread <name>] [--attach <path>]` (body: markdown with :::question blocks); it records q<n> and sends at once. A reply arrives as a new turn that starts "Plannotator Inbox: <title> (<reply id>)": run `wf inbox` to save it, record the ruling with `wf decide`, and answer in that thread through wf with that reply id: `wf ask --reply-to <reply id> --body -` when you ask again, `wf inbox --reply-to <reply id> --body -` when you expect no answer. Never answer with the plannotator_inbox tool or any other Inbox tool of the harness: it files the message under the agent session, which ends with the task, and splits the thread across two senders. That tool is only for messages that expect no reply and belong to no wf thread. If wf says the Inbox did not confirm the wake, pass its sign-in line on to the person once. A parent that delegated this round gets one more task completion each time a reply wakes this thread: read it as the child\'s next result.';
+
 const insideT3Session = (env: NodeJS.ProcessEnv) => Boolean(
 	(env.T3_MCP_URL?.trim() && env.T3_MCP_BEARER_TOKEN?.trim())
 	|| (env.T3_ACP_MCP_ENDPOINT?.trim() && env.T3_ACP_MCP_AUTHORIZATION?.trim()),
@@ -35,6 +38,11 @@ export function t3Presentation(env: NodeJS.ProcessEnv): NativePresentation | nul
 			'A running T3 thread cannot rebind. Without delegation (a bare-repository project, or no delegate_task), use the fallback: wf new <branch> from the project root, then thread_launch with workspaceStrategy.type existing_worktree and its exact worktreePath; discover the actual tool schema first. Keep the wf round branch unchanged there: omit optional branch metadata, which T3 may auto-rename for temporary-looking names. That launch does not wake its parent: read it with thread_wait.',
 			'Existing-worktree launch reruns T3 project setup scripts: verify they are empty or safely repeatable before launching. Resume never runs wf new or repeats round initialization.',
 			'Before reap, finish posting. A wf-made checkout: archive/leave all round-bound threads, launch a root-workspace cleanup session and run reap there; moving this shell is insufficient. The binding check knows only the calling thread, not sibling threads. An adopted checkout (wf new --here): reap may run in the bound thread itself; it releases the stack and project resources and removes .wf/, and leaves the T3 worktree and its branch for T3 to remove with the thread.',
+			// 2026-11-29: T3 ends a delegated child's Pi process as soon as its task finishes, and an idle one after
+			// 30 min. A reply to a message the agent's own Inbox tool sent (filed under that Pi session) waited
+			// until something started the session again; one sent through wf (filed under this T3 thread) started a
+			// new turn in the finished child 55 ms after the person sent it.
+			T3_INBOX_GUIDANCE,
 			'Keep absolute paths in handoffs and verify each file target exists before linking it. Native round presentation belongs in the session bound to that same worktree.',
 			'Plans/agreements and reviews: show the compact decision sheet and relevant generated view inline in this chat. Use html_preview to inspect layout/console, then html_render before asking for a verdict. A file path or printed handoff is not a presentation.',
 			'Live app: preview_open, then preview_navigate to the project URL or its environment-port target. Keep the returned tabId for subsequent actions; operate only your own tab.',

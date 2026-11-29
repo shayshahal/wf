@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { InboxError, createQuestionInbox, questionInbox } from './plannotator-inbox.ts';
+import { InboxError, createQuestionInbox, inboxSessionEnv, questionInbox, sendMessageArgs, wakeNotice } from './plannotator-inbox.ts';
 import type { InboxOptions } from './plannotator-inbox.ts';
 
 let failures = 0;
@@ -21,7 +21,7 @@ const { FAKE_STATE, FAKE_LOG, FAKE_PID, FAKE_MODE = '' } = process.env;
 const modes = new Set(FAKE_MODE.split(',').filter(Boolean));
 const log = (entry) => fs.appendFileSync(FAKE_LOG, JSON.stringify(entry) + '\n');
 fs.appendFileSync(FAKE_PID, process.pid + '\n');
-log({ started: true, cwd: process.cwd(), dataDir: process.env.PLANNOTATOR_DATA_DIR ?? null, session: process.env.PI_SESSION_ID ?? null });
+log({ started: true, cwd: process.cwd(), dataDir: process.env.PLANNOTATOR_DATA_DIR ?? null, session: process.env.PI_SESSION_ID ?? null, tag: process.env.PLANNOTATOR_SESSION_TAG ?? null });
 if (modes.has('stderr-noise')) process.stderr.write('x'.repeat(200000));
 if (modes.has('stderr-note')) process.stderr.write('inbox store locked\n');
 const state = () => JSON.parse(fs.readFileSync(FAKE_STATE, 'utf8'));
@@ -74,7 +74,9 @@ function sendMessage(id, a) {
   sent(id, s, msg, false);
 }
 function sent(id, s, m, replayed) {
-  ok(id, (replayed ? 'Already sent' : 'Sent') + ' to the Plannotator Inbox', {
+  // The real result's last sentence says whether the reply wakes the sender (inbox-mcp.ts replyNextStepText).
+  const next = modes.has('wakes') ? " The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn, or go on with other work." : " The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+  ok(id, (replayed ? 'Already sent' : 'Sent') + ' to the Plannotator Inbox.' + next, {
     message_id: m.id, thread_id: m.thread_id, new_thread: m.thread_id === m.id, thread_name: s.messages.find((x) => x.id === m.thread_id).thread_name ?? null,
     project: { id: 'proj_1', name: 'p', root: '/p' }, questions: [], attachments: [], superseded: [], replayed, cursor: s.n,
     url: 'http://localhost:1/#thread=' + m.thread_id,
@@ -148,7 +150,7 @@ writeFileSync(serverFile, FAKE_SERVER);
 
 type Message = Record<string, unknown>;
 type State = { n: number; messages: Message[]; thread_override?: Record<string, Message[]> };
-type LogEntry = { started?: boolean; cwd?: string; dataDir?: string | null; session?: string | null; tool?: string; method?: string | null; id?: unknown; params?: Record<string, unknown> | null; arguments?: Record<string, unknown>; response?: Record<string, unknown> };
+type LogEntry = { started?: boolean; cwd?: string; dataDir?: string | null; session?: string | null; tag?: string | null; tool?: string; method?: string | null; id?: unknown; params?: Record<string, unknown> | null; arguments?: Record<string, unknown>; response?: Record<string, unknown> };
 
 let scenario = 0;
 /** A fresh fake Inbox (own state, log and pid files) and an adapter that runs it. */
@@ -438,6 +440,44 @@ try {
 			restore('Path', saved.Path);
 			restore('LOCALAPPDATA', saved.local);
 		}
+	}
+	// ── who the message is filed under, and what a send could not promise (2026-11-29: a reply filed under a
+	// T3 child's Pi session waited after T3 ended it; one filed under the T3 thread woke the finished child)
+	{
+		const t3 = 'thread:delegated-task:command%3Amcp%3A9df4';
+		const inT3 = inboxSessionEnv({ T3CODE_THREAD_ID: ` ${t3} `, PI_SESSION_ID: '01a2', PLANNOTATOR_SESSION_TAG: 'claude-code:abc' });
+		check('in a T3 thread the call names the thread as its session, over an inherited tag and the Pi session', inT3.PLANNOTATOR_SESSION_TAG === `t3:${t3}` && inT3.PI_SESSION_ID === '01a2', JSON.stringify(inT3));
+		const plain = { PI_SESSION_ID: '01a2' };
+		check('outside T3 the environment is passed as it is: the session the shell names sends', inboxSessionEnv(plain) === plain && inboxSessionEnv({ T3CODE_THREAD_ID: '  ' }).PLANNOTATOR_SESSION_TAG === undefined);
+		const base = { worktree, key: 'wf-q-1', subject: 's', body: 'b' };
+		check('send_message: no thread and no reply_to → the key names the thread', JSON.stringify(sendMessageArgs(base)) === JSON.stringify({ body: 'b', subject: 's', thread: 'wf-q-1', idempotency_key: 'wf-q-1', project_path: worktree }), JSON.stringify(sendMessageArgs(base)));
+		check('send_message: a thread name is the thread, the key stays the idempotency key', JSON.stringify(sendMessageArgs({ ...base, thread: 'TEST — wf ask' })) === JSON.stringify({ body: 'b', subject: 's', thread: 'TEST — wf ask', idempotency_key: 'wf-q-1', project_path: worktree }));
+		const replying = sendMessageArgs({ ...base, thread: 'ignored', reply_to: 'msg_9', attachments: ['/a.md'] });
+		check('send_message: reply_to joins that thread with no thread name beside it; attachments pass through', JSON.stringify(replying) === JSON.stringify({ body: 'b', subject: 's', reply_to: 'msg_9', attachments: ['/a.md'], idempotency_key: 'wf-q-1', project_path: worktree }), JSON.stringify(replying));
+		const arrives = "Sent. The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn.";
+		check('no notice outside T3, whatever the send said', wakeNotice({}, 'Sent.') === null);
+		check('no notice in T3 when the send says the reply arrives by itself', wakeNotice({ T3CODE_THREAD_ID: t3 }, arrives) === null);
+		const notice = wakeNotice({ T3CODE_THREAD_ID: t3 }, "Sent. The person's reply won't arrive in this session by itself.");
+		check('in T3 a send that does not promise the wake gets a notice with the sign-in command and the read-later fallback', notice !== null && /plannotator t3 login --url http:\/\/127\.0\.0\.1:3773\/mcp/.test(notice) && /wf inbox/.test(notice), String(notice));
+
+		const env = (extra: NodeJS.ProcessEnv) => { const e = { ...process.env, ...extra }; delete e.T3CODE_THREAD_ID; delete e.PLANNOTATOR_SESSION_TAG; return { ...e, ...extra }; };
+		const sleeping = fake('', {});
+		const sleepingT3 = createQuestionInbox({ command: () => ({ file: process.execPath, args: [serverFile] }), timeoutMs: 15_000, exitGraceMs: 2_000, env: env({ FAKE_STATE: sleeping.files.state, FAKE_LOG: sleeping.files.log, FAKE_PID: sleeping.files.pid, FAKE_MODE: '', T3CODE_THREAD_ID: t3 }) });
+		const sent = await sleepingT3.post({ worktree, key: 'wf-q-t3', subject: 's', body: ':::question\nWhich?\n:::', thread: 'TEST — wf ask from subagent', attachments: [serverFile] });
+		const started = sleeping.log().find((l) => l.started);
+		check('a T3 post runs the Inbox server as the T3 thread', started?.tag === `t3:${t3}`, JSON.stringify(started));
+		check('...lands in the named thread with its attachments', sleeping.state().messages[0]?.thread_name === 'TEST — wf ask from subagent' && JSON.stringify(sleeping.log().find((l) => l.tool === 'send_message')?.arguments?.attachments) === JSON.stringify([serverFile]));
+		check('...and carries the notice when the Inbox did not promise the wake', typeof sent.notice === 'string' && /plannotator t3 login/.test(sent.notice), JSON.stringify(sent));
+		const replied = await sleepingT3.post({ worktree, key: 'wf-n-t3', subject: 's', body: 'thanks', reply_to: sent.ref });
+		check('a reply_to post joins the asking thread', sleeping.state().messages.find((m) => m.id === replied.ref)?.thread_id === sent.ref);
+		const awake = fake('wakes', {});
+		const awakeT3 = createQuestionInbox({ command: () => ({ file: process.execPath, args: [serverFile] }), timeoutMs: 15_000, exitGraceMs: 2_000, env: env({ FAKE_STATE: awake.files.state, FAKE_LOG: awake.files.log, FAKE_PID: awake.files.pid, FAKE_MODE: 'wakes', T3CODE_THREAD_ID: t3 }) });
+		const woken = await awakeT3.post({ worktree, key: 'wf-q-t3', subject: 's', body: 'b' });
+		check('no notice when the Inbox promised the wake', woken.notice === undefined, JSON.stringify(woken));
+		const plainInbox = createQuestionInbox({ command: () => ({ file: process.execPath, args: [serverFile] }), timeoutMs: 15_000, exitGraceMs: 2_000, env: env({ FAKE_STATE: sleeping.files.state, FAKE_LOG: sleeping.files.log, FAKE_PID: sleeping.files.pid, FAKE_MODE: '', PI_SESSION_ID: '01a2' }) });
+		const plainSent = await plainInbox.post({ worktree, key: 'wf-q-plain', subject: 's', body: 'b' });
+		const plainStart = sleeping.log().filter((l) => l.started).at(-1);
+		check('outside T3 the server runs as the session the shell names, with no tag and no notice', plainStart?.tag === null && plainStart.session === '01a2' && plainSent.notice === undefined, JSON.stringify(plainStart));
 	}
 } finally {
 	rmSync(root, { recursive: true, force: true });

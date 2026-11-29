@@ -1,7 +1,7 @@
 // ask.selfcheck.ts — node ask.selfcheck.ts → exit 0 when green.
 // Pure arms: a question opens, the round waits on its person, an answer closes it, the gate holds.
 import { preAgreementDecisions } from './prompt.ts';
-import { addQuestion, appendAnswer, blockedQuestion, closeQuestion, openQuestionGate, openRevisions, parseArgs, questionLines, reviseState } from './ask.ts';
+import { addAskedQuestion, addQuestion, appendAnswer, blockedQuestion, closeQuestion, openQuestionGate, openRevisions, parseArgs, questionLines, reviseState } from './ask.ts';
 
 let failures = 0;
 const check = (name: string, cond: boolean, detail: unknown = '') =>
@@ -15,6 +15,12 @@ check('the default is kept', one.questions[0].default === 'hide');
 const two = addQuestion(one, { to: 'einat', text: 'error wording?' }, t);
 check('a second question is q2; the round still waits on the oldest', two.questions[1].n === 2 && two.waiting_on === 'user', JSON.stringify(two));
 check('the other fields are kept', two.round === 'fix/x' && two.step === 'plan');
+// wf ask --body: the question and its Inbox envelope are one record; a retry of the same ask is the same q.
+const own = addAskedQuestion(two, '/w', { to: 'user', text: 'which queue?' }, { body: ':::question\nwhich queue?\n:::', thread: 'T' }, t);
+check('an asked question with a body is q3, waits like any question, and carries its envelope', own.question.n === 3 && !own.reused && own.state.questions?.[2].inbox_message?.thread === 'T' && own.state.waiting_on === 'user', JSON.stringify(own.state.questions?.[2]));
+const ownAgain = addAskedQuestion(own.state, '/w', { to: 'user', text: 'which queue?' }, { body: ':::question\nwhich queue?\n:::', thread: 'T' }, 'later');
+check('the same ask again reuses q3 and changes nothing', ownAgain.reused && ownAgain.question.n === 3 && ownAgain.state === own.state);
+check('the gate names it like any open question', openQuestionGate(own.state)?.includes('q3 → user: which queue?') === true, openQuestionGate(own.state));
 
 let threw = '';
 try { closeQuestion(two, null); } catch (e) { threw = (e as Error).message; }

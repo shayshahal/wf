@@ -140,6 +140,17 @@ sequenceDiagram
   folder holds nothing but folders and links.
 - Without delegation (a bare-repository project, where T3 cannot make worktrees), the fallback is
   the existing-worktree launch above. It does not wake its parent.
+- Asking the person from a child. T3 ends a delegated child's process as soon as its task finishes
+  (0.4 s, measured 2026-11-29), and any idle session after 30 min. The Inbox holds a reply for a
+  session that ended until that process runs again, so a reply to a message the agent sent with its
+  own Inbox tool (filed under its Pi session) waited for the parent to send the child something.
+  Everything that expects a reply goes through wf instead: `wf ask --body`, `wf agree`, `wf review`.
+  wf files those under the T3 thread, and the Inbox's T3 wake puts the reply into the finished
+  child as a new turn, with its history (55 ms after the person sent it, measured). The child
+  answers in that thread through wf too (`wf ask --reply-to` or `wf inbox --reply-to`), never with
+  the Inbox tool, or the thread gets a second sender. The parent gets one more task completion for
+  each reply that woke the child. It needs the person's T3 sign-in (`plannotator t3 login`), which
+  lasts 30 days; without it the reply waits, the window says so, and `wf ask` says it once.
 
 ## Create and prepare
 

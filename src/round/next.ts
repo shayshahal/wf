@@ -20,6 +20,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { addQuestion, blockedQuestion, openRevisions, recoverProjections } from './ask.ts';
+import { inboxNextLine } from './inbox.ts';
 import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, AGREEMENT_FILE, AGREEMENT_REVIEW_FILE, ASSESSMENT_FILE, assessmentGap, assessmentHead, assessmentVerdict, caseFiles, consequential, hasT2Walk, notAskedForGap, REVIEW_FILE, t2WalkRecipeGap, verificationCases } from './agreement.ts';
 import { contractPaths as contractPathsFile, trackerCompletionGap } from '../project.ts';
 import { classFromFiles } from '../gates/classify.ts';
@@ -464,4 +465,7 @@ export async function runNext() {
 		else if (stopped.kind === 'stopped') console.error(`wf serve: released idle server tree ${stopped.pid}`);
 	}
 	console.log(say);
+	// The wait line is what the person owes, told verbatim; how to reach them goes on its own line.
+	const inbox = /^wait /.test(say) ? inboxNextLine(current, Boolean(seams.inbox)) : null;
+	if (inbox) console.log(inbox);
 }
