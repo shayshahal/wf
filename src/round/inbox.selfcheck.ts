@@ -1,15 +1,15 @@
 // inbox.selfcheck.ts — durable question routing through real state writes and the CLI; no network.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wfSync } from '../in-process-wf.ts';
 import { fileURLToPath } from 'node:url';
 import type { QuestionInbox } from '../seams.ts';
 import { WF_ROOT } from '../paths.ts';
-import { addQuestion, closeQuestion, openQuestionGate, questionLines } from './ask.ts';
-import { applyReply, inboxKey, inboxLines, pendingPosts, syncInbox } from './inbox.ts';
+import { addAskedQuestion, addQuestion, closeQuestion, openQuestionGate, questionLines } from './ask.ts';
+import { applyReply, askEnvelope, inboxKey, inboxLines, inboxNextLine, noteKey, parseInboxArgs, pendingPosts, questionPrompt, sameAsk, sendNote, syncInbox, takeRepeated, threadNameGap } from './inbox.ts';
 import { readState, writeState } from './state.ts';
 import type { Question, QuestionReply, State } from './state.ts';
 
@@ -29,6 +29,27 @@ if (process.argv[2] === 'cli') {
 			return { ref: 'r1', text: 'Keep the agreed behavior.', sequence: 1 };
 		},
 	} });
+	process.exit(process.exitCode ?? 0);
+}
+// `wf ask --body …` and `wf inbox --reply-to …` through the real dispatcher. The transport keeps every post
+// in .wf/posts.jsonl (one message per key, as the Inbox's idempotency does) for the parent to read.
+// Modes: ok, notice (a send that could not promise the wake), fail, none (no transport configured).
+if (process.argv[2] === 'cli-run') {
+	const { run } = await import('../run.ts');
+	const mode = process.argv[3];
+	const log = join(process.cwd(), '.wf/posts.jsonl');
+	const posts = () => (existsSync(log) ? readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { key: string; ref: string }) : []);
+	const inbox: QuestionInbox = {
+		post: async (o) => {
+			if (mode === 'fail') throw new Error('transport unavailable');
+			const known = posts().find((p) => p.key === o.key);
+			const ref = known?.ref ?? `m${posts().length + 1}`;
+			if (!known) appendFileSync(log, `${JSON.stringify({ ...o, ref })}\n`);
+			return { ref, url: `http://localhost/#thread=${ref}`, ...(mode === 'notice' ? { notice: 'NOTICE: sign in to T3 again' } : {}) };
+		},
+		read: async () => null,
+	};
+	await run(process.argv.slice(4), mode === 'none' ? { inbox: null } : { inbox });
 	process.exit(process.exitCode ?? 0);
 }
 
@@ -206,6 +227,117 @@ try {
 	await syncInbox(otherDir, otherFake.inbox);
 	assert.notEqual([...fake.sent.keys()][0], [...otherFake.sent.keys()][0]);
 	console.log('  ok   two live rounds with q1 use different transport identities');
+
+	// ── the agent's own Inbox message: wf ask --body, wf inbox --reply-to (2026-11-29: in a T3 thread a
+	// message the agent's own Inbox tool sent could not wake the finished subagent; through wf it can)
+	assert.equal(questionPrompt('Context.\n\n:::question\nWhich queue?\n\n- [ ] A\n:::\n'), 'Which queue?');
+	assert.equal(questionPrompt(':::question-text\r\n\r\nYour words?\r\n:::'), 'Your words?');
+	assert.equal(questionPrompt(':::question-multi\nWhich ones?\n:::'), 'Which ones?');
+	assert.equal(questionPrompt('No block here.\n:::questionnaire\nx\n:::'), null);
+	assert.equal(threadNameGap('TEST — wf ask from subagent'), null);
+	assert.ok(threadNameGap('') && threadNameGap('a\nb') && threadNameGap('k'.repeat(121)));
+	const asked: Question = { n: 3, to: 'user', text: 'Which queue?', asked: t };
+	const own = askEnvelope(root, asked, { body: ':::question\nWhich queue?\n:::\n', thread: 'TEST', attachments: ['/a.md'] });
+	assert.equal(own.key, inboxKey(root, asked), 'the question keeps its own idempotency key');
+	assert.equal(own.body, ':::question\nWhich queue?\n:::\n\nRound question q3: the round records your answer.');
+	assert.equal(own.subject, 'q3: Which queue?');
+	assert.deepEqual([own.thread, own.reply_to, own.attachments], ['TEST', undefined, ['/a.md']]);
+	const replyEnvelope = askEnvelope(root, asked, { body: 'again?', replyTo: 'msg_7', subject: 'one\ntwo' });
+	assert.deepEqual([replyEnvelope.thread, replyEnvelope.reply_to, replyEnvelope.subject, replyEnvelope.attachments], [undefined, 'msg_7', 'one', undefined]);
+	assert.match(askEnvelope(root, asked, { thread: 'T' }).body, /^:::question-text\nWhich queue\?/, 'no body: the kit template in that thread');
+	const first = addAskedQuestion(pending, root, { to: 'user', text: 'Which queue?' }, { body: 'b', thread: 'T' }, t);
+	assert.equal(first.reused, false);
+	assert.equal(first.question.n, 2);
+	assert.equal(first.state.questions?.at(-1)?.inbox_message?.thread, 'T', 'the envelope is saved with the question, in one write');
+	const retried = addAskedQuestion(first.state, root, { to: 'user', text: 'Which queue?' }, { body: 'b', thread: 'T' }, 'later');
+	assert.ok(retried.reused && retried.question.n === 2 && retried.state === first.state, 'a retried ask reuses q2 and its key');
+	assert.equal(sameAsk(first.state, root, { to: 'user', text: 'Which queue?' }, { body: 'other', thread: 'T' }), null);
+	assert.equal(addAskedQuestion(first.state, root, { to: 'user', text: 'Which queue?' }, { body: 'b', thread: 'U' }, t).question.n, 3, 'another thread is another question');
+	assert.equal(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_1', 'b'));
+	assert.notEqual(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_2', 'b'));
+	assert.notEqual(noteKey(root, 'msg_1', 'b'), noteKey(root, 'msg_1', 'c'));
+	assert.notEqual(noteKey(root, 'msg_1', 'b'), noteKey(join(root, 'x'), 'msg_1', 'b'));
+	assert.ok(noteKey(root, 'msg_1', 'b').length <= 120);
+	assert.deepEqual(takeRepeated(['--attach', 'a', 'x', '--attach', 'b'], 'attach'), { values: ['a', 'b'], rest: ['x'] });
+	assert.throws(() => takeRepeated(['--attach'], 'attach'), /needs a value/);
+	assert.deepEqual(parseInboxArgs([]), { sync: true });
+	assert.deepEqual(parseInboxArgs(['--reply-to', 'msg_1', 'thanks', '--attach', 'f']), { sync: false, replyTo: 'msg_1', body: null, words: ['thanks'], attach: ['f'] });
+	assert.throws(() => parseInboxArgs(['thanks']), /--reply-to <message id>.*wf ask --body/);
+	assert.throws(() => parseInboxArgs(['--body', '-']), /--reply-to/);
+	assert.throws(() => parseInboxArgs(['--thread', 'x']), /unknown flag --thread/);
+	assert.equal(inboxNextLine(pending, false), null, 'no transport: no Inbox line');
+	assert.equal(inboxNextLine({ questions: [{ ...question, to: 'colleague' }] }, true), null, 'no user question: no Inbox line');
+	assert.match(inboxNextLine(pending, true) ?? '', /wf ask --reply-to <message id>.*wf inbox --reply-to <message id>.*never with the harness's own Inbox tool/);
+	console.log('  ok   own envelopes: prompt, key, thread or reply_to, retry reuse, note keys, arguments, next line');
+
+	// syncInbox sends a saved envelope as it is and says each notice once.
+	const envDir = repo('envelope', { ...pending, last_question: 0, questions: [] });
+	writeState(envDir, (s) => addAskedQuestion(s, envDir, { to: 'user', text: 'A?' }, { body: 'a', thread: 'T' }, t).state);
+	writeState(envDir, (s) => addAskedQuestion(s, envDir, { to: 'user', text: 'B?' }, { body: 'b', replyTo: 'msg_1', attachments: ['/f'] }, t).state);
+	const envPosts: Parameters<QuestionInbox['post']>[0][] = [];
+	const notices = await syncInbox(envDir, { post: async (o) => { envPosts.push(o); return { ref: `m${envPosts.length}`, url: 'u', notice: 'sign in again' }; }, read: async () => null });
+	assert.deepEqual(envPosts.map((p) => [p.body.split('\n')[0], p.thread, p.reply_to, p.attachments]), [['a', 'T', undefined, undefined], ['b', undefined, 'msg_1', ['/f']]]);
+	assert.deepEqual(notices, ['sign in again'], 'a notice is said once per sync');
+	assert.deepEqual(readState(envDir)?.questions?.map((q) => q.inbox), [{ ref: 'm1', url: 'u' }, { ref: 'm2', url: 'u' }], 'the notice is not saved as part of the ref');
+	// sendNote: posts once, records it, and a retry posts nothing.
+	const noteFake = fakeInbox();
+	const note = await sendNote(envDir, noteFake.inbox, { replyTo: 'msg_9', body: 'Recorded, thanks.' });
+	const again = await sendNote(envDir, noteFake.inbox, { replyTo: 'msg_9', body: 'Recorded, thanks.' });
+	assert.equal(noteFake.sent.size, 1);
+	assert.ok(!note.replayed && again.replayed && again.ref === note.ref);
+	assert.deepEqual(readState(envDir)?.inbox_notes?.map((n) => [n.reply_to, n.ref]), [['msg_9', note.ref]]);
+	assert.equal(readState(envDir)?.questions?.length, 2, 'a note opens no question');
+	console.log('  ok   saved envelopes sent as they are, notices once, notes idempotent and recorded');
+
+	// The CLI: refusals before anything is recorded, a recorded question before any send.
+	const askDir = repo('ask-cli', { ...pending, last_question: 0, questions: [] });
+	const runCli = (mode: string, args: string[], input?: string) => spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'cli-run', mode, ...args], { cwd: askDir, encoding: 'utf8', input });
+	const sentPosts = () => (existsSync(join(askDir, '.wf/posts.jsonl')) ? readFileSync(join(askDir, '.wf/posts.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+	const bodyFile = join(askDir, 'q.md');
+	writeFileSync(bodyFile, 'This is a TEST.\n\n:::question\nDid the reply wake the child?\n\n- [ ] Yes\n- [ ] No\n:::\n');
+	for (const [label, args] of [
+		['--to colleague with --body', ['ask', '--to', 'colleague', '--body', bodyFile]],
+		['--thread with --reply-to', ['ask', '--body', bodyFile, '--thread', 'T', '--reply-to', 'msg_1']],
+		['a two-line thread name', ['ask', '--body', bodyFile, '--thread', 'a\nb']],
+		['a missing attachment', ['ask', '--body', bodyFile, '--attach', join(askDir, 'missing.png')]],
+		['a body with no question and no text', ['ask', '--body', join(askDir, 'base.txt')]],
+		['a note without --reply-to', ['inbox', '--body', bodyFile]],
+	] as const) {
+		const refused = runCli('ok', [...args]);
+		assert.equal(refused.status, 2, `${label}: ${refused.stdout}${refused.stderr}`);
+		assert.equal(readState(askDir)?.questions?.length ?? 0, 0, `${label}: nothing recorded`);
+		assert.equal(sentPosts().length, 0, `${label}: nothing sent`);
+	}
+	const failedAsk = runCli('fail', ['ask', '--body', bodyFile, '--thread', 'TEST', '--attach', bodyFile]);
+	assert.equal(failedAsk.status, 2, failedAsk.stderr);
+	assert.match(failedAsk.stderr, /transport unavailable.*questions remain recorded/);
+	assert.equal(readState(askDir)?.questions?.[0].text, 'Did the reply wake the child?', 'a failed send leaves the question recorded, its text from the body');
+	assert.equal(readState(askDir)?.questions?.[0].inbox, undefined);
+	const sentAsk = runCli('notice', ['ask', '--body', '-', '--thread', 'TEST', '--attach', bodyFile], readFileSync(bodyFile, 'utf8'));
+	assert.equal(sentAsk.status, 0, sentAsk.stderr);
+	assert.match(sentAsk.stdout, /q1 → user: Did the reply wake the child\? \(already recorded/, 'the retry reuses q1');
+	assert.equal(sentAsk.stderr.split('NOTICE').length - 1, 1, 'the notice is said once');
+	assert.equal(readState(askDir)?.questions?.length, 1, 'a retry opens no second question');
+	assert.deepEqual(sentPosts().map((p) => [p.thread, p.attachments, p.key === inboxKey(askDir, readState(askDir)!.questions![0])]), [['TEST', [bodyFile], true]]);
+	assert.equal(readState(askDir)?.questions?.[0].inbox?.ref, 'm1');
+	const again2 = runCli('ok', ['ask', '--body', bodyFile, '--thread', 'TEST', '--attach', bodyFile]);
+	assert.equal(again2.status, 0, again2.stderr);
+	assert.equal(sentPosts().length, 1, 'sent once, whatever the retries');
+	const followUp = runCli('ok', ['ask', 'And the parent?', '--reply-to', 'r1', '--body', '-'], 'Did the parent get a completion too?');
+	assert.equal(followUp.status, 0, followUp.stderr);
+	assert.deepEqual([sentPosts()[1]?.reply_to, sentPosts()[1]?.thread, readState(askDir)?.questions?.[1].text], ['r1', undefined, 'And the parent?']);
+	const noteCli = runCli('ok', ['inbox', '--reply-to', 'r1', 'Recorded', 'with', 'wf', 'decide.']);
+	assert.equal(noteCli.status, 0, noteCli.stderr);
+	assert.match(noteCli.stdout, /^sent in reply to r1: /);
+	assert.equal(runCli('ok', ['inbox', '--reply-to', 'r1', 'Recorded', 'with', 'wf', 'decide.']).stdout.startsWith('already sent'), true);
+	assert.deepEqual([sentPosts().length, sentPosts()[2]?.body, sentPosts()[2]?.reply_to], [3, 'Recorded with wf decide.', 'r1']);
+	const noTransport = runCli('none', ['ask', '--body', bodyFile, '--thread', 'Other']);
+	assert.equal(noTransport.status, 0, noTransport.stderr);
+	assert.match(noTransport.stdout, /no Inbox here — ask it with the harness question tool/);
+	assert.equal(readState(askDir)?.questions?.length, 3, 'without a transport the question is still recorded');
+	const nextCli = runCli('ok', ['next']);
+	assert.match(nextCli.stdout, /^wait user: q1 [^\n]*\n[^]*\ninbox: `wf inbox`/m, nextCli.stdout);
+	console.log('  ok   CLI: refusals record nothing, failed sends stay recorded, retries post once, notes, fallback, next line');
 	console.log('\nall arms green');
 } finally {
 	rmSync(root, { recursive: true, force: true });

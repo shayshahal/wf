@@ -26,11 +26,16 @@ import type { MergedBaseResult } from '../gates/merged-base.ts';
 export type RoundClass = 'A' | 'B' | 'C';
 // The latest received answer in its thread's message order; transport alone grants no authority.
 export type QuestionReply = { ref: string; text: string; sequence: number };
+// One Inbox message as wf sends it. `key` is its idempotency key: the same key never posts twice.
+// Without `thread` and `reply_to` the message opens a thread named `key`.
+export type InboxEnvelope = { key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] };
 // A question `wf ask` opened; `wf decide` moves it to `answered` with its answer (ask.ts).
 export type Question = {
 	n: number; to: string; text: string; default?: string; source?: string; asked: string; answer?: string | null; answered?: string;
 	// Save the exact envelope before sending: a retry after a wf update must reuse the old template.
-	inbox_message?: { key: string; subject: string; body: string };
+	// `wf ask --body` writes the agent's own envelope (its markdown, a thread name or the message it
+	// replies to, attachments) at once; plain `wf ask` gets the kit's template from `wf inbox`.
+	inbox_message?: InboxEnvelope;
 	// The transport reference survives a session restart; a received reply is not yet a round ruling.
 	inbox?: { ref: string; url: string; reply?: QuestionReply };
 };
@@ -100,6 +105,9 @@ export type State = {
 	/** Final merge authorization survives uncertain remote outcomes and racing corrections. */
 	merge_attempt?: MergeAttempt | null;
 	last_question?: number;
+	// Messages the round sent into an Inbox thread that expect no reply (`wf inbox --reply-to`): the
+	// record of what the agent said in a thread wf opened, by idempotency key, so a retry reuses it.
+	inbox_notes?: { key: string; reply_to: string; ref: string; url: string; at: string }[];
 	// Legacy setup token retained for reading older state; show now verifies the live scenario.
 	t2_setup?: string;
 	// The tracker note `wf deliver` wrote, from the worktree's top: `wf next` reads which of its
