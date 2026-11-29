@@ -8,8 +8,8 @@ import { wfSync } from '../in-process-wf.ts';
 import { fileURLToPath } from 'node:url';
 import type { QuestionInbox } from '../seams.ts';
 import { WF_ROOT } from '../paths.ts';
-import { addAskedQuestion, addQuestion, closeQuestion, openQuestionGate, questionLines } from './ask.ts';
-import { applyReply, askEnvelope, flagValueGap, inboxFailureLine, inboxKey, inboxLines, inboxNextLine, noteKey, parseInboxArgs, pendingPosts, questionPrompt, replaceableAsk, replyToGap, sameAsk, sendInDoubt, sendNote, sendOutcomeOf, syncInbox, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
+import { addAskedQuestion, addQuestion, closeQuestion, openQuestionGate, parseArgs, questionLines } from './ask.ts';
+import { type InboxFailure, applyReply, askEnvelope, flagValueGap, inboxFailureLine, inboxKey, inboxLines, inboxNextLine, noteKey, parseInboxArgs, pendingPosts, questionPrompt, replaceableAsk, replyToGap, sameAsk, sendInDoubt, sendNote, sendOutcomeOf, syncInbox, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
 import { readState, writeState } from './state.ts';
 import type { Question, QuestionReply, State } from './state.ts';
 
@@ -70,6 +70,7 @@ if (process.argv[2] === 'cli-run') {
 	process.exit(process.exitCode ?? 0);
 }
 
+const postOutcome = (f: InboxFailure | undefined) => (f?.op === 'post' ? f.outcome : null);
 const root = mkdtempSync(join(tmpdir(), 'wf-inbox-'));
 const t = '2026-10-12T06:00:00.000Z';
 const question: Question = { n: 1, to: 'user', text: 'May this behavior change?', asked: t };
@@ -166,6 +167,30 @@ try {
 	assert.equal(crashFake.sent.size, 1);
 	assert.equal(readState(crashDir)?.questions?.[0].inbox?.ref, 'm1');
 	assert.equal(readState(crashDir)?.questions?.[0].inbox_send, undefined, 'a send that settled leaves no record of doubt');
+	// #266 re-review R1: a send lands and times out (unknown); the retry cannot reach the Inbox (not sent,
+	// no code). The doubt stays: the failure says it may have reached the Inbox, and replace/withdraw refuse.
+	const doubtDir = repo('doubt', { ...pending, questions: [question] });
+	const doubtFake = fakeInbox();
+	let doubtStep = 0;
+	const doubtful: QuestionInbox = { ...doubtFake.inbox, post: async (o) => {
+		doubtStep++;
+		if (doubtStep === 1) { await doubtFake.inbox.post(o); throw new Error('timed out'); }
+		if (doubtStep === 2) throw Object.assign(new Error('the Inbox could not start'), { sendOutcome: { outcome: 'not-sent', code: null } });
+		if (doubtStep === 3) throw Object.assign(new Error('refused'), { sendOutcome: { outcome: 'not-sent', code: 'validation_error' } });
+		return doubtFake.inbox.post(o);
+	} };
+	assert.equal(postOutcome((await syncInbox(doubtDir, doubtful)).failures[0]), 'unknown');
+	const unreachable = (await syncInbox(doubtDir, doubtful)).failures[0];
+	assert.equal(postOutcome(unreachable), 'unknown', 'an unreachable Inbox does not settle an earlier send in doubt');
+	assert.match(inboxFailureLine(unreachable!), /may have reached the Inbox/);
+	assert.equal(readState(doubtDir)?.questions?.[0].inbox_send?.outcome, 'unknown');
+	assert.throws(() => withdrawQuestion(readState(doubtDir)!, 1, null), /may be in the Inbox[^]*--even-if-sent/, 'nor is it withdrawn plainly after the unreachable retry');
+	assert.equal(postOutcome((await syncInbox(doubtDir, doubtful)).failures[0]), 'not-sent', 'a refusal with a code settles it');
+	assert.equal(sendInDoubt(readState(doubtDir)!.questions![0]), null);
+	// A plain first failure with no earlier doubt stays not-sent.
+	const freshDir = repo('fresh-unreachable', { ...pending, questions: [question] });
+	const never: QuestionInbox = { ...fakeInbox().inbox, post: async () => { throw Object.assign(new Error('the Inbox could not start'), { sendOutcome: { outcome: 'not-sent', code: null } }); } };
+	assert.equal(postOutcome((await syncInbox(freshDir, never)).failures[0]), 'not-sent');
 	// A process that died between the send and its outcome leaves the send with no outcome: in doubt too.
 	const died = { ...question, inbox_message: { key: 'k', subject: 's', body: 'b' }, inbox_send: { at: t } };
 	assert.match(sendInDoubt(died) ?? '', /in flight or its process died/);
@@ -336,15 +361,26 @@ try {
 	assert.match(replyToGap('--body') ?? '', /--reply-to got "--body", which is a flag: an unset variable/);
 	assert.equal(flagValueGap('subject', '--- a rule, not a flag'), null);
 	assert.match(flagValueGap('thread', '--') ?? '', /which is a flag/);
+	// #266 re-review R2: free text that starts with -- is a value unless it is one of the command's own flags.
+	const ownFlags = ['body', 'thread', 'reply-to', 'reason', 'note', 'default'];
+	assert.equal(flagValueGap('reason', '--force was ignored', ownFlags), null);
+	assert.equal(flagValueGap('note', '--no-verify was removed', ownFlags), null);
+	assert.equal(flagValueGap('default', '--none of these', ownFlags), null);
+	assert.match(flagValueGap('thread', '--body', ownFlags) ?? '', /which is a flag/);
+	assert.match(flagValueGap('thread', '--body=x', ownFlags) ?? '', /which is a flag/);
+	assert.match(flagValueGap('thread', '--', ownFlags) ?? '', /which is a flag/);
+	assert.equal(parseArgs(['--default', '--none of these', 'q?'], ['default']).default, '--none of these');
+	assert.throws(() => parseArgs(['--default', '--to', 'x'], ['default', 'to']), /--default got "--to", which is a flag/);
 	const msgShape = (id: string) => (/^msg_[0-9A-Za-z]+$/.test(id) ? null : 'not msg_');
 	assert.equal(replyToGap('msg_01ABC', msgShape), null);
-	assert.equal(replyToGap('(msg_01ABC)', msgShape), 'not msg_', 'the transport\'s own id test is asked');
+	assert.equal(replyToGap('(msg_01ABC)', msgShape), 'not msg_', 'the transport\'s ownFlags id test is asked');
 	// SF1: the failure line fits what became of the message, and carries the Inbox's code.
 	const refusedLine = inboxFailureLine({ n: 4, op: 'post', error: 'the Inbox refused send_message: validation_error: x', outcome: 'not-sent', code: 'validation_error', where: 'the thread "T"' });
 	assert.match(refusedLine, /q4 was not sent: the Inbox refused[^]*Nothing was posted \(refused: validation_error\)[^]*wf ask --q 4 --body[^]*wf ask --withdraw 4/);
 	const unknownLine = inboxFailureLine({ n: 4, op: 'post', error: 'timed out', outcome: 'unknown', code: null, where: 'the thread "T"' });
 	assert.match(unknownLine, /q4 may have reached the Inbox: timed out[^]*Retry it unchanged[^]*do not replace it[^]*the thread "T"/);
-	assert.ok(!/wf ask --q 4 --body|wf ask --withdraw 4/.test(unknownLine), 'an unknown outcome is never told to replace or withdraw');
+	assert.ok(!/wf ask --q 4 --body|wf ask --withdraw 4 "/.test(unknownLine), 'an unknown outcome is never told to replace or withdraw plainly');
+	assert.match(unknownLine, /If retries keep failing[^]*wf ask --withdraw 4 --even-if-sent/, 'it names the way out when retries keep failing (#266 re-review R3)');
 	const reusedLine = inboxFailureLine({ n: 4, op: 'post', error: 'idempotency_key_reused: x', outcome: 'key-used', code: 'idempotency_key_reused', where: 'the thread of message msg_9' });
 	assert.match(reusedLine, /q4 is already in the Inbox under its key[^]*Do not replace it or ask it again[^]*the thread of message msg_9[^]*wf decide --q 4/);
 	assert.ok(!/wf ask --q 4 --body/.test(reusedLine), 'a used key is never told to replace');
@@ -360,7 +396,7 @@ try {
 	assert.throws(() => takeRepeated(['--attach'], 'attach'), /needs a value/);
 	assert.throws(() => takeRepeated(['--attach', '--body', '-'], 'attach'), /--attach got "--body", which is a flag/);
 	assert.throws(() => parseInboxArgs(['--reply-to', '--body', '-']), /--reply-to got "--body", which is a flag/);
-	assert.throws(() => parseInboxArgs(['--reply-to', 'msg_1', '--body', '--subject', 'f']), /--body got "--subject"/);
+	assert.throws(() => parseInboxArgs(['--body', '--reply-to', 'msg_1']), /--body got "--reply-to"/);
 	assert.throws(() => parseInboxArgs(['--reply-to', '(msg_1)', 'hi'], msgShape), /not msg_/);
 	assert.deepEqual(parseInboxArgs([]), { sync: true });
 	assert.deepEqual(parseInboxArgs(['--reply-to', 'msg_1', 'thanks', '--attach', 'f']), { sync: false, replyTo: 'msg_1', body: null, words: ['thanks'], attach: ['f'] });

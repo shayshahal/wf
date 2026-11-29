@@ -53,15 +53,19 @@ export function noteKey(worktree: string, replyTo: string, body: string, attachm
 
 // Pure: why the value after a flag is another flag, or null. `--reply-to $ID --body -` with ID unset (and
 // unquoted) reaches wf as `--reply-to --body -`: the next flag became the value, and `wf ask --thread
-// --body -` sent q<n> into a new thread named `--body` (#266 review SF3). No value of wf's starts so.
-export function flagValueGap(flag: string, value: string): string | null {
-	return /^--([A-Za-z]|$)/.test(value.trim()) ? `--${flag} got ${JSON.stringify(value)}, which is a flag: an unset variable? Give the value, and quote a variable ("$ID")` : null;
+// --body -` sent q<n> into a new thread named `--body` (#266 review SF3). `known`: the command's own
+// flags; only those (and a bare `--`) are refused, so free text such as `--reason "--force was ignored"`
+// stays a value (#266 re-review R2). Without `known`, any `--x` is refused: a message id never starts so.
+export function flagValueGap(flag: string, value: string, known: readonly string[] | null = null): string | null {
+	const v = value.trim();
+	const isFlag = v === '--' || (known ? known.some((k) => v === `--${k}` || v.startsWith(`--${k}=`)) : /^--[A-Za-z]/.test(v));
+	return isFlag ? `--${flag} got ${JSON.stringify(value)}, which is a flag: an unset variable? Give the value, and quote a variable ("$ID")` : null;
 }
 
 // Pure: the value of the flag at argv[i], or why there is none.
-export function flagValue(argv: readonly string[], i: number, flag: string): string {
+export function flagValue(argv: readonly string[], i: number, flag: string, known: readonly string[] | null = null): string {
 	if (i + 1 >= argv.length) throw new Error(`--${flag} needs a value`);
-	const gap = flagValueGap(flag, argv[i + 1]);
+	const gap = flagValueGap(flag, argv[i + 1], known);
 	if (gap) throw new Error(gap);
 	return argv[i + 1];
 }
@@ -246,8 +250,10 @@ export async function syncInbox(worktree: string, inbox: QuestionInbox): Promise
 		// withdrawal sees the send in flight (sendInDoubt) and waits for it.
 		const at = new Date().toISOString();
 		let question: Question | undefined;
+		let earlierDoubt = false;
 		writeState(worktree, (current) => {
 			question = (current.questions ?? []).find(same);
+			earlierDoubt = question ? sendInDoubt(question) !== null : false;
 			return question?.inbox_message ? { questions: (current.questions ?? []).map((q) => (q === question ? { ...q, inbox_send: { at } } : q)) } : {};
 		});
 		if (!question) continue;
@@ -260,7 +266,11 @@ export async function syncInbox(worktree: string, inbox: QuestionInbox): Promise
 		try {
 			sent = await inbox.post({ worktree, ...message });
 		} catch (e) {
-			const { outcome, code } = sendOutcomeOf(e);
+			const said = sendOutcomeOf(e);
+			// Only a refusal (a code) or a success settles an earlier send in doubt: an Inbox that could not be
+			// reached says nothing of the message an earlier timeout may have landed (#266 re-review R1).
+			const outcome = said.outcome === 'not-sent' && !said.code && earlierDoubt ? 'unknown' : said.outcome;
+			const code = said.code;
 			failures.push({ n: question.n, op: 'post', error: errorText(e), outcome, code, where: envelopeWhere(message) });
 			writeState(worktree, (current) => ({ questions: (current.questions ?? []).map((q) => (same(q) && q.inbox_send?.at === at ? { ...q, inbox_send: { at, outcome, ...(code ? { code } : {}) } } : q)) }));
 			continue;
@@ -296,6 +306,7 @@ export function inboxFailureLine(f: InboxFailure): string {
 		`wf inbox: q${f.n} may have reached the Inbox: ${f.error}`,
 		'  Retry it unchanged: wf inbox (or the same wf ask). Under its key the Inbox answers with the message if it landed, and posts it once if not.',
 		`  Until a retry says it was sent or refused, do not replace it (wf ask --q ${f.n}) or withdraw it: the person may already have it, in ${f.where}.`,
+		`  If retries keep failing so and the question must go: wf ask --withdraw ${f.n} --even-if-sent "<why>".`,
 	].join('\n');
 	if (f.outcome === 'key-used') return [
 		`wf inbox: q${f.n} is already in the Inbox under its key: ${f.error}`,
@@ -333,12 +344,12 @@ export function inboxLines(state: State): string[] {
 }
 
 // Pure: `--attach` may repeat; every other flag is given once.
-export function takeRepeated(argv: readonly string[], flag: string): { values: string[]; rest: string[] } {
+export function takeRepeated(argv: readonly string[], flag: string, known: readonly string[] | null = null): { values: string[]; rest: string[] } {
 	const values: string[] = [];
 	const rest: string[] = [];
 	for (let i = 0; i < argv.length; i++) {
 		if (argv[i] !== `--${flag}`) rest.push(argv[i]);
-		else values.push(flagValue(argv, i++, flag));
+		else values.push(flagValue(argv, i++, flag, known));
 	}
 	return { values, rest };
 }
@@ -348,14 +359,15 @@ const INBOX_USAGE = 'usage: wf inbox (post the open user questions and save any 
 // Pure: wf inbox's arguments. No flag and no words: the sync. Anything else is a note into a thread,
 // which needs --reply-to: a message that opens a thread and expects a reply is a question (wf ask).
 export function parseInboxArgs(argv: readonly string[], idGap: ((id: string) => string | null) | null = null): { sync: true } | { sync: false; replyTo: string; body: string | null; words: string[]; attach: string[] } {
-	const { values: attach, rest } = takeRepeated(argv, 'attach');
+	const own = ['reply-to', 'body', 'attach'];
+	const { values: attach, rest } = takeRepeated(argv, 'attach', own);
 	const words: string[] = [];
 	const flags: { 'reply-to'?: string; body?: string } = {};
 	for (let i = 0; i < rest.length; i++) {
 		const name = rest[i].startsWith('--') ? rest[i].slice(2) : null;
 		if (name === null) words.push(rest[i]);
 		else if (name !== 'reply-to' && name !== 'body') throw new Error(`unknown flag ${rest[i]}`);
-		else flags[name] = flagValue(rest, i++, name);
+		else flags[name] = flagValue(rest, i++, name, own);
 	}
 	const replyTo = flags['reply-to'];
 	if (replyTo === undefined && flags.body === undefined && !words.length && !attach.length) return { sync: true };

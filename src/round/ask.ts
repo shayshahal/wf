@@ -87,7 +87,7 @@ export function parseArgs<V extends string, B extends string = never>(argv: stri
 	for (let i = 0; i < argv.length; i++) {
 		const name = argv[i].startsWith('--') ? argv[i].slice(2) : null;
 		if (name && valued.includes(name as V)) {
-			out[name] = flagValue(argv, i++, name);
+			out[name] = flagValue(argv, i++, name, [...valued, ...booleans]);
 		} else if (name && booleans.includes(name as B)) out[name] = true;
 		else if (name) throw new Error(`unknown flag ${argv[i]}`);
 		else out.positionals.push(argv[i]);
@@ -162,15 +162,18 @@ function runWithdraw(a: { withdraw?: string; 'even-if-sent'?: true; positionals:
 	console.log(`q${n} withdrawn: ${(done.question as Question).text}${reason ? ` (${reason})` : ''} · no decision recorded`);
 }
 
+const ASK_VALUED = ['to', 'default', 'body', 'thread', 'reply-to', 'subject', 'q', 'withdraw'] as const;
+const ASK_BOOLEANS = ['blocked', 'even-if-sent'] as const;
+
 export async function runAsk(argv: string[]): Promise<void> {
 	let attach: string[] = [];
 	try {
-		({ values: attach, rest: argv } = takeRepeated(argv, 'attach'));
+		({ values: attach, rest: argv } = takeRepeated(argv, 'attach', [...ASK_VALUED, ...ASK_BOOLEANS, 'attach']));
 	} catch (e) {
 		console.error(`wf ask: ${(e as Error).message}`);
 		refuseCaller();
 	}
-	const a = parse('ask', argv, ['to', 'default', 'body', 'thread', 'reply-to', 'subject', 'q', 'withdraw'], ['blocked', 'even-if-sent']);
+	const a = parse('ask', argv, ASK_VALUED, ASK_BOOLEANS);
 	if (a['even-if-sent'] && a.withdraw === undefined) {
 		console.error('wf ask: --even-if-sent goes with --withdraw <n> only');
 		refuseCaller();
