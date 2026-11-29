@@ -7,7 +7,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { InboxError, createQuestionInbox, inboxSessionEnv, questionInbox, sendMessageArgs, wakeNotice } from './plannotator-inbox.ts';
+import { InboxError, createQuestionInbox, inboxSessionEnv, messageIdGap, questionInbox, sendMessageArgs, wakeNotice } from './plannotator-inbox.ts';
 import type { InboxOptions } from './plannotator-inbox.ts';
 
 let failures = 0;
@@ -46,7 +46,7 @@ function sendMessage(id, a) {
     const first = s.messages.find((m) => m.idempotency_key === a.idempotency_key && m.author.kind === 'agent');
     if (first) {
       const same = first.body === a.body && (first.thread_name ?? null) === (a.thread ?? null) && first.reply_to === (a.reply_to ?? null);
-      if (!same) return refuse(id, 'idempotency_conflict', 'The key ' + a.idempotency_key + ' was used with another body, thread or reply_to.');
+      if (!same) return refuse(id, 'idempotency_key_reused', 'This idempotency_key was already used for a different message.');
       return sent(id, s, first, true);
     }
   }
@@ -222,7 +222,8 @@ try {
 		const second = await post(f);
 		check('the same key and body answers with the first message', second.ref === first.ref && f.state().messages.length === 1);
 		const changed = asInbox(await rejection(post(f, 'q-1', 'another body')));
-		check('the same key with another body is refused with the Inbox\'s own code', changed?.reason === 'refused' && changed.code === 'idempotency_conflict', String(changed));
+		check('the same key with another body is refused with the Inbox\'s own code (0.29.7: idempotency_key_reused)', changed?.reason === 'refused' && changed.code === 'idempotency_key_reused', String(changed));
+		check('...which says the key already holds a message (#266 review SF1)', changed?.sendOutcome?.outcome === 'key-used' && changed.sendOutcome.code === 'idempotency_key_reused', JSON.stringify(changed?.sendOutcome));
 		check('...and nothing was posted', f.state().messages.length === 1);
 		const other = await post(f, 'q-2');
 		check('another key is a thread of its own', other.ref !== first.ref && other.url !== first.url && f.state().messages.length === 2);
@@ -237,7 +238,7 @@ try {
 		for (const [label, key] of [['empty', ''], ['blank', '   '], ['121 characters', 'k'.repeat(121)], ['a newline', 'a\nb']] as const) {
 			const before = f.log().length;
 			const e = asInbox(await rejection(post(f, key)));
-			check(`a key with ${label} is refused before anything starts`, e?.reason === 'invalid-key' && f.log().length === before, String(e));
+			check(`a key with ${label} is refused before anything starts`, e?.reason === 'invalid-key' && f.log().length === before && e.sendOutcome?.outcome === 'not-sent', String(e));
 		}
 	}
 	// ── read: the person's latest word in the question's own reply tree, with its position
@@ -292,6 +293,22 @@ try {
 		check('the answer is found among them', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
 		f.personReplies(a.ref, 'Marked read again', { set_aside: [`${a.ref}/q-1`] });
 		check('a note after the answer does not replace it', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		// S3 (#263 review): a 👍 on the agent's later message in the question's tree. Measured on a throwaway
+		// Inbox (0.29.7, 2026-11-29): read_thread shows it as `ack` on that agent message and lists no note; the
+		// store keeps the note (author person, reply_to that message, ack_of). Neither is the person's answer.
+		const reacted = f.state();
+		reacted.messages.push({ id: 'msg_93', thread_id: a.ref, reply_to: real, author: { kind: 'agent', host: 't3', session: 's', name: null }, body: 'Noted, merging now.', ack: { label: 'Looks good', at: '2026-11-29T10:12:49.176Z', reaction: { emoji: '👍', label: 'Looks good' } } });
+		f.write(reacted);
+		check('a reaction shown on the agent message changes nothing', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		f.personReplies('msg_93', 'The person reacted 👍 Looks good to your message (msg_93).', { ack_of: 'msg_93' });
+		check('the 👍 note (ack_of) is not the person\'s answer', (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		for (const [what, extra] of [['ship', { ship_note: { pr: 'o/r#1' } }], ['moved', { moved_note: { to: 'msg_x' } }], ['tidy', { tidy: { at: 'now' } }], ['scheduled run', { scheduled_run: { id: 'r1' } }]] as const) {
+			f.personReplies('msg_93', `${what} note`, extra);
+			check(`a ${what} note is not the person's answer`, (await f.inbox.read({ worktree, ref: a.ref }))?.ref === real);
+		}
+		const ran = f.personReplies('msg_93', 'Ran it: exit 0.', { scheduled_run: { id: 'r1', run: { exit: 0 } } });
+		const after = await f.inbox.read({ worktree, ref: a.ref });
+		check('a person reply that is not a note still counts after them (a scheduled run that ran)', after?.ref === ran, JSON.stringify(after));
 	}
 	{
 		// An old original with older chatter, and a second question in the same thread: only the original tree counts.
@@ -383,14 +400,22 @@ try {
 		check(`${label}: no process left behind`, existsSync(join(root, `s${scenario}`, 'pid')) ? f.pids().every((p) => !alive(p)) : true);
 		return { f, elapsed: Date.now() - started, error: e };
 	};
-	await failing('a server that never answers initialize', 'init-hang', 'timeout', /no answer to initialize within 300 ms/, { timeoutMs: 300 });
+	// #266 review SF1: what a failed post says about its message. Before the tool call went out nothing can have
+	// landed; after it, a timeout, an exit or an unreadable answer may follow a post the Inbox took.
+	const outcomeOf = (e: Error | null) => asInbox(e)?.sendOutcome?.outcome ?? 'unknown';
+	const initHang = await failing('a server that never answers initialize', 'init-hang', 'timeout', /no answer to initialize within 300 ms/, { timeoutMs: 300 });
+	check('a timeout during initialize: nothing was sent', outcomeOf(initHang.error) === 'not-sent');
 	// 3 s, not 300 ms: the deadline covers the child's own start, and under aggregate load a 300 ms one expired at initialize (#173, 2026-10-19).
 	const hung = await failing('a server that never answers the tool call', 'call-hang', 'timeout', /no answer to tools\/call within 3000 ms/, { timeoutMs: 3_000 });
 	check('the deadline is the deadline (not the long default)', hung.elapsed < 8_000, `${hung.elapsed} ms`);
-	await failing('a server that exits during initialize, with its reason on stderr', 'init-exit', 'exited', /exit code 2.*cannot open inbox registry/s);
-	await failing('a server that dies in the tool call', 'call-exit', 'exited', /exit code 3.*segfault in inbox store/s);
+	check('a timeout after the tool call went out: the message may have landed', outcomeOf(hung.error) === 'unknown');
+	const initExit = await failing('a server that exits during initialize, with its reason on stderr', 'init-exit', 'exited', /exit code 2.*cannot open inbox registry/s);
+	check('an exit during initialize: nothing was sent', outcomeOf(initExit.error) === 'not-sent');
+	const callExit = await failing('a server that dies in the tool call', 'call-exit', 'exited', /exit code 3.*segfault in inbox store/s);
+	check('an exit in the tool call: the message may have landed', outcomeOf(callExit.error) === 'unknown');
 	await failing('initialize rejected by JSON-RPC', 'init-error', 'protocol', /rejected initialize: -32600 unsupported protocol/);
-	await failing('tools/call rejected by JSON-RPC', 'call-error', 'protocol', /rejected tools\/call send_message: -32602 Invalid params/);
+	const callError = await failing('tools/call rejected by JSON-RPC', 'call-error', 'protocol', /rejected tools\/call send_message: -32602 Invalid params/);
+	check('a protocol error answering the tool call is not taken as a refusal', outcomeOf(callError.error) === 'unknown');
 	await failing('an answer to a request that was not made', 'call-wrong-id', 'protocol', /answered request 99/);
 	await failing('a non-JSON line on stdout', 'call-garbage', 'protocol', /not JSON-RPC: Listening on/);
 	await failing('JSON that is not JSON-RPC', 'call-not-json-rpc', 'protocol', /not JSON-RPC/);
@@ -399,6 +424,7 @@ try {
 	await failing('read_thread answering a message without a body', 'call-bad-thread', 'unexpected-reply', /no id, author and body/, {}, 'read');
 	const refused = await failing('a tool the Inbox refuses', 'call-refuse', 'refused', /internal_error: disk full/);
 	check('a refusal carries the Inbox\'s code', asInbox(refused.error)?.code === 'internal_error');
+	check('...and says nothing was sent, with that code', JSON.stringify(asInbox(refused.error)?.sendOutcome) === JSON.stringify({ outcome: 'not-sent', code: 'internal_error' }));
 	const wedged = await failing('stderr noise before a failure', 'stderr-noise,call-exit', 'exited', /exit code 3/);
 	check('...is bounded in the message (2 KB of it, not 200 KB)', (wedged.error?.message.length ?? 0) < 3_500, String(wedged.error?.message.length));
 	// a process that lingers after a good answer is reaped, after the grace
@@ -411,7 +437,7 @@ try {
 	{
 		const missing = createQuestionInbox({ command: () => ({ file: join(root, 'no-such-plannotator'), args: ['inbox', 'mcp'] }), timeoutMs: 5_000, exitGraceMs: 100 });
 		const e = asInbox(await rejection(missing.post({ worktree, key: 'k', subject: 's', body: 'b' })));
-		check('a binary that cannot be started is a start-failed that names it', e?.reason === 'start-failed' && e.message.includes('no-such-plannotator'), String(e));
+		check('a binary that cannot be started is a start-failed that names it, and nothing was sent', e?.reason === 'start-failed' && e.message.includes('no-such-plannotator') && e.sendOutcome?.outcome === 'not-sent', String(e));
 		const noFolder = fake();
 		const e2 = asInbox(await rejection(noFolder.inbox.post({ worktree: join(root, 'no-such-worktree'), key: 'k', subject: 's', body: 'b' })));
 		check('a worktree that does not exist is a start-failed that names it', e2?.reason === 'start-failed' && e2.message.includes('no-such-worktree'), String(e2));
@@ -454,10 +480,13 @@ try {
 		check('send_message: a thread name is the thread, the key stays the idempotency key', JSON.stringify(sendMessageArgs({ ...base, thread: 'TEST — wf ask' })) === JSON.stringify({ body: 'b', subject: 's', thread: 'TEST — wf ask', idempotency_key: 'wf-q-1', project_path: worktree }));
 		const replying = sendMessageArgs({ ...base, thread: 'ignored', reply_to: 'msg_9', attachments: ['/a.md'] });
 		check('send_message: reply_to joins that thread with no thread name beside it; attachments pass through', JSON.stringify(replying) === JSON.stringify({ body: 'b', subject: 's', reply_to: 'msg_9', attachments: ['/a.md'], idempotency_key: 'wf-q-1', project_path: worktree }), JSON.stringify(replying));
+		// #266 review SF3: a --reply-to that is not a message id is refused before anything is recorded.
+		check('a message id is msg_ and a ULID', messageIdGap('msg_01KB3ZQ8V4M6T7Y9A2C5E8H1JN') === null && questionInbox.messageIdGap === messageIdGap);
+		check('a pasted "(msg_…)", a flag or a thread name is not a message id', ['(msg_01KB3Z)', '--body', 'TEST thread', 'msg_'].every((id) => messageIdGap(id) !== null));
 		const arrives = "Sent. The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn.";
-		check('no notice outside T3, whatever the send said', wakeNotice({}, 'Sent.') === null);
-		check('no notice in T3 when the send says the reply arrives by itself', wakeNotice({ T3CODE_THREAD_ID: t3 }, arrives) === null);
-		const notice = wakeNotice({ T3CODE_THREAD_ID: t3 }, "Sent. The person's reply won't arrive in this session by itself.");
+		check('no notice outside T3, whatever the send said', wakeNotice({}, 'Sent.', 'read the reply with wf inbox') === null);
+		check('no notice in T3 when the send says the reply arrives by itself', wakeNotice({ T3CODE_THREAD_ID: t3 }, arrives, 'read the reply with wf inbox') === null);
+		const notice = wakeNotice({ T3CODE_THREAD_ID: t3 }, "Sent. The person's reply won't arrive in this session by itself.", 'read the reply with wf inbox');
 		check('in T3 a send that does not promise the wake gets a notice with the sign-in command and the read-later fallback', notice !== null && /plannotator t3 login --url http:\/\/127\.0\.0\.1:3773\/mcp/.test(notice) && /wf inbox/.test(notice), String(notice));
 
 		const env = (extra: NodeJS.ProcessEnv) => { const e = { ...process.env, ...extra }; delete e.T3CODE_THREAD_ID; delete e.PLANNOTATOR_SESSION_TAG; return { ...e, ...extra }; };

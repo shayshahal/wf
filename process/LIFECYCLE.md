@@ -150,7 +150,7 @@ sequenceDiagram
   answers in that thread through wf too (`wf ask --reply-to` or `wf inbox --reply-to`), never with
   the Inbox tool, or the thread gets a second sender. The parent gets one more task completion for
   each reply that woke the child. It needs the person's T3 sign-in (`plannotator t3 login`), which
-  lasts 30 days; without it the reply waits, the window says so, and `wf ask` says it once.
+  lasts 30 days; without it the reply waits, the window says so, and `wf ask` and `wf review` say it once.
 
 ## Create and prepare
 

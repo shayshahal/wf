@@ -170,5 +170,5 @@ of finished work.
 - Send everything that expects a reply through wf: `wf ask` (with `--body` for your own message),
   `wf agree`, `wf review`. Answer in a thread wf opened through wf too: `wf ask --reply-to` or
   `wf inbox --reply-to`. Follow [questions and blockers](references/questions.md#the-inbox).
-- The harness's own Inbox tool is for messages that expect no reply and belong to no wf thread. In
-  a T3 thread a reply to such a message can never wake a finished subagent.
+- The harness's own Inbox tool is for messages that expect no reply and belong to no wf thread.
+  Where the harness ends a finished subagent's session, a reply to such a message cannot wake it.

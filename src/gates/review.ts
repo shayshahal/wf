@@ -322,7 +322,7 @@ async function sendInboxReview(o: { inbox: NonNullable<typeof seams.reviewInbox>
     console.error(`wf review: ${guideFile} is not JSON (${(e as Error).message}); fix it, then run ${o.rerun}`);
     process.exit(2);
   }
-  let result: { ref: string; url: string };
+  let result: { ref: string; url: string; notice?: string };
   try {
     // The key makes a retried send answer with the first message instead of posting the review twice.
     result = await inbox.send({ worktree, thread: `wf review ${round}`, subject: o.subject, body: o.body, guide, patch, key: `wf-review-${sha256(`${patchSha}\n${JSON.stringify(guide)}\n${o.subject}`).slice(0, 32)}` });
@@ -334,6 +334,8 @@ async function sendInboxReview(o: { inbox: NonNullable<typeof seams.reviewInbox>
   // A sent guide is spent: the next review (after changes) needs a guide for its own diff.
   renameSync(guideFile, join(dir, `guide.${result.ref}.json`));
   console.log(`review sent to the person's Inbox: ${result.url}\nTheir Approve or Send feedback comes back as their reply. Then run wf review ${round} --done.`);
+  // The verdict is the person's reply: a send that could not promise it wakes this session says so once.
+  if (result.notice) console.error(result.notice);
 }
 
 // --done on an inbox review: the verdict is the person's reply to the sent review, written into its own

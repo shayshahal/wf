@@ -29,7 +29,7 @@ assert.deepEqual(inboxCapabilityArgs({}), ['inbox', 'capability']);
 assert.deepEqual(inboxCapabilityArgs({ T3CODE_THREAD_ID: 'mcp:2ff7', PI_SESSION_ID: '01a2' }), ['inbox', 'capability', '--session', 't3:mcp:2ff7']);
 assert.deepEqual(inboxCapabilityArgs({ T3CODE_THREAD_ID: ' ' }), ['inbox', 'capability']);
 
-const inbox = createReviewInbox({ command: () => ({ file: process.execPath, args: [server] }), timeoutMs: 15_000, exitGraceMs: 1000, available: () => true, env: { ...process.env, FAKE_CALLS: calls, FAKE_ANSWER: answer } });
+const inbox = createReviewInbox({ command: () => ({ file: process.execPath, args: [server] }), timeoutMs: 15_000, exitGraceMs: 1000, available: () => true, env: { ...process.env, T3CODE_THREAD_ID: '', FAKE_CALLS: calls, FAKE_ANSWER: answer } });
 const person = (id: string, of: string, verdict: string, body = 'words') => ({ id, author: { kind: 'person' }, reply_to: of, body, review_verdict: { of, verdict, comments: 0 } });
 const review = { id: 'msg_review', author: { kind: 'agent' }, reply_to: null, body: 'T2 review' };
 
@@ -56,6 +56,16 @@ try {
   assert.equal(verdictOn({ thread: { messages: [review, { ...person('msg_a', 'msg_review', 'approved'), author: { kind: 'agent' } }] } }, 'msg_review'), null);
   assert.throws(() => verdictOn({ thread: { messages: [review, person('msg_a', 'msg_review', 'lgtm')] } }, 'msg_review'), /unknown review verdict/);
   assert.throws(() => verdictOn({ thread: { messages: [] } }, 'msg_review'), /does not contain review/);
+  // #263 review N4: the verdict is a reply too, so in a T3 thread a send that does not promise the wake says
+  // so (the fake answers "ok", which promises nothing), as a question's send does.
+  const t3Inbox = createReviewInbox({ command: () => ({ file: process.execPath, args: [server] }), timeoutMs: 15_000, exitGraceMs: 1000, available: () => true, env: { ...process.env, T3CODE_THREAD_ID: 'mcp:t3-thread', FAKE_CALLS: calls, FAKE_ANSWER: answer } });
+  writeFileSync(answer, JSON.stringify({ message_id: 'msg_review2', thread_id: 'msg_review2', url: 'http://inbox/#t2' }));
+  const t3Sent = await t3Inbox.send({ worktree: dir, thread: 'wf review fix/r', subject: 'T2 review: fix/r', body: 'T2 review', guide: { title: 'g' }, patch: 'diff --git a/x b/x\n', key: 'wf-review-2' });
+  assert.equal(t3Sent.ref, 'msg_review2');
+  assert.match(t3Sent.notice ?? '', /plannotator t3 login/);
+  // #266 review SF4: a review's verdict is read with `wf review --done`; `wf inbox` reads open questions only.
+  assert.match(t3Sent.notice ?? '', /read the verdict with the wf review --done command/);
+  assert.doesNotMatch(t3Sent.notice ?? '', /wf inbox when/);
   console.log('plannotator review inbox: ok');
 } finally {
   rmSync(dir, { recursive: true, force: true });

@@ -38,6 +38,11 @@ export type Question = {
 	inbox_message?: InboxEnvelope;
 	// The transport reference survives a session restart; a received reply is not yet a round ruling.
 	inbox?: { ref: string; url: string; reply?: QuestionReply };
+	// The last send of `inbox_message` that has no `inbox` ref yet, written before the transport is called.
+	// Without `outcome` the send is in flight or its process died: like 'unknown', the message may be in the
+	// Inbox, so it is neither replaced nor withdrawn until a retry says (#266 review SF1). 'not-sent': the
+	// transport refused it or never reached the Inbox. 'key-used': its key already holds an earlier message.
+	inbox_send?: { at: string; outcome?: 'not-sent' | 'key-used' | 'unknown'; code?: string };
 };
 // .wf/state.json. Every field is optional: each command writes only its own (writeState merges),
 // and a hand-cut worktree has only what `wf step` wrote.
@@ -81,6 +86,9 @@ export type State = {
 
 	questions?: Question[];
 	answered?: Question[];
+	// Questions the agent withdrew before they were sent (`wf ask --withdraw`): kept for the record, never a
+	// decision, so `wf next` and the agreement never read them as an answer (2026-11-29, #263 review).
+	withdrawn?: (Question & { withdrawn: string; reason?: string })[];
 	// Answers that say the agreement must change (`wf decide --revise`, ask.ts): each carries the
 	// agreement material sha at the moment it was recorded, so it is open until that sha moves. `wf next`
 	// sends the round back to agree while any is open (agree.ts). `sha` is required: the only producer
