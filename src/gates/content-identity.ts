@@ -26,7 +26,9 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { roundRecordFile, trackerNote } from '../project.ts';
+import { roundRecordFile, roundsDir, trackerNote } from '../project.ts';
+import { graftRecord, recordsRepo, recordTree } from '../round/records.ts';
+import type { RecordsRepo } from '../round/records.ts';
 
 // wf's own files, by exact path (never the whole .wf folder: a stray executable there stays part of
 // the identity). The names come from state.ts, check.ts, serve.ts and review.ts. The lock and its
@@ -208,42 +210,61 @@ const dropProducerTemps = (toplevel: string, env: NodeJS.ProcessEnv, notePath: s
 };
 
 // The worktree's identity in a scope: tracked and untracked-not-ignored files, minus the exclusions.
-export function worktreeContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
-	const excluded = approvalExclusions(folder, notePath, scope);
-	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
-	return tempTree(toplevel, (env) => {
+export function worktreeContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope, records: RecordsRepo | null = recordsRepo()): string {
+	const excluded = records ? [...approvalExclusions(folder, notePath, scope), roundsDir] : approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' && !records ? committedEvidence(toplevel, folder) : NONE;
+	const product = tempTree(toplevel, (env) => {
 		const index = env.GIT_INDEX_FILE!;
 		try { copyFileSync(realIndexPath(toplevel), index); } catch { /* no index yet: `add -A` fills an empty one */ }
 		execFileSync('git', ['-C', toplevel, 'add', '-A', '--', '.'], { env });
 		dropExcluded(toplevel, env, excluded);
 		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
+	return records ? withRecord(toplevel, product, folder, notePath, scope, 'worktree') : product;
 }
 
 // HEAD's identity in a scope: the committed bytes (what a push ships), minus the exclusions.
-export function headContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
-	const excluded = approvalExclusions(folder, notePath, scope);
-	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
-	return tempTree(toplevel, (env) => {
+export function headContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope, records: RecordsRepo | null = recordsRepo()): string {
+	const excluded = records ? [...approvalExclusions(folder, notePath, scope), roundsDir] : approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' && !records ? committedEvidence(toplevel, folder) : NONE;
+	const product = tempTree(toplevel, (env) => {
 		execFileSync('git', ['-C', toplevel, 'read-tree', 'HEAD'], { env });
 		dropExcluded(toplevel, env, excluded);
 		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
+	return records ? withRecord(toplevel, product, folder, notePath, scope, 'head') : product;
 }
 
 // A commit's identity in a scope: what a row commit carried, for binding a row's green to it.
-export function commitContentSha(toplevel: string, sha: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
-	const excluded = approvalExclusions(folder, notePath, scope);
-	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
-	return tempTree(toplevel, (env) => {
+export function commitContentSha(toplevel: string, sha: string, folder: string | null, notePath: string | null, scope: ContentScope, records: RecordsRepo | null = recordsRepo()): string {
+	const excluded = records ? [...approvalExclusions(folder, notePath, scope), roundsDir] : approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' && !records ? committedEvidence(toplevel, folder) : NONE;
+	const product = tempTree(toplevel, (env) => {
 		execFileSync('git', ['-C', toplevel, 'read-tree', sha], { env });
 		dropExcluded(toplevel, env, excluded);
 		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
+	return records ? withRecord(toplevel, product, folder, notePath, scope, { commit: sha }) : product;
+}
+
+// With a records repository (records.ts), the round folder is not in the product tree: the product's
+// identity leaves the rounds folder out entirely, and the approval scope grafts the round's own record
+// back at its folder (`graftRecord`), from the mount (or, before a round is moved, from the folder still
+// in the product). The result is the tree the same bytes made in the repository, so REVIEW.md's binding,
+// approval-carry and every comparison stay one `tree:` hash. Other rounds' folders are in neither:
+// a later round arriving in the mount moves nothing here. The round's evidence never is.
+// The record's own paperwork (REVIEW.md, CHECKPOINT-REVIEW.md, the tracker note) stays out, as above.
+function withRecord(toplevel: string, product: string, folder: string | null, notePath: string | null, scope: ContentScope, side: 'worktree' | 'head' | { commit: string }): string {
+	if (scope !== 'approval' || !folder) return product;
+	const f = folder.replace(/\\/g, '/').replace(/\/$/, '');
+	const note = notePath?.replace(/\\/g, '/');
+	const exclude = ['REVIEW.md', 'CHECKPOINT-REVIEW.md', ...(note?.startsWith(`${f}/`) ? [note.slice(f.length + 1)] : [])];
+	const record = recordTree(toplevel, f, exclude, side);
+	return record ? `tree:${graftRecord(toplevel, product.slice('tree:'.length), f, record)}` : product;
 }
 
 // The approved worktree bytes (what the person saw) and the approved HEAD bytes (what was committed
 // when they saw it). Both are recorded in REVIEW.md and both are enforced at every boundary.
-export function approvalIdentity(toplevel: string, folder: string | null, notePath: string | null): ContentIdentity {
-	return { worktree: worktreeContentSha(toplevel, folder, notePath, 'approval'), head: headContentSha(toplevel, folder, notePath, 'approval') };
+export function approvalIdentity(toplevel: string, folder: string | null, notePath: string | null, records: RecordsRepo | null = recordsRepo()): ContentIdentity {
+	return { worktree: worktreeContentSha(toplevel, folder, notePath, 'approval', records), head: headContentSha(toplevel, folder, notePath, 'approval', records) };
 }

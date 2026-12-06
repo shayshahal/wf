@@ -13,6 +13,8 @@ import { spawnSync } from 'node:child_process';
 import { approvalIdentity } from './content-identity.ts';
 import { nextCarry } from './approval-carry.ts';
 import { fetchBase } from './fetch-base.ts';
+import { roundsDir } from '../project.ts';
+import { recordsRepo } from '../round/records.ts';
 import type { ApprovalBound, ApprovalCarry } from './approval-carry.ts';
 
 export type Freshness =
@@ -44,8 +46,12 @@ export function carriedLine(baseRef: string, carry: ApprovalCarry): string {
 // indent is behaviour), `--binary` puts binary bytes in the hash (without it every binary change reads
 // "Binary files differ"), and renames/external diff/textconv are off so local config cannot change it.
 // Context lines are hashed, so a base that moved the lines around the change gives another id.
-function patchId(toplevel: string, from: string, to: string): string | null {
-	const diff = git(toplevel, ['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', from, to]);
+// With a records repository (records.ts) the rounds folder is no part of the product's patch: a round
+// moved out of the repository (`wf records move`) drops its folder from its commits, and that alone must
+// not read as a changed patch.
+export function patchId(toplevel: string, from: string, to: string): string | null {
+	const scope = recordsRepo() ? ['--', '.', `:(exclude,literal)${roundsDir}`] : [];
+	const diff = git(toplevel, ['diff', '--binary', '--full-index', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color', from, to, ...scope]);
 	if (diff.status !== 0) return null;
 	if (!diff.stdout) return '';
 	const id = git(toplevel, ['patch-id', '--verbatim'], diff.stdout);

@@ -25,6 +25,7 @@ import { seams } from '../seams.ts';
 import { writeState, WF_STATE_VERSION } from '../round/state.ts';
 import { adoptCheckout, adoptionGap, checkoutFacts, ownCheckoutGap } from './adopt.ts';
 import type { Adoption, CheckoutFacts } from './adopt.ts';
+import { earlierFolders, ensureClone, fetchRecords, mountRecords, recordsRepo, showEarlier, tracksRounds } from '../round/records.ts';
 
 type LaunchJson = { version?: string; configurations?: { name?: string; url?: string }[] };
 
@@ -46,7 +47,10 @@ export function namesId(text: string, id: string) {
 export function findExistingRounds(ids: string[], base: string) {
 	const hits = [];
 	let folders: string[] = [];
-	try { folders = execFileSync('git', ['ls-tree', '-d', '--name-only', `${base}:${roundsDir}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch { /* no rounds folder on the base */ }
+	// With a records repository (records.ts) the round folders are read from it, as the clone last fetched
+	// it (wf new fetches it first): every delivered round's, merged or not, since deliver publishes there.
+	if (recordsRepo()) folders = earlierFolders(process.cwd());
+	else try { folders = execFileSync('git', ['ls-tree', '-d', '--name-only', `${base}:${roundsDir}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).split('\n').filter(Boolean); } catch { /* no rounds folder on the base */ }
 	for (const id of ids) {
 		for (const f of folders) if (namesId(f, id)) hits.push(`${roundsDir}/${f}`);
 		// Work on an id names it in the subject ("BJEW-461 - ...", "Merge ... fix/bjew461-..."). A body that
@@ -181,6 +185,24 @@ export async function runNew(argv: string[]) {
 	const release = await releaseBaseCheck(ids, base);
 	if (release.gap) { console.error(`wf new: nothing created — ${release.gap}`); process.exit(1); }
 	if (release.unchecked) console.error(`wf new: ${release.unchecked}`);
+	// A project whose round folders live in a records repository (records.ts): the base must no longer
+	// carry the rounds folder (the round's folder is a mount there), and the records must be reachable,
+	// both asked before anything is created.
+	const records = recordsRepo();
+	if (records) {
+		let carried: string[];
+		try { carried = tracksRounds(process.cwd(), base); } catch (e) {
+			console.error(`wf new: nothing created — cannot read ${base} (${(e as Error).message.split('\n')[0]})`);
+			process.exit(1);
+		}
+		if (carried.length) { console.error(`wf new: nothing created — ${base} still carries ${roundsDir}/, and this project's round folders live in ${records.repo}: cut that base over first (remove ${roundsDir}/ from it and ignore it), or start the round from a base that has been`); process.exit(1); }
+		const clone = ensureClone(process.cwd(), records);
+		if (clone.kind === 'refused') { console.error(`wf new: nothing created — ${clone.why}`); process.exit(1); }
+		if (!clone.cloned) {
+			const fetched = fetchRecords(clone.path, true);
+			if (fetched.kind === 'failed') console.error(`wf new: could not fetch ${records.repo} (${fetched.why}); earlier rounds and the mount come from this clone's copy`);
+		}
+	}
 	const dupes = findExistingRounds(ids, base);
 	// --reopen: the ticket came back (Failed QA). Earlier work is the research input, not a stop.
 	const reopen = argv.includes('--reopen');
@@ -212,6 +234,14 @@ export async function runNew(argv: string[]) {
 	// hook had passed).
 	execFileSync('node', [seams.entry, 'step', 'classify', '--base', base, ...(klass ? ['--class', klass] : [])], { stdio: 'inherit', cwd: path });
 	const folder = `${roundsDir}/${slugForBranch(branch)}`;
+	// The round's records mount, before its folder: in every checkout, however it was made (the kit's,
+	// a machine's createWorktree, a host's adopted checkout). A mount that fails leaves a plain folder,
+	// which `wf records` takes in later; deliver refuses until it has.
+	if (records) {
+		const mounted = mountRecords(path, { forceFetch: false });
+		if (mounted.kind === 'refused') console.error(`wf new: the round folder is not yet in ${records.repo}: ${mounted.why}. Run \`wf records\` in ${path} once it can be`);
+		else for (const line of mounted.lines) console.log(line);
+	}
 	mkdirSync(join(path, folder), { recursive: true });
 	const notes = newRound({ worktree: path, folder, port });
 	const openedBy = seams.opener?.() ?? null;
@@ -219,6 +249,7 @@ export async function runNew(argv: string[]) {
 	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
 	if (reopen && dupes.length) {
 		const decisions = (folder: string) => ['AGREEMENT.md', 'TICKET.md', 'PLAN.md'].flatMap((file) => {
+			if (records) return decisionsOf(showEarlier(path, `${folder}/${file}`));
 			try { return decisionsOf(execFileSync('git', ['show', `${base}:${folder}/${file}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })); }
 			catch { /* an earlier round need not have every working-document variant */ return []; }
 		});

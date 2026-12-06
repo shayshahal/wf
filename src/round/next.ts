@@ -38,6 +38,7 @@ import { stepHistory } from './friction.ts';
 import { assessmentHandoffGap, higherClass, runStep } from './step.ts';
 import { assessmentContentSha, assessmentRulingSource } from './agreement.ts';
 import { followupRoundLine, mergedImplementationGap } from './delivered-round.ts';
+import { recordsRepo, refreshRecords } from './records.ts';
 import { mergedBaseNextNote } from '../gates/merged-base.ts';
 import { correctionStateSha, outstandingCorrections, publishedCorrectionGate } from './corrections.ts';
 import { shouldStopRoundServers } from './round-servers.ts';
@@ -431,6 +432,12 @@ export async function runNext() {
 		refuseCaller();
 	}
 	recoverProjections(toplevel);
+	// The records mount follows the records repository (records.ts): rounds delivered since this one began
+	// arrive here. Best-effort: a fetch at most every ten minutes, a fast-forward only, said when skipped.
+	if (recordsRepo()) {
+		const refreshed = refreshRecords(toplevel);
+		if (refreshed.kind !== 'refused') for (const line of refreshed.lines) console.log(line);
+	}
 	const published = readState(toplevel);
 	// #149: an idle published round otherwise waits forever without seeing base movement. A refresh
 	// shares delivery exclusion and never publishes. Active repair, holds and questions keep their route.

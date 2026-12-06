@@ -18,6 +18,7 @@ import { writeCloneLaunch } from './new.ts';
 import { frictionLine } from '../round/friction.ts';
 import { readState } from '../round/state.ts';
 import { mergedImplementationGap } from '../round/delivered-round.ts';
+import { isMounted, mountChanges, mountTracked, unmountRecords, unpublishedRecords } from '../round/records.ts';
 import { roundEvidenceFile } from '../gates/content-identity.ts';
 import type { State } from '../round/state.ts';
 import type { RemovalStep } from '../seams.ts';
@@ -157,7 +158,17 @@ export function keepRoundPaperwork(path: string, slug: string, folder: string | 
 			throw new Error(`wf reap: cannot list ${path}'s ignored round evidence (git status: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}); nothing removed`);
 		}
 	}
-	const files = [...new Set([...paperworkToKeep(porcelain), ...pictures, ...ignored, ...ROUND_RECORD.map((f) => `.wf/${f}`).filter((f) => existsSync(join(path, f)))])];
+	// With a records repository the round folders are a worktree of their own (records.ts): the product's
+	// git status never lists them, so what the mount has not committed (the round's paperwork, evidence,
+	// ignored files too) is read there, under the same product paths.
+	let mounted: string[] = [];
+	if (isMounted(path)) {
+		try { mounted = (mountChanges(path, { ignored: true })?.dirty ?? []).filter((p) => !p.split('/').slice(0, -1).some((dir) => NOT_KEPT.has(dir))); } catch (e) {
+			// As above: without the list the round's files would go with the worktree, unsaid.
+			throw new Error(`wf reap: cannot list ${path}'s records mount (git status: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}); nothing removed`);
+		}
+	}
+	const files = [...new Set([...paperworkToKeep(porcelain), ...pictures, ...ignored, ...mounted, ...ROUND_RECORD.map((f) => `.wf/${f}`).filter((f) => existsSync(join(path, f)))])];
 	const dest = join(cacheRoot, slug);
 	for (const f of files) {
 		mkdirSync(dirname(join(dest, f)), { recursive: true });
@@ -167,7 +178,7 @@ export function keepRoundPaperwork(path: string, slug: string, folder: string | 
 	let committed: string[] | null = null;
 	if (folder) {
 		try {
-			const tracked = execFileSync('git', ['-C', path, 'ls-files', '-z', '--', folder], { encoding: 'utf8' }).split('\0').filter(Boolean);
+			const tracked = isMounted(path) ? mountTracked(path, folder) : execFileSync('git', ['-C', path, 'ls-files', '-z', '--', folder], { encoding: 'utf8' }).split('\0').filter(Boolean);
 			committed = tracked.filter((f) => !files.includes(f));
 		} catch {
 			// The summary says the committed files could not be listed; the copy above is already made.
@@ -175,6 +186,13 @@ export function keepRoundPaperwork(path: string, slug: string, folder: string | 
 		}
 	} else committed = [];
 	return { files, committed };
+}
+
+// Why reap must not remove `path`'s records mount yet: it holds a record commit the records repository
+// does not have (a delivery interrupted between its records commit and its push). Null otherwise.
+export function recordsUnpublishedGap(path: string): string | null {
+	const commits = unpublishedRecords(path);
+	return commits.length ? `${roundsDir}/ holds ${commits.length} record commit(s) the records repository does not have (${commits.slice(0, 3).join('; ')}): run wf deliver again to publish them` : null;
 }
 
 // The round's friction line (friction.ts), printed and added to ~/.cache/wf-reaped/ROUNDS.md, one
@@ -305,6 +323,12 @@ export async function runReap(argv: string[]) {
 		process.exitCode = 2;
 		return;
 	}
+	const unpublished = recordsUnpublishedGap(path);
+	if (unpublished && process.env.WF_FORCE_REAP !== '1') {
+		console.error(`wf reap: ${unpublished}; nothing removed. WF_FORCE_REAP=1 discards it (reap still keeps a copy of the files in ~/.cache/wf-reaped)`);
+		process.exitCode = 2;
+		return;
+	}
 	const force = recovering || reapRuns(process.env, state);
 	// Paperwork first: when it cannot be listed, reap stops, and ROUNDS.md gets no line for a round
 	// that is still there (2026-10-04, a broken .git: the line was written, then reap stopped).
@@ -328,6 +352,9 @@ export async function runReap(argv: string[]) {
 		beforeStart: () => {
 			archive.kept = keepRoundPaperwork(path, slug, state?.folder);
 			if (state) recordFriction(path, state);
+			// Not a plan step: the recovery journal binds the plan's step names (projects/jewelryx stopCheckoutStack).
+			const unmounted = unmountRecords(path);
+			if (unmounted) console.log(unmounted);
 		},
 		beforeForget: () => writeCloneLaunch(slug, null),
 		say: (message) => console.log(message),
@@ -471,6 +498,8 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep' });
 	const planGap = hostOwnedPlanGap(steps, path);
 	if (planGap) { console.error(`wf reap: nothing removed — ${planGap}`); return 1; }
+	const unpublished = recordsUnpublishedGap(path);
+	if (unpublished && process.env.WF_FORCE_REAP !== '1') { console.error(`wf reap: nothing removed — ${unpublished}. WF_FORCE_REAP=1 discards it (reap still keeps a copy of the files in ~/.cache/wf-reaped)`); return 2; }
 	if (!force) {
 		for (const step of steps) console.log(`would: ${step.rm ? `rm -rf ${step.rm}` : step.run ? step.label : `${step.cmd} ${step.args!.join(' ')}`}`);
 		console.log(`would: take ${slug}'s entries out of the clone's .claude/launch.json`);
@@ -496,6 +525,9 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 			recordFriction(path, state);
 			writeFileSync(marker, `${new Date().toISOString()}\n`);
 		}
+		// The mount is wf's, in a host's checkout too: it goes once its files are kept, and the host's checkout stays clean.
+		const unmounted = unmountRecords(path);
+		if (unmounted) console.log(unmounted);
 		for (const step of steps) {
 			const outcome = await runRemovalStep(step);
 			console.log(outcome.say);

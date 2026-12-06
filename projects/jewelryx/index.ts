@@ -20,6 +20,7 @@ import { delimiter } from 'node:path';
 import { cjxStackRefusal, stopCjxStack } from './cjx-stack.ts';
 import { closeBrowsers, installShim, linkVerifySkill, REPRO_CONFIG, reproConfig, unlinkCompetingSkills, VERIFY_SKILL, verifyStackEnv, writeReproConfig } from './round.ts';
 import type { VerificationProfile, VerificationRequirements } from './readiness.ts';
+import type { RecordsRepo } from '../../src/round/records.ts';
 export { parseVerificationProfile, probeVerificationEndpoint, verificationEndpoints, waitForVerificationReady } from './readiness.ts';
 export { trackerCompletionGap } from './post-completion.ts';
 export { isTicketless, trackerIdsGap } from './tracker-id.ts';
@@ -42,6 +43,11 @@ export const roundBranches: string[] = ['fix/*', 'feat/*'];
 export const releaseBranches: string[] = ['v[0-9]*'];
 // Each round's folder is <roundsDir>/<slug> (the project's bug-reports/README.md).
 export const roundsDir: string = 'bug-reports';
+// The repository the round folders live in, seen at <roundsDir>/ in every checkout (src/round/records.ts),
+// or null while they are still in this repository. Decided 2026-12-06: Raynw-MediaTech/jeweleryx-memory,
+// branch main. It stays null until that repository is seeded and dev no longer tracks bug-reports/: with
+// it set, `wf new` refuses a base that still does.
+export const records: RecordsRepo | null = null;
 
 // Which of a round folder's files are its record, committed with the PR; `file` is relative to the
 // round folder, with `/`. Everything else is the round's raw evidence: it stays uncommitted in the
@@ -522,6 +528,14 @@ export const mergedBaseCheck: MergedBaseCheck = {
 export function roundFolderSubject({ id, ids }: { id: string; ids?: string[] }): string {
 	const ticket = ids?.find((one) => /^JX-\d+$/.test(one)) ?? id.match(/JX-\d+/)?.[0];
 	return `${ticket ? `${ticket}:` : `docs(${id}):`} round folder: ticket, agreement, assessment, repro`;
+}
+
+// The subject of the commits that publish a round's record (src/round/records.ts): the records commit,
+// and the empty product commit whose trailer links it. The ticket-id commit-msg hook wants a ticketed
+// subject to start with its ticket, as roundFolderSubject does.
+export function roundRecordSubject({ id, ids, slug }: { id: string; ids?: string[]; slug: string }): string {
+	const ticket = ids?.find((one) => /^JX-\d+$/.test(one)) ?? id.match(/JX-\d+/)?.[0];
+	return `${ticket ? `${ticket}:` : `docs(${id}):`} round record ${slug}`;
 }
 
 /** Why the round's tickets no longer say what the round read (an edited description or title, a comment added or edited since the round began), or null. Throws when it cannot look. wf review asks it at T2's opening; wf post asks it again before posting (post.ts). */

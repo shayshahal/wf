@@ -14,12 +14,15 @@ import { contractPaths } from '../project.ts';
 import { WF_ROOT } from '../paths.ts';
 import { addWorktree } from './git-worktree.ts';
 import { excludeFromGit, excludeWfFolder, slugForBranch } from './worktree.ts';
+import { isMounted, recordsForCheck } from '../round/records.ts';
+import { pathToFileURL } from 'node:url';
 
 // Exercise the real creation command and git worktrees, without a project's dependency setup.
 // A child contains runNew's CLI exits, so a refusal still lets the parent clean up its fixture.
 const [, , mode, repo, branch] = process.argv;
 if (mode === 'new-round' && repo && branch) {
 	process.chdir(repo);
+	if (process.argv.includes('--records')) recordsForCheck({ repo: 'github.com/o/memory', branch: 'main' });
 	plug({ createWorktree: ({ branch, base, path }) => {
 		addWorktree({ branch, base, path });
 		excludeWfFolder(path);
@@ -140,6 +143,49 @@ try {
 	check('the earlier delivered assessment stays intact', readFileSync(join(fixture, earlierFolder, 'ASSESSMENT.md'), 'utf8') === original);
 } finally {
 	rmSync(fixture, { recursive: true, force: true });
+}
+
+// A project whose round folders live in a records repository (records.ts): the round's folder is in its
+// own worktree of the records clone, earlier rounds and their rulings come from the records branch, and a
+// base that still carries the rounds folder is refused before anything is created.
+const recordsRoot = mkdtempSync(join(tmpdir(), 'wf-new-records-'));
+try {
+	const remote = join(recordsRoot, 'records.git');
+	const gitconfig = join(recordsRoot, 'gitconfig');
+	writeFileSync(gitconfig, `[user]\n\tname = t\n\temail = t@t\n[core]\n\tautocrlf = false\n[url "${pathToFileURL(remote).href}"]\n\tinsteadOf = https://github.com/o/memory.git\n`);
+	const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_'))), GIT_CONFIG_GLOBAL: gitconfig, GIT_CONFIG_SYSTEM: gitconfig };
+	const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env });
+	git(recordsRoot, 'init', '-q', '--bare', remote);
+	const seed = join(recordsRoot, 'seed');
+	git(recordsRoot, 'init', '-q', '-b', 'main', seed);
+	mkdirSync(join(seed, 'fix-x-1-first'), { recursive: true });
+	writeFileSync(join(seed, 'fix-x-1-first', 'AGREEMENT.md'), '# earlier\n## Decisions\n- the ruling from the records repository\n');
+	git(seed, 'add', '-A');
+	git(seed, 'commit', '-qm', 'X-1 first delivery');
+	git(seed, 'push', '-q', remote, 'main');
+	const product = join(recordsRoot, 'product');
+	git(recordsRoot, 'init', '-q', '-b', 'dev', product);
+	mkdirSync(dirname(join(product, contractPaths)), { recursive: true });
+	writeFileSync(join(product, contractPaths), '# no contracts in this fixture\n');
+	writeFileSync(join(product, '.gitignore'), '/bug-reports/\n');
+	git(product, 'add', '-A');
+	git(product, 'commit', '-qm', 'cut over');
+	git(product, 'update-ref', 'refs/remotes/origin/dev', 'HEAD');
+	const made = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'new-round', product, 'round/mounted', '--records', '--reopen'], { encoding: 'utf8', env });
+	const path = join(product, '.claude', 'worktrees', slugForBranch('round/mounted'));
+	const state = existsSync(join(path, '.wf/state.json')) ? readState(path) : null;
+	check('records: wf new mounts the records at the rounds folder and makes the round\'s folder inside the mount', made.status === 0 && isMounted(path) && state?.folder === 'bug-reports/round-mounted' && existsSync(join(path, 'bug-reports', 'fix-x-1-first', 'AGREEMENT.md')) && git(path, 'status', '--porcelain') === '', `${made.stdout}\n${made.stderr}`);
+	const earlierFile = join(path, 'bug-reports', 'round-mounted', 'EARLIER.md');
+	const earlierMd = existsSync(earlierFile) ? readFileSync(earlierFile, 'utf8') : '';
+	check('records: --reopen finds the earlier round and its rulings in the records repository', earlierMd.includes('bug-reports/fix-x-1-first') && earlierMd.includes('the ruling from the records repository'), earlierMd || made.stdout);
+	mkdirSync(join(product, 'bug-reports', 'fix-old'), { recursive: true });
+	writeFileSync(join(product, 'bug-reports', 'fix-old', 'TICKET.md'), 'old\n');
+	git(product, 'add', '-f', '--', 'bug-reports/fix-old/TICKET.md');
+	git(product, 'commit', '-qm', 'a base that still carries the rounds folder');
+	const refused = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'new-round', product, 'round/refused', '--records'], { encoding: 'utf8', env });
+	check('records: a base that still carries the rounds folder is refused, nothing created', refused.status === 1 && refused.stderr.includes('still carries bug-reports/') && refused.stderr.includes('nothing created') && !existsSync(join(product, '.claude', 'worktrees', slugForBranch('round/refused'))), `${refused.stdout}\n${refused.stderr}`);
+} finally {
+	rmSync(recordsRoot, { recursive: true, force: true });
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nall arms green');
