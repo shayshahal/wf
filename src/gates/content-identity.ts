@@ -12,8 +12,8 @@
 //     in the approval either: the approved bytes are exactly the ones deliver commits, and a screenshot
 //     retaken after T2 does not make the approval stale (2026-12-06). Evidence HEAD already commits and
 //     the worktree has not changed (committedEvidence) stays bound, as it was before: it ships with the
-//     branch whatever deliver commits. All 10 rounds at step pr on 2026-12-06 carried evidence an older
-//     deliver had committed (9 to 69 files each); leaving it out moved their identity and made 6 of the
+//     branch whatever deliver commits. 9 of the 10 rounds at step pr on 2026-12-06 carried evidence an older
+//     deliver had committed (7 to 60 files each); leaving it out moved their identity and made 6 of the
 //     7 current approvals stale (#269 review).
 //   row — the product and tests OUTSIDE the round folder that a verification case or suite measured.
 //     This is a check's scope, not a planned-commit/dispatch row. The round folder's paper is committed

@@ -161,9 +161,9 @@ export function roundRecordChanges(porcelainZ: string, folder: string): string[]
 /**
  * Pure: what deliver says when `paths`, the round-folder files this branch adds or changes since its
  * base, include raw evidence; null when none do. A first publication is refused. A PR already open
- * (`published`) only gets a note: an older deliver committed the whole folder, so every round published
- * before 2026-12-06 carries evidence, and refusing would strand its repair or retry (#269 review: all
- * 10 rounds then at step pr).
+ * (`published`) only gets a note: an older deliver committed the whole folder, so a round published
+ * before 2026-12-06 carries evidence, and refusing would strand its repair or retry (#269 review: 9
+ * of the 10 rounds then at step pr).
  */
 export function committedEvidenceRefusal(paths: string[], folder: string, base: string, published = false): { refuse: boolean; text: string } | null {
 	const evidence = paths.filter((path) => roundEvidenceFile(path, folder));

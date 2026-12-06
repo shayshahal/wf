@@ -219,7 +219,7 @@ const repoOf = () => {
 
 // An approval recorded under the identity before #269 (every round-folder file but REVIEW.md bound) on a
 // round whose folder carries evidence committed earlier — the base's, or an older deliver's — stays
-// current after the switch: committed, unchanged evidence is still bound. On 2026-12-06 all 10 rounds at
+// current after the switch: committed, unchanged evidence is still bound. On 2026-12-06 9 of the 10 rounds at
 // step pr were such rounds; leaving all evidence out made 6 of their 7 current approvals stale.
 {
 	const { repo, git } = repoOf();
