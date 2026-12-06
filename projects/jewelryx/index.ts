@@ -46,8 +46,8 @@ export const roundsDir: string = 'bug-reports';
 // The repository the round folders live in, seen at <roundsDir>/ in every checkout (src/round/records.ts),
 // or null while they are still in this repository. Decided 2026-12-06: Raynw-MediaTech/jeweleryx-memory,
 // branch main. It stays null until that repository is seeded and dev no longer tracks bug-reports/: with
-// it set, `wf new` refuses a base that still does.
-export const records: RecordsRepo | null = null;
+// it set, `wf new` refuses a base that still does. Set 2026-12-06 with the dev cut-over.
+export const records: RecordsRepo | null = { repo: 'github.com/Raynw-MediaTech/jeweleryx-memory', branch: 'main' };
 
 // Which of a round folder's files are its record, committed with the PR; `file` is relative to the
 // round folder, with `/`. Everything else is the round's raw evidence: it stays uncommitted in the

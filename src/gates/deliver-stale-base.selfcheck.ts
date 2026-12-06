@@ -38,6 +38,11 @@ writeFileSync(harness, `
 import { run } from ${JSON.stringify(pathToFileURL(join(WF_ROOT, 'src/run.ts')).href)};
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+
+// These checks exercise round folders kept in the product repository (in-tree mode), whatever the
+// project's records setting, here and in the wf processes they start (records.ts recordsForCheck);
+// deliver-records.selfcheck.ts covers the records repository.
+process.env.WF_RECORDS_FOR_CHECK = 'null';
 await run(JSON.parse(process.env.ARGS ?? '["deliver"]'), { gh(args, cwd) {
   appendFileSync('gh.jsonl', JSON.stringify(args) + '\\n');
   const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();

@@ -23,6 +23,11 @@ import { verificationCases } from '../round/agreement.ts';
 import { basePortForBranch } from '../worktrees/worktree.ts';
 import { WF_ROOT } from '../paths.ts';
 
+// These checks exercise round folders kept in the product repository (in-tree mode), whatever the
+// project's records setting, here and in the wf processes they start (records.ts recordsForCheck);
+// deliver-records.selfcheck.ts covers the records repository.
+process.env.WF_RECORDS_FOR_CHECK = 'null';
+
 let failures = 0;
 const check = (name: string, cond: unknown, detail = '') =>
 	(console.log(cond ? `  ok   ${name}` : `  FAIL ${name}${detail ? ` — ${detail}` : ''}`) as unknown) || (cond || failures++);

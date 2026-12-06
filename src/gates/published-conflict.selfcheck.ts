@@ -57,6 +57,11 @@ const HARNESS = `
 import { run } from ${JSON.stringify(new URL('../run.ts', import.meta.url).href)};
 import { readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+
+// These checks exercise round folders kept in the product repository (in-tree mode), whatever the
+// project's records setting, here and in the wf processes they start (records.ts recordsForCheck);
+// deliver-records.selfcheck.ts covers the records repository.
+process.env.WF_RECORDS_FOR_CHECK = 'null';
 const file = process.env.WF_CONFLICT_REMOTE;
 const gh = (args, cwd) => {
  const r = JSON.parse(readFileSync(file, 'utf8'));

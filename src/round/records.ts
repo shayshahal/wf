@@ -26,15 +26,22 @@ import { excludeFromGit } from '../worktrees/worktree-registry.ts';
 export type RecordsRepo = { readonly repo: string; readonly branch: string };
 
 // A selfcheck's fixture project names its own records repository; wf itself reads the project's export.
-// `undefined` restores the project's.
+// `undefined` restores the project's. The choice also goes to the wf processes a selfcheck starts, through
+// WF_RECORDS_FOR_CHECK (JSON: a repository or null), which only selfchecks set.
+const RECORDS_FOR_CHECK = 'WF_RECORDS_FOR_CHECK';
 let forCheck: RecordsRepo | null | undefined;
 export function recordsForCheck(records: RecordsRepo | null | undefined): void {
 	forCheck = records;
+	if (records === undefined) delete process.env[RECORDS_FOR_CHECK];
+	else process.env[RECORDS_FOR_CHECK] = JSON.stringify(records);
 }
 
 /** The project's records repository, or null when its rounds live in the product repo. */
 export function recordsRepo(): RecordsRepo | null {
-	return forCheck !== undefined ? forCheck : projectRecords;
+	if (forCheck !== undefined) return forCheck;
+	const inherited = process.env[RECORDS_FOR_CHECK];
+	if (inherited !== undefined) return JSON.parse(inherited) as RecordsRepo | null;
+	return projectRecords;
 }
 
 // git, resolving its repository from `-C`: a hook's GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would point every
