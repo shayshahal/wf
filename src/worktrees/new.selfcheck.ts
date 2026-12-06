@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
 const [, , mode, repo, branch] = process.argv;
 if (mode === 'new-round' && repo && branch) {
 	process.chdir(repo);
-	if (process.argv.includes('--records')) recordsForCheck({ repo: 'github.com/o/memory', branch: 'main' });
+	recordsForCheck(process.argv.includes('--records') ? { repo: 'github.com/o/memory', branch: 'main' } : null);
 	plug({ createWorktree: ({ branch, base, path }) => {
 		addWorktree({ branch, base, path });
 		excludeWfFolder(path);

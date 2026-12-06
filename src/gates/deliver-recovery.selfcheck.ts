@@ -33,6 +33,10 @@ const PR_URL = 'https://github.com/o/r/pull/108';
 const GITHUB = 'https://github.com/o/r.git';
 const GITHUB_FORK = 'https://github.com/o/r-fork.git';
 const GITHUB_OTHER = 'https://github.com/o/r-other.git';
+// These checks exercise round folders kept in the product repository (in-tree mode), whatever the
+// project's records setting, here and in the wf processes they start (records.ts recordsForCheck);
+// deliver-records.selfcheck.ts covers the records repository.
+process.env.WF_RECORDS_FOR_CHECK = 'null';
 // Git runs a hook with GIT_DIR absolute and it would point every command here at the invoked clone;
 // selfcheck.ts strips GIT_* already, this keeps a by-hand run honest too. A2A/T3 credentials are
 // stripped for the same reason (#190): a fixture is not the thread's workspace, so the live session
@@ -68,6 +72,7 @@ import { captureCorrection } from ${JSON.stringify(pathToFileURL(fileURLToPath(n
 import { writeState } from ${JSON.stringify(pathToFileURL(fileURLToPath(new URL('../round/state.ts', import.meta.url))).href)};
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+
 
 const remoteFile = process.env.WF_TEST_REMOTE;
 const mode = process.env.WF_TEST_GH_MODE || 'ok';
