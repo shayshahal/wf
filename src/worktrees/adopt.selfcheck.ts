@@ -41,6 +41,8 @@ assert.match(why(verdict(t3(tmpdir()), facts(), 'v1.1')), /is a base or deploy b
 assert.match(why(verdict(t3(tmpdir()), facts(), 'main')), /is a base or deploy branch/);
 assert.match(why(verdict(t3(tmpdir(), 'chore/other'))), /names branch chore\/other but Git is on chore\/probe-thing/);
 assert.match(why(verdict(t3(tmpdir()), facts({ branchExists: (b) => b === 'fix/x-1-a' }))), /already exists/);
+// JX-1865 (2026-12-05): T3 made fix/jx-1865-… and Git on Windows found fix/JX-1865-… as that same loose ref.
+assert.equal(verdict(t3(tmpdir(), 'fix/jx-1865-a'), facts({ current: 'fix/jx-1865-a', branchExists: (b) => b.toLowerCase() === 'fix/jx-1865-a' }), 'fix/JX-1865-a').kind, 'adopt');
 assert.match(why(verdict(t3(tmpdir()), facts({ upstream: 'origin/chore/probe-thing' }))), /is published: it tracks origin\/chore\/probe-thing, which is not the round's base; renaming it would orphan/);
 assert.deepEqual(verdict(t3(tmpdir())), { kind: 'adopt', path: tmpdir(), from: 'chore/probe-thing', branch: 'fix/x-1-a', resume: false, at: null, notes: [] });
 assert.deepEqual(verdict(t3(tmpdir(), null)), { kind: 'adopt', path: tmpdir(), from: 'chore/probe-thing', branch: 'fix/x-1-a', resume: false, at: null, notes: [] }, 'no host branch: Git\'s is the one renamed');

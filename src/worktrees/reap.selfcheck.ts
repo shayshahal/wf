@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { branchDeleteArgs, branchKeptLine, branchStep, keepRoundPaperwork, paperworkToKeep, proofToKeep, reapRuns, reapSummary } from './reap.ts';
+import { branchDeleteArgs, branchKeptLine, branchStep, keepRoundPaperwork, paperworkSettleActions, paperworkToKeep, proofToKeep, reapRuns, reapSummary, settleKeptPaperwork } from './reap.ts';
 import { runRemovalStep } from './removal.ts';
 
 let failures = 0;
@@ -113,6 +113,36 @@ try {
   check('a folder step whose path came back is not ok (the resource was not released)', first.ok === !existsSync(busy));
 } finally {
   rmSync(stepDir, { recursive: true, force: true });
+}
+
+// 2026-12-05: every reaped T3 round left AGREEMENT.md edited and JIRA.md, REVIEW.md untracked, and T3 keeps a
+// worktree with uncommitted changes, so no merged round's worktree was ever removed. Reap puts back only
+// paperwork it holds an identical copy of; anything else stays for the person.
+{
+	const acts = paperworkSettleActions(' M bug-reports/x/AGREEMENT.md\n?? bug-reports/x/JIRA.md\nA  bug-reports/x/new.md\n M packages/app.ts\n?? bug-reports/x/unsaved.md\nR  bug-reports/x/a.md -> bug-reports/x/b.md\n', (f) => f !== 'bug-reports/x/unsaved.md');
+	check('settle restores saved edited paperwork, removes saved new paperwork, leaves code, unsaved files and renames', acts.restore.join() === 'bug-reports/x/AGREEMENT.md' && acts.remove.join() === 'bug-reports/x/JIRA.md,bug-reports/x/new.md' && acts.left.join() === 'packages/app.ts,bug-reports/x/unsaved.md,bug-reports/x/a.md -> bug-reports/x/b.md', JSON.stringify(acts));
+	const w = mkdtempSync(join(tmpdir(), 'wf-reap-settle-'));
+	const tree = join(w, 'wt');
+	const copy = join(w, 'copy');
+	const g = (...args: string[]) => execFileSync('git', ['-C', tree, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+	mkdirSync(join(tree, 'bug-reports/x'), { recursive: true });
+	g('init', '-q');
+	g('config', 'core.autocrlf', 'false');
+	writeFileSync(join(tree, 'bug-reports/x/AGREEMENT.md'), 'agreed\n');
+	g('add', '-A');
+	g('commit', '-q', '-m', 'round folder');
+	writeFileSync(join(tree, 'bug-reports/x/AGREEMENT.md'), 'agreed\n## Decisions\nq2\n');
+	writeFileSync(join(tree, 'bug-reports/x/JIRA.md'), 'note\n');
+	writeFileSync(join(tree, 'bug-reports/x/REVIEW.md'), 'verdict\n');
+	mkdirSync(join(copy, 'bug-reports/x'), { recursive: true });
+	for (const f of ['AGREEMENT.md', 'JIRA.md']) writeFileSync(join(copy, 'bug-reports/x', f), readFileSync(join(tree, 'bug-reports/x', f)));
+	writeFileSync(join(copy, 'bug-reports/x/REVIEW.md'), 'an older verdict\n');
+	const r = settleKeptPaperwork(tree, copy);
+	check('settle: saved files back to the commit, a file whose copy differs stays', r.error === null && r.left.join() === 'bug-reports/x/REVIEW.md' && readFileSync(join(tree, 'bug-reports/x/AGREEMENT.md'), 'utf8') === 'agreed\n' && !existsSync(join(tree, 'bug-reports/x/JIRA.md')) && existsSync(join(tree, 'bug-reports/x/REVIEW.md')), JSON.stringify(r));
+	writeFileSync(join(copy, 'bug-reports/x/REVIEW.md'), 'verdict\n');
+	const again = settleKeptPaperwork(tree, copy);
+	check('settle is repeat-safe and ends with a clean checkout', again.error === null && again.left.length === 0 && g('status', '--porcelain').trim() === '', g('status', '--porcelain'));
+	rmSync(w, { recursive: true, force: true });
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nall arms green');
