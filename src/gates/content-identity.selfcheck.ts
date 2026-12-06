@@ -15,7 +15,7 @@ import { join } from 'node:path';
 import { wfAsync } from '../in-process-wf.ts';
 import { pathToFileURL } from 'node:url';
 import { approvalBinding, approvalContentGap, needsFreshReviewHeader, renderSkeleton, lastField } from './review-format.ts';
-import { approvalIdentity, approvalPaperworkExcluded, commitContentSha, headContentSha, trackerNotePath, worktreeContentSha } from './content-identity.ts';
+import { approvalIdentity, approvalPaperworkExcluded, commitContentSha, headContentSha, roundEvidenceFile, trackerNotePath, worktreeContentSha } from './content-identity.ts';
 import { t2Gap } from './deliver.ts';
 import { identityGap } from './check.ts';
 import { checkRunLine } from './checks-log.ts';
@@ -48,7 +48,9 @@ check('an unowned numeric-prefix state or lock temp is not hidden', ['.wf/state.
 // The state writer's seq is digits (state.ts): a numeric pid with a non-numeric seq is not a temp
 // the #107 writer can produce, so it is source. Only the #108 note temp's token may be alphanumeric.
 check('a state temp the #107 writer cannot produce (numeric pid, alphanumeric seq) is not hidden', !approvalPaperworkExcluded('.wf/state.json.1234.2evil.tmp', folder, noteStem) && !approvalPaperworkExcluded('.wf/state.json.lock.1234.2evil.tmp', folder, noteStem));
-check('an unowned numeric-prefix note temp is not hidden', [`${folder}/JIRA.md.1evil.2evil.tmp`, `${folder}/JIRA.md.1.2.3.tmp`].every((f) => !approvalPaperworkExcluded(f, folder, noteStem)));
+// Since 2026-12-06 a file in the round folder the project does not call record is raw evidence, never
+// committed and never bound, so an unowned note-shaped temp there is left out as evidence, not as wf's.
+check('an unowned numeric-prefix note temp in the round folder is evidence, not the implementation', [`${folder}/JIRA.md.1evil.2evil.tmp`, `${folder}/JIRA.md.1.2.3.tmp`].every((f) => approvalPaperworkExcluded(f, folder, noteStem) && roundEvidenceFile(f, folder)));
 check('a glob-like note stem is matched literally: its own temp is wf\u2019s, the sibling\u2019s is not', approvalPaperworkExcluded('bug-reports/r[1]/JIRA.md.1234.ab12cd.tmp', 'bug-reports/r[1]', 'bug-reports/r[1]/JIRA.md') && !approvalPaperworkExcluded('bug-reports/r1/JIRA.md.1234.ab12cd.tmp', 'bug-reports/r[1]', 'bug-reports/r[1]/JIRA.md'));
 check('a lookalike sibling round is not this round\'s REVIEW.md', !approvalPaperworkExcluded('bug-reports/r2/REVIEW.md', folder));
 // A checkpoint review (CHECKPOINT-REVIEW.md) is review paperwork like REVIEW.md: the person writes
@@ -56,7 +58,13 @@ check('a lookalike sibling round is not this round\'s REVIEW.md', !approvalPaper
 // moment it was written. The name is exact and directly in the round folder, so a lookalike elsewhere
 // or a differently-named file still binds.
 check('a checkpoint review is review paperwork', approvalPaperworkExcluded(`${folder}/CHECKPOINT-REVIEW.md`, folder, `${folder}/JIRA.md`));
-check('a checkpoint-review lookalike elsewhere or by another name still binds', !approvalPaperworkExcluded('other/CHECKPOINT-REVIEW.md', folder) && !approvalPaperworkExcluded(`${folder}/sub/CHECKPOINT-REVIEW.md`, folder) && !approvalPaperworkExcluded(`${folder}/CHECKPOINT-REVIEW.md.bak`, folder));
+check('a checkpoint-review lookalike elsewhere or by another name still binds', !approvalPaperworkExcluded('other/CHECKPOINT-REVIEW.md', folder) && !approvalPaperworkExcluded(`${folder}/sub/CHECKPOINT-REVIEW.md`, folder) && !approvalPaperworkExcluded(`${folder}/CHECKPOINT-REVIEW-old.md`, folder));
+
+// The round's raw evidence (2026-12-06): every round-folder file the project's roundRecordFile does not
+// call record. deliver never commits it, so the approval does not bind it either.
+check('run output, captures, dumps and downloads in the round folder are evidence, not the implementation', [`${folder}/proof/after-1.png`, `${folder}/proof/run.log`, `${folder}/repro/red-on-dev.txt`, `${folder}/attachments/x.gif`, `${folder}/einat-repro.mp4`, `${folder}/repro/test-results/.last-run.json`, `${folder}/repro/.auth/buyer.json`].every((f) => approvalPaperworkExcluded(f, folder, noteStem) && roundEvidenceFile(f, folder)));
+check('the round\'s record binds: its .md files, seals and repro sources', [`${folder}/TICKET.md`, `${folder}/AGREEMENT.md`, `${folder}/proof/CALL-STACK-AS-BUILT.md`, `${folder}/FROZEN.txt`, `${folder}/repro/x.spec.ts`, `${folder}/repro/fixtures/order.json`, `${folder}/repro/run.sh`].every((f) => !approvalPaperworkExcluded(f, folder, noteStem) && !roundEvidenceFile(f, folder)));
+check('evidence is this round folder\'s only: a sibling round, a lookalike prefix and product files bind', !roundEvidenceFile('bug-reports/r2/out.txt', folder) && !roundEvidenceFile('bug-reports/r-x/out.txt', folder) && !roundEvidenceFile('src/out.txt', folder) && !roundEvidenceFile(`${folder}/out.txt`, null));
 check('the project\'s tracker note path is the project\'s own file name', trackerNotePath(folder) === `${folder}/JIRA.md` && trackerNotePath(null) === null);
 
 // ── the identities on a real repo ────────────────────────────────────────────
@@ -151,7 +159,8 @@ const repoOf = () => {
 	git('commit', '-q', '-m', 'owned writer temps');
 	check('owned writer temps are hidden from a commit identity too', clean().h === baseline.h && clean().c === baseline.c);
 	// The unowned shapes the old `[0-9]*` glob hid: a numeric first character, then anything.
-	for (const f of ['.wf/state.json.1evil.2evil.tmp', '.wf/state.json.lock.1evil.2evil.tmp', `${folder}/JIRA.md.1evil.2evil.tmp`, '.wf/state.json.1.2.3.tmp', '.wf/state.json.1234.2evil.tmp']) {
+	for (const f of ['.wf/state.json.1evil.2evil.tmp', '.wf/state.json.lock.1evil.2evil.tmp', 'bug-reports/r2/JIRA.md.1evil.2evil.tmp', '.wf/state.json.1.2.3.tmp', '.wf/state.json.1234.2evil.tmp']) {
+		mkdirSync(join(repo, 'bug-reports/r2'), { recursive: true });
 		writeFileSync(join(repo, f), 'x\n');
 		check(`unowned ${f} moves the worktree identity (not hidden)`, worktreeContentSha(repo, folder, note, 'approval') !== baseline.w);
 		git('add', '-A');
@@ -162,6 +171,79 @@ const repoOf = () => {
 		git('commit', '-q', '-m', `drop ${f}`);
 		check(`removing unowned ${f} restores the identity`, JSON.stringify(clean()) === JSON.stringify(baseline));
 	}
+	rmSync(repo, { recursive: true, force: true });
+}
+
+// The round's raw evidence on a real repo (2026-12-06): a capture retaken after T2 moves no identity,
+// committed or not; a record or repro-source change still does. The approved worktree identity is what
+// deliver's record-only commit makes HEAD, with the evidence still on disk and uncommitted. 600 evidence
+// files with long names pass the drop through stdin, not argv: on Windows a command line stops at 32K
+// characters. Evidence HEAD commits stays bound (#269 review): committing it moves the identity, and a
+// changed committed file leaves both sides, so worktree and HEAD still agree.
+{
+	const { repo, git } = repoOf();
+	const note = trackerNotePath(folder);
+	git('add', '--', 'src.ts');
+	const approved = approvalIdentity(repo, folder, note);
+	mkdirSync(join(repo, folder, 'proof'), { recursive: true });
+	writeFileSync(join(repo, folder, 'proof/after-1.gif'), 'gif\n');
+	writeFileSync(join(repo, folder, 'repro/red-on-dev.txt'), 'FAIL\n');
+	check('new evidence in the round folder moves no identity', JSON.stringify(approvalIdentity(repo, folder, note)) === JSON.stringify(approved));
+	writeFileSync(join(repo, folder, 'repro/red-on-dev.txt'), 'PASS\n');
+	check('rewritten evidence moves no identity', JSON.stringify(approvalIdentity(repo, folder, note)) === JSON.stringify(approved));
+	git('add', '--', `${folder}/PLAN.md`, `${folder}/repro/x.spec.ts`);
+	git('commit', '-q', '-m', 'round folder: record only');
+	const delivered = approvalIdentity(repo, folder, note);
+	check('a record-only commit makes HEAD the approved worktree, the evidence still uncommitted', delivered.head === approved.worktree && delivered.worktree === approved.worktree && git('status', '--porcelain', '--untracked-files=all', '--', `${folder}/proof`).includes('after-1.gif'), JSON.stringify({ approved, delivered }));
+	const long = 'a-capture-with-a-long-descriptive-name-from-a-real-round-of-work';
+	mkdirSync(join(repo, folder, 'proof/runs'), { recursive: true });
+	for (let i = 0; i < 600; i++) writeFileSync(join(repo, folder, `proof/runs/${long}-${i}.txt`), `${i}\n`);
+	let many: string | null = null;
+	try { many = worktreeContentSha(repo, folder, note, 'approval'); } catch (e) { many = `threw: ${(e as Error).message.split('\n')[0]}`; }
+	check('600 uncommitted evidence files are dropped from the worktree identity (stdin, not argv)', many === delivered.worktree, String(many));
+	git('add', '-f', '--', `${folder}/proof`);
+	git('commit', '-q', '-m', 'evidence committed by hand');
+	const committedNow = approvalIdentity(repo, folder, note);
+	check('committed evidence is bound: committing it moves the identity, worktree and HEAD alike', committedNow.worktree !== delivered.worktree && committedNow.head === committedNow.worktree, JSON.stringify(committedNow));
+	writeFileSync(join(repo, folder, `proof/runs/${long}-7.txt`), 'retaken\n');
+	const changedCommitted = approvalIdentity(repo, folder, note);
+	check('a changed committed evidence file leaves worktree and HEAD alike, so a record-only commit keeps them equal', changedCommitted.worktree === changedCommitted.head && changedCommitted.worktree !== committedNow.worktree, JSON.stringify(changedCommitted));
+	writeFileSync(join(repo, folder, `proof/runs/${long}-7.txt`), '7\n');
+	writeFileSync(join(repo, folder, 'PLAN.md'), 'plan changed\n');
+	check('a record change still moves the identity', approvalIdentity(repo, folder, note).worktree !== delivered.worktree);
+	writeFileSync(join(repo, folder, 'PLAN.md'), 'plan\n');
+	writeFileSync(join(repo, folder, 'repro/fixture.json'), '{}\n');
+	check('a new repro source still moves the identity', approvalIdentity(repo, folder, note).worktree !== delivered.worktree);
+	rmSync(repo, { recursive: true, force: true });
+}
+
+// An approval recorded under the identity before #269 (every round-folder file but REVIEW.md bound) on a
+// round whose folder carries evidence committed earlier — the base's, or an older deliver's — stays
+// current after the switch: committed, unchanged evidence is still bound. On 2026-12-06 9 of the 10 rounds at
+// step pr were such rounds; leaving all evidence out made 6 of their 7 current approvals stale.
+{
+	const { repo, git } = repoOf();
+	const note = trackerNotePath(folder);
+	mkdirSync(join(repo, folder, 'proof'), { recursive: true });
+	writeFileSync(join(repo, folder, 'proof/run.log'), 'inherited run\n');
+	writeFileSync(join(repo, folder, 'proof/after-1.gif'), 'gif\n');
+	git('add', '--', folder, `:(exclude)${folder}/REVIEW.md`);
+	git('commit', '-q', '-m', 'round folder, evidence and all (the deliver before #269)');
+	writeFileSync(join(repo, 'src.ts'), 'fixed\n');
+	git('add', 'src.ts');
+	git('commit', '-q', '-m', 'fix');
+	// The identity as it was before #269, built here by hand: every file but REVIEW.md, in a throwaway index.
+	const before = (tree: 'worktree' | 'head') => {
+		const index = join(mkdtempSync(join(tmpdir(), 'wf-legacy-')), 'index');
+		const env = { ...process.env, GIT_INDEX_FILE: index };
+		if (tree === 'head') execFileSync('git', ['-C', repo, 'read-tree', 'HEAD'], { env }); else execFileSync('git', ['-C', repo, 'add', '-A', '--', '.'], { env });
+		execFileSync('git', ['-C', repo, 'rm', '-q', '--cached', '--ignore-unmatch', '--', `${folder}/REVIEW.md`], { env });
+		return `tree:${execFileSync('git', ['-C', repo, 'write-tree'], { env, encoding: 'utf8' }).trim()}`;
+	};
+	const review = `content-sha: ${before('worktree')}\nhead-sha: ${before('head')}\n\nverdict: approved\n`;
+	check('an approval recorded before #269, with committed evidence in the folder, stays current', approvalContentGap(review, approvalIdentity(repo, folder, note)) === null, String(approvalContentGap(review, approvalIdentity(repo, folder, note))));
+	writeFileSync(join(repo, folder, 'proof/retaken.png.txt'), 'new capture\n');
+	check('…and a capture added after it does not make it stale', approvalContentGap(review, approvalIdentity(repo, folder, note)) === null);
 	rmSync(repo, { recursive: true, force: true });
 }
 

@@ -266,7 +266,13 @@ before you install the replacement.
 - After that merge, run `wf deliver` again. It records the confirmed receipt and unlocks the normal
   reap. It then runs the project's full check on the merged base, in a temporary worktree. A red or
   unchecked base does not undo the delivery; deliver prints it and `wf next` tells the user.
-- The round folder merges with the PR and stays. It is the memory of the round.
+- The round folder's record merges with the PR and stays. It is the memory of the round. The record is
+  what the project calls it (JewelryX: the `.md` files, the seals and the `repro/` sources). The rest of
+  the folder is raw evidence: run output, captures, dumps, videos, downloads. `wf deliver` never commits
+  it, and refuses to first publish a branch that does (a PR already open goes on with a note). T2's
+  approval does not cover uncommitted evidence, so a retaken capture keeps the approval; evidence the
+  branch already commits stays covered, since it ships. Images in the PR body still show: deliver uploads them. `wf reap` keeps a copy of
+  the evidence, gitignored files included, in `~/.cache/wf-reaped/<slug>/`.
 - For more product work, start a fresh branch: `wf new <new-branch> --reopen --class A|B|C --id <id>`.
   Earlier deliveries and rulings are linked in `EARLIER.md`. The new round has a fresh agreement,
   assessment and T2.

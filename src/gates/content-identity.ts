@@ -5,8 +5,16 @@
 //
 // Two scopes share one exclusion encoding:
 //   approval — the bytes a person judged: everything but wf's own metadata, REVIEW.md, the tracker
-//     note and the repro's live login. TICKET.md, AGREEMENT.md, ASSESSMENT.md, an optional call stack
-//     and a round folder's repro/tests all bind, so a change to any invalidates.
+//     note, the repro's live login and the round's raw evidence. TICKET.md, AGREEMENT.md, ASSESSMENT.md,
+//     an optional call stack and a round folder's repro sources all bind, so a change to any invalidates.
+//     The evidence (run logs, captures, dumps: every round-folder file the project's roundRecordFile
+//     does not call record) is never committed by deliver (deliver.ts), so uncommitted evidence is not
+//     in the approval either: the approved bytes are exactly the ones deliver commits, and a screenshot
+//     retaken after T2 does not make the approval stale (2026-12-06). Evidence HEAD already commits and
+//     the worktree has not changed (committedEvidence) stays bound, as it was before: it ships with the
+//     branch whatever deliver commits. 9 of the 10 rounds at step pr on 2026-12-06 carried evidence an older
+//     deliver had committed (7 to 60 files each); leaving it out moved their identity and made 6 of the
+//     7 current approvals stale (#269 review).
 //   row — the product and tests OUTSIDE the round folder that a verification case or suite measured.
 //     This is a check's scope, not a planned-commit/dispatch row. The round folder's paper is committed
 //     only at deliver; excluding it keeps paperwork from changing the measured product identity. The
@@ -18,7 +26,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { trackerNote } from '../project.ts';
+import { roundRecordFile, trackerNote } from '../project.ts';
 
 // wf's own files, by exact path (never the whole .wf folder: a stray executable there stays part of
 // the identity). The names come from state.ts, check.ts, serve.ts and review.ts. The lock and its
@@ -85,6 +93,16 @@ const checkpointReviewRecord = (file: string, folder: string | null): boolean =>
 	return !!f && file === `${f}/CHECKPOINT-REVIEW.md`;
 };
 
+// Pure: whether `file` (repo-relative) is the round's raw evidence: under the round folder, and not a
+// file the project calls the round's record (project.ts roundRecordFile). deliver commits the record
+// only; the approval identity leaves out the evidence HEAD does not carry unchanged, and reap keeps a
+// copy of it.
+export function roundEvidenceFile(file: string, folder: string | null): boolean {
+	const f = folder?.replace(/\\/g, '/').replace(/\/$/, '');
+	const p = file.replace(/\\/g, '/');
+	return !!f && p.startsWith(`${f}/`) && !roundRecordFile(p.slice(f.length + 1));
+}
+
 // The identity of the content a scope covers, for a check line and for the review header.
 export type ContentScope = 'approval' | 'row';
 // The worktree bytes and the HEAD bytes. deliver pushes HEAD, so both must be the approved ones.
@@ -113,11 +131,32 @@ const pathIn = (file: string, excluded: string[], notePath: string | null) => {
 	return excluded.some((e) => p === e || p.startsWith(`${e}/`)) || producerTemp(p, notePath);
 };
 
-// Pure: whether `file` is outside the approval scope (wf metadata, REVIEW.md, the note, live auth).
+// Pure: whether `file` is outside the approval scope (wf metadata, REVIEW.md, the note, live auth,
+// the round's raw evidence).
 // The same owner predicate and exact list drive the identity's literal pathspecs, so the predicate
 // and the tree hash cannot drift — an unowned file is never hidden.
-export function approvalPaperworkExcluded(file: string, folder: string | null, notePath: string | null = null): boolean {
-	return pathIn(file, approvalExclusions(folder, notePath, 'approval'), notePath) || checkpointReviewRecord(file.replace(/\\/g, '/'), folder);
+// `committed` is committedEvidence's set: committed, unchanged evidence stays in.
+export function approvalPaperworkExcluded(file: string, folder: string | null, notePath: string | null = null, committed: ReadonlySet<string> = NONE): boolean {
+	return pathIn(file, approvalExclusions(folder, notePath, 'approval'), notePath) || checkpointReviewRecord(file.replace(/\\/g, '/'), folder) || uncommittedEvidence(file, folder, committed);
+}
+
+const NONE: ReadonlySet<string> = new Set();
+const uncommittedEvidence = (file: string, folder: string | null, committed: ReadonlySet<string>) => roundEvidenceFile(file, folder) && !committed.has(file.replace(/\\/g, '/'));
+
+// The round's evidence HEAD tracks and the worktree has not changed (`git diff HEAD` names none of it):
+// it stays in the approval identity, on the worktree, HEAD and commit sides alike, so deliver's
+// record-only commit leaves the identity where T2 saw it. Read-only: `git diff` never writes the index.
+export function committedEvidence(toplevel: string, folder: string | null): ReadonlySet<string> {
+	if (!folder) return NONE;
+	const list = (args: string[]) => execFileSync('git', ['-C', toplevel, ...args, '--', folder], { env: cleanEnv(), encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
+	let tracked: string[];
+	try { tracked = list(['ls-tree', '-r', '-z', '--name-only', 'HEAD']).filter((file) => roundEvidenceFile(file, folder)); } catch {
+		// No HEAD yet (an unborn branch) commits nothing; an unreadable HEAD fails the tree hash that follows.
+		return NONE;
+	}
+	if (!tracked.length) return NONE;
+	const changed = new Set(list(['diff', '--name-only', '-z', '--no-renames', 'HEAD']));
+	return new Set(tracked.filter((file) => !changed.has(file)));
 }
 
 // git runs with GIT_DIR set in a hook (absolute in a linked worktree), and a `-C toplevel` command
@@ -153,49 +192,53 @@ const dropExcluded = (toplevel: string, env: NodeJS.ProcessEnv, excluded: string
 	execFileSync('git', ['-C', toplevel, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...excluded.map((p) => `:(literal)${p}`)], { env });
 };
 
-// The writer temps wf's own atomic writes left in the throwaway index. Enumerated from the index and
-// removed by literal path through the one owner predicate (producerTemp), so the working, HEAD and
-// commit hashes exclude exactly what the predicate calls wf's — no glob to drift from. An unreadable
+// The writer temps wf's own atomic writes left in the throwaway index, and the round's uncommitted raw
+// evidence (roundEvidenceFile, minus committedEvidence). Enumerated from the index and removed by literal
+// path through the same owner predicates approvalPaperworkExcluded uses, so the working, HEAD and commit
+// hashes exclude exactly what they name — no glob to drift from. An unreadable
 // index throws, so the identity fails closed rather than hashing without the exclusions. The whole
 // file list is read, so the buffer is base-freshness.ts's: JewelryX's is 1.68 MB, past Node's 1 MiB
 // default (spawnSync git ENOBUFS failed every wf review, check and deliver, 2026-11-19).
-const dropProducerTemps = (toplevel: string, env: NodeJS.ProcessEnv, notePath: string | null, folder: string | null) => {
+const dropProducerTemps = (toplevel: string, env: NodeJS.ProcessEnv, notePath: string | null, folder: string | null, committed: ReadonlySet<string>) => {
 	const owned = execFileSync('git', ['-C', toplevel, 'ls-files', '-z'], { env, encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 })
 		.split('\0')
-		.filter((file) => file && (producerTemp(file, notePath) || checkpointReviewRecord(file, folder)))
-		.map((file) => `:(literal)${file}`);
-	if (owned.length) execFileSync('git', ['-C', toplevel, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', ...owned], { env });
+		.filter((file) => file && (producerTemp(file, notePath) || checkpointReviewRecord(file, folder) || uncommittedEvidence(file, folder, committed)));
+	// On stdin, not argv: a round's evidence runs to hundreds of files, past Windows' 32K command line.
+	if (owned.length) execFileSync('git', ['-C', toplevel, 'rm', '-r', '-q', '--cached', '--ignore-unmatch', '--pathspec-from-file=-', '--pathspec-file-nul'], { env: { ...env, GIT_LITERAL_PATHSPECS: '1' }, input: owned.map((file) => `${file}\0`).join('') });
 };
 
 // The worktree's identity in a scope: tracked and untracked-not-ignored files, minus the exclusions.
 export function worktreeContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
 	const excluded = approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
 	return tempTree(toplevel, (env) => {
 		const index = env.GIT_INDEX_FILE!;
 		try { copyFileSync(realIndexPath(toplevel), index); } catch { /* no index yet: `add -A` fills an empty one */ }
 		execFileSync('git', ['-C', toplevel, 'add', '-A', '--', '.'], { env });
 		dropExcluded(toplevel, env, excluded);
-		dropProducerTemps(toplevel, env, notePath, folder);
+		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
 }
 
 // HEAD's identity in a scope: the committed bytes (what a push ships), minus the exclusions.
 export function headContentSha(toplevel: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
 	const excluded = approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
 	return tempTree(toplevel, (env) => {
 		execFileSync('git', ['-C', toplevel, 'read-tree', 'HEAD'], { env });
 		dropExcluded(toplevel, env, excluded);
-		dropProducerTemps(toplevel, env, notePath, folder);
+		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
 }
 
 // A commit's identity in a scope: what a row commit carried, for binding a row's green to it.
 export function commitContentSha(toplevel: string, sha: string, folder: string | null, notePath: string | null, scope: ContentScope): string {
 	const excluded = approvalExclusions(folder, notePath, scope);
+	const committed = scope === 'approval' ? committedEvidence(toplevel, folder) : NONE;
 	return tempTree(toplevel, (env) => {
 		execFileSync('git', ['-C', toplevel, 'read-tree', sha], { env });
 		dropExcluded(toplevel, env, excluded);
-		dropProducerTemps(toplevel, env, notePath, folder);
+		dropProducerTemps(toplevel, env, notePath, folder, committed);
 	});
 }
 

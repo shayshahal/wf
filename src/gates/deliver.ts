@@ -27,7 +27,7 @@ import { stepHistory } from '../round/friction.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { currentBranch, headSha } from '../git-head.ts';
 import { readVerdict, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
-import { commitContentSha, headContentSha, trackerNotePath, worktreeContentSha } from './content-identity.ts';
+import { commitContentSha, headContentSha, roundEvidenceFile, trackerNotePath, worktreeContentSha } from './content-identity.ts';
 import type { ContentIdentity } from './content-identity.ts';
 import { approvedIdentity, carriedIdentity } from './approval-carry.ts';
 import { freshenBase } from './base-freshness.ts';
@@ -144,6 +144,64 @@ export function localImageAttachments(body: string, toplevel: string, folder: st
 		return `![${alt}](${spec})`;
 	});
 	return { body: rewritten, attach };
+}
+
+/**
+ * The round folder's changed files deliver commits, from `git status --porcelain -z --no-renames
+ * --untracked-files=all -- <folder>`: the record (roundEvidenceFile is false), never REVIEW.md, the
+ * checkpoint review or repro/.auth. A deleted record file is listed too: its deletion is committed.
+ */
+export function roundRecordChanges(porcelainZ: string, folder: string): string[] {
+	const f = folder.replace(/\\/g, '/').replace(/\/$/, '');
+	const paperwork = new Set([`${f}/REVIEW.md`, `${f}/CHECKPOINT-REVIEW.md`]);
+	return [...new Set(porcelainZ.split('\0').filter((entry) => entry.length > 3).map((entry) => entry.slice(3)))]
+		.filter((path) => path.startsWith(`${f}/`) && !paperwork.has(path) && !path.startsWith(`${f}/repro/.auth/`) && !roundEvidenceFile(path, f));
+}
+
+/**
+ * Pure: what deliver says when `paths`, the round-folder files this branch adds or changes since its
+ * base, include raw evidence; null when none do. A first publication is refused. A PR already open
+ * (`published`) only gets a note: an older deliver committed the whole folder, so a round published
+ * before 2026-12-06 carries evidence, and refusing would strand its repair or retry (#269 review: 9
+ * of the 10 rounds then at step pr).
+ */
+export function committedEvidenceRefusal(paths: string[], folder: string, base: string, published = false): { refuse: boolean; text: string } | null {
+	const evidence = paths.filter((path) => roundEvidenceFile(path, folder));
+	if (!evidence.length) return null;
+	const shown = evidence.slice(0, 5).join(', ') + (evidence.length > 5 ? ` and ${evidence.length - 5} more` : '');
+	const what = `this branch commits ${evidence.length} file(s) of raw evidence under ${folder}/ (${shown}): wf commits only the round's record (the project's roundRecordFile), and a merge carries the rest into the base's history.`;
+	const how = `take them out of the branch's commits and keep the files: rewrite the commits that added them (\`git rebase -i ${base}\`, then \`git rm -r --cached -- <file>\` in each), or at least untrack them in a new commit (\`git rm -r --cached -- <file>...\`, which leaves them in the history). Committed evidence is part of what T2 approved, so either needs a fresh \`wf review\` and T2`;
+	return published
+		? { refuse: false, text: `note: ${what} The PR was published with them and goes on as it is; to keep them off the base, ${how}` }
+		: { refuse: true, text: `${what} Before the first publication, ${how}; nothing was published` };
+}
+
+/** What deliver says when this branch commits raw evidence in the round folder since `base` (committedEvidenceRefusal); null when it does not. */
+export function committedEvidenceGap(toplevel: string, folder: string, base: string, published: boolean): { refuse: boolean; text: string } | null {
+	let paths: string[];
+	try {
+		paths = execFileSync('git', ['-C', toplevel, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', `${base}...HEAD`, '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
+	} catch (error) {
+		return { refuse: true, text: `could not list the round folder's files this branch commits since ${base} (${error instanceof Error ? error.message.split('\n')[0] : String(error)}); nothing was published` };
+	}
+	return committedEvidenceRefusal(paths, folder, base, published);
+}
+
+/**
+ * Raw evidence is not committed (roundEvidenceFile), so a PR body's link to it would lead nowhere.
+ * Images are uploaded by `gh --attach` (localImageAttachments) and still show; a plain link
+ * `[log](proof/run.txt)` to an existing evidence file gets one note under the body saying where the
+ * file is instead.
+ */
+export function evidenceLinkNote(body: string, toplevel: string, folder: string): string {
+	const linked = [...body.matchAll(/(?<!!)\[[^\]]*\]\(([^)\s]+)\)/g)]
+		.map((m) => m[1])
+		.filter((ref) => !/^[a-z][a-z0-9+.-]*:|^\/\/|^#/i.test(ref))
+		.map((ref) => join(folder, ref.replace(/^\.\//, '')).replace(/\\/g, '/'))
+		.filter((path) => roundEvidenceFile(path, folder) && existsSync(join(toplevel, path)));
+	const files = [...new Set(linked)];
+	if (!files.length) return body;
+	return `${body.replace(/\n+$/, '')}\n\n> Not in the repository: ${files.map((f) => `\`${f}\``).join(', ')}. wf commits only the round's record; raw evidence stays in the round's worktree, and \`wf reap\` keeps a copy in ~/.cache/wf-reaped/ on the machine that ran the round.\n`;
 }
 
 /** Preserve the working document's UI evidence in the PR description, outside optional notes. */
@@ -994,21 +1052,33 @@ async function runLockedDelivery(toplevel: string) {
 		process.exit(2);
 	}
 
-	// The round folder ships with the PR (dev keeps every round's evidence), except
-	// repro/.auth, which holds a live login session. PNGs are gitignored (bug-reports/**/*.png).
-	// Once .gitignore covers bug-reports/**/.auth/, git add refuses an exclude that names the ignored
-	// path (exit 1, "paths are ignored"), so the exclude is only needed while it is not ignored.
-	const ignored = (path: string) => spawnSync('git', ['-C', toplevel, 'check-ignore', '-q', path]).status === 0;
+	// Raw evidence this branch already commits is refused before a first publication: wf commits only
+	// the round's record, and the PR would carry the rest into the base's history (2026-12-06). An open
+	// PR, published by an older deliver that committed the whole folder, goes on with a note.
+	const evidenceGap = committedEvidenceGap(toplevel, folder, base, resume.do === 'resume');
+	if (evidenceGap) {
+		console.error(`wf deliver: ${evidenceGap.text}`);
+		if (evidenceGap.refuse) process.exit(2);
+	}
+
+	// The round folder's record ships with the PR: the files the project calls record
+	// (roundRecordFile: JewelryX's .md files, seals and repro sources). The rest of the folder is raw
+	// evidence (run logs, captures, dumps, videos): it stays uncommitted in the worktree, and reap keeps a
+	// copy. Committing the whole folder put 127 MB on dev for 446 rounds, 13.5% of it record (2026-12-06).
 	// REVIEW.md and the tracker note are the round's own paperwork, read by nobody after it: they stay
 	// uncommitted, and reap keeps them in ~/.cache/wf-reaped (Shay, 2026-09-27). A checkpoint review
-	// (CHECKPOINT-REVIEW.md) is the same paperwork.
-	const keep = ['--', folder, ...[`${folder}/repro/.auth`, `${folder}/REVIEW.md`, `${folder}/CHECKPOINT-REVIEW.md`].filter((path) => !ignored(path)).map((path) => `:(exclude)${path}`)];
+	// (CHECKPOINT-REVIEW.md) is the same paperwork, and repro/.auth holds a live login.
 	requireApprovedContent('before the round-folder commit');
-	if (git(toplevel, ['status', '--porcelain', ...keep])) {
-		git(toplevel, ['add', ...keep]);
-		// Pathspec, not a bare commit: a product file staged for another purpose is not swept into the
-		// round-folder commit and pushed under an approval that never covered it (#106 review).
-		git(toplevel, ['commit', '-q', '-m', roundFolderSubject({ id, ids: state?.ids }), ...keep]);
+	const record = roundRecordChanges(execFileSync('git', ['-C', toplevel, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }), folder);
+	if (record.length) {
+		// The paths go on stdin as literal pathspecs: a round folder named `r[1]` must not glob its sibling
+		// `r1`, and a round's record can run past Windows' 32K command line. Pathspec, not a bare commit: a
+		// product file staged for another purpose is not swept into the round-folder commit and pushed under
+		// an approval that never covered it (#106 review).
+		const input = record.map((path) => `:(literal)${path}\0`).join('');
+		const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+		execFileSync('git', ['-C', toplevel, 'add', '-A', ...fromStdin], { input });
+		execFileSync('git', ['-C', toplevel, 'commit', '-q', '-m', roundFolderSubject({ id, ids: state?.ids }), ...fromStdin], { input });
 	}
 	requireApprovedContent('the round-folder commit');
 	// Never ship a branch behind its PR base (base-freshness.ts: #662 merged 31 minutes behind a dev
@@ -1056,7 +1126,7 @@ async function runLockedDelivery(toplevel: string) {
 	const ticketPath = join(toplevel, folder, TICKET_FILE);
 	const ticket = existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '';
 	const rawBody = prBody({ ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder });
-	const images = localImageAttachments(rawBody, toplevel, folder);
+	const images = localImageAttachments(evidenceLinkNote(rawBody, toplevel, folder), toplevel, folder);
 	const attachArgs = images.attach.slice(0, GH_ATTACH_LIMIT).flatMap((a) => ['--attach', a]);
 	writeFileSync(body, images.body);
 	const title = prTitle({ ticket, agreement: agreementText, commitLines });

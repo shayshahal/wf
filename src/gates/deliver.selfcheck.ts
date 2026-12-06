@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { attachRemaining, localImageAttachments, commitRows, deliveryResume, existingNoteAction, githubPrRepo, githubRepo, hookRefused, noteComplete, originTarget, prBody, prLookup, prTitle, redactRemote, refusedPushInstruction, t2Gap } from './deliver.ts';
+import { attachRemaining, committedEvidenceRefusal, evidenceLinkNote, localImageAttachments, roundRecordChanges, commitRows, deliveryResume, existingNoteAction, githubPrRepo, githubRepo, hookRefused, noteComplete, originTarget, prBody, prLookup, prTitle, redactRemote, refusedPushInstruction, t2Gap } from './deliver.ts';
 import type { State } from '../round/state.ts';
 
 let failures = 0;
@@ -95,6 +95,28 @@ check('non-UI PRs need no image section', !body.includes('## UI evidence'));
 	const r = localImageAttachments('| ![After: page](proof/after-1.png) | ![Before](https://x.test/b.png) | ![Gone](proof/none.png) |', root, 'bug-reports/r');
 	check('a local UI image is attached and its reference points at it from the repo root', r.attach.length === 1 && r.attach[0] === './bug-reports/r/proof/after-1.png#After: page' && r.body.includes('![After: page](./bug-reports/r/proof/after-1.png)'));
 	check('a URL and a missing file are left as written', r.body.includes('![Before](https://x.test/b.png)') && r.body.includes('![Gone](proof/none.png)'));
+	// 2026-12-06: raw evidence is not committed. An uncommitted image still shows (gh uploads it from the
+	// worktree); a plain link to an evidence file gets a note saying where the file is.
+	writeFileSync(join(root, 'bug-reports/r/proof/run.txt'), 'raw');
+	mkdirSync(join(root, 'bug-reports/r/repro'), { recursive: true });
+	writeFileSync(join(root, 'bug-reports/r/repro/x.spec.ts'), 'test');
+	const linked = evidenceLinkNote('See [the run](proof/run.txt), [again](./proof/run.txt), [the repro](repro/x.spec.ts), [gone](proof/gone.txt), [web](https://x.test/a.txt) and ![After](proof/after-1.png).\n', root, 'bug-reports/r');
+	check('a link to an existing evidence file gets one note naming it once; a record file, a missing file, a URL and an image do not', linked.endsWith('\n\n> Not in the repository: `bug-reports/r/proof/run.txt`. wf commits only the round\'s record; raw evidence stays in the round\'s worktree, and `wf reap` keeps a copy in ~/.cache/wf-reaped/ on the machine that ran the round.\n'), linked);
+	check('a body with no evidence link is left as it is', evidenceLinkNote('[the repro](repro/x.spec.ts)\n', root, 'bug-reports/r') === '[the repro](repro/x.spec.ts)\n');
+}
+{
+	// The round-folder commit's paths: the record, never REVIEW.md, the checkpoint review, live logins or
+	// evidence; a deleted record file too (its deletion is committed). `git status -z` entries.
+	const status = [' M bug-reports/r/TICKET.md', '?? bug-reports/r/ASSESSMENT.md', '?? bug-reports/r/REVIEW.md', '?? bug-reports/r/CHECKPOINT-REVIEW.md', '?? bug-reports/r/repro/x.spec.ts', '?? bug-reports/r/repro/.auth/buyer.json', '?? bug-reports/r/repro/red.txt', '?? bug-reports/r/proof/run.log', ' D bug-reports/r/EARLIER.md', '?? bug-reports/r2/TICKET.md', ''].join('\0');
+	const record = roundRecordChanges(status, 'bug-reports/r');
+	check('the round-folder commit takes the record only', record.join() === 'bug-reports/r/TICKET.md,bug-reports/r/ASSESSMENT.md,bug-reports/r/repro/x.spec.ts,bug-reports/r/EARLIER.md', record.join());
+	check('a branch committing no evidence is not refused', committedEvidenceRefusal(['bug-reports/r/TICKET.md', 'src/a.ts'], 'bug-reports/r', 'abc') === null);
+	const refused = committedEvidenceRefusal(['bug-reports/r/TICKET.md', ...Array.from({ length: 7 }, (_, i) => `bug-reports/r/proof/${i}.txt`)], 'bug-reports/r', 'abc');
+	check('committed evidence is refused before a first publication, naming five files, the count, and how to take them out', !!refused && refused.refuse && refused.text.includes('7 file(s) of raw evidence') && refused.text.includes('bug-reports/r/proof/4.txt and 2 more') && !refused.text.includes('proof/5.txt') && refused.text.includes('git rebase -i abc') && refused.text.includes('fresh `wf review` and T2') && refused.text.includes('nothing was published'), JSON.stringify(refused));
+	// #269 review: every round published before 2026-12-06 carries evidence its deliver committed; its open
+	// PR goes on with a note, so a retry or repair is not stranded.
+	const published = committedEvidenceRefusal(['bug-reports/r/proof/0.txt'], 'bug-reports/r', 'abc', true);
+	check('an open PR that already carries evidence gets a note, not a refusal', !!published && !published.refuse && published.text.startsWith('note: ') && published.text.includes('goes on as it is'), JSON.stringify(published));
 }
 {
 	// gh takes at most 50 --attach per command (JX-1266: 60 images). The images past the first 50 go

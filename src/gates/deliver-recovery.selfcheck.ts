@@ -172,7 +172,7 @@ const ASSESSMENT = ['# BJEW-1 — assessment', 'Verdict: clean', '', '## Intent'
 // (default `dev`); `opts.dropOriginDev` removes origin/dev, so the project's base branch does not
 // resolve while the round's own base still does (a round started with `wf new --base main`).
 const templates = new Map<string, string>();
-function makeRepo(name: string, opts: { base?: string; dropOriginDev?: boolean } = {}) {
+function makeRepo(name: string, opts: { base?: string; dropOriginDev?: boolean; files?: Record<string, string>; assessment?: string; commit?: string[] } = {}) {
 	const base = opts.base ?? 'dev';
 	const root = join(ROOT, name);
 	const origin = join(root, 'origin.git');
@@ -214,7 +214,16 @@ function makeRepo(name: string, opts: { base?: string; dropOriginDev?: boolean }
 	startBranch(work, BRANCH);
 	mkdirSync(join(work, FOLDER), { recursive: true });
 	writeFileSync(join(work, FOLDER, 'TICKET.md'), TICKET);
-	writeFileSync(join(work, FOLDER, 'ASSESSMENT.md'), `head: ${headSha(work)}\n${ASSESSMENT}`);
+	writeFileSync(join(work, FOLDER, 'ASSESSMENT.md'), `head: ${headSha(work)}\n${opts.assessment ?? ASSESSMENT}`);
+	for (const [file, text] of Object.entries(opts.files ?? {})) {
+		mkdirSync(join(work, FOLDER, file, '..'), { recursive: true });
+		writeFileSync(join(work, FOLDER, file), text);
+	}
+	// Files the branch commits before T2 (an agent's own commit), so the approval covers them.
+	if (opts.commit?.length) {
+		must(['add', '--', ...opts.commit.map((file) => `${FOLDER}/${file}`)], work);
+		must(['commit', '-qm', 'committed before T2'], work);
+	}
 	mkdirSync(join(work, '.wf'), { recursive: true });
 	const state = { wf_version: 3, round: BRANCH, class: 'A', id: 'BJEW-1', ids: ['BJEW-1'], folder: FOLDER, base, step: 'pr', made_by: 'kit' };
 	writeFileSync(join(work, '.wf', 'state.json'), JSON.stringify(state, null, 2) + '\n');
@@ -603,6 +612,37 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 	setRemote(f, empty());
 	const r = attempt(f);
 	check('a retry after the round-folder commit resumes without a fresh review', r.code === 0 && readState(f).step === 'pr' && readRemote(f).create === 1 && readRemote(f).merge === 0, `${r.code}: ${r.out}`);
+}
+
+// ── the round's record, not its raw evidence (2026-12-06) ──────────────────────────────────────────
+// deliver commits only the files the project calls record (roundRecordFile): the .md files and repro
+// sources. Run output, captures and downloads stay uncommitted in the worktree, a capture retaken
+// after T2 keeps the approval, a PR body link to a left-out file says where it is, and a branch that
+// already commits evidence is refused before anything is published.
+{
+	const files = { 'repro/x.spec.ts': 'test\n', 'repro/red-on-dev.txt': 'FAIL\n', 'proof/run.txt': 'raw run output\n', 'attachments/einat.gif': 'GIF89a\n', 'proof/CALL-STACK-AS-BUILT.md': 'stack\n' };
+	const f = makeRepo('record-only', { files, assessment: `${ASSESSMENT} \u00b7 [the run](proof/run.txt)` });
+	writeFileSync(join(f.work, FOLDER, 'proof/run.txt'), 'raw run output, retaken after T2\n');
+	setRemote(f, empty());
+	const r = attempt(f);
+	const committed = must(['diff', '--name-only', 'dev...HEAD', '--', FOLDER], f.work).split('\n').map((p) => p.slice(FOLDER.length + 1)).sort();
+	check('deliver commits the round\'s record only, and a capture retaken after T2 keeps the approval', r.code === 0 && readRemote(f).create === 1 && committed.join() === ['ASSESSMENT.md', 'TICKET.md', 'proof/CALL-STACK-AS-BUILT.md', 'repro/x.spec.ts'].join(), `${r.code}: ${committed.join()} ${r.out}`);
+	const untracked = must(['status', '--porcelain', '--untracked-files=all', '--', FOLDER], f.work);
+	check('…the evidence stays in the worktree, uncommitted', ['repro/red-on-dev.txt', 'proof/run.txt', 'attachments/einat.gif'].every((p) => untracked.includes(`?? ${FOLDER}/${p}`)), untracked);
+	const body = (readRemote(f).bodies ?? []).at(-1) ?? '';
+	check('…the PR body says where a linked evidence file is', body.includes(`Not in the repository: \`${FOLDER}/proof/run.txt\``) && body.includes('wf reap'), body.slice(-400));
+}
+{
+	const f = makeRepo('evidence-committed', { files: { 'repro/red-on-dev.txt': 'FAIL\n' }, commit: ['repro/red-on-dev.txt'] });
+	const before = must(['rev-parse', 'HEAD'], f.work);
+	setRemote(f, empty());
+	const r = attempt(f);
+	check('a branch that commits raw evidence is refused before anything is published', r.code === 2 && r.out.includes(`${FOLDER}/repro/red-on-dev.txt`) && r.out.includes('raw evidence') && readRemote(f).create === 0 && !remoteBranches(f.work).includes(BRANCH) && must(['rev-parse', 'HEAD'], f.work) === before, `${r.code}: ${r.out}`);
+	must(['rm', '-q', '--cached', '--', `${FOLDER}/repro/red-on-dev.txt`], f.work);
+	must(['commit', '-qm', 'untrack evidence'], f.work);
+	// Committed evidence is part of what T2 approved (#269 review), so taking it out needs a fresh T2.
+	const retry = attempt(f);
+	check('…untracking it changes what T2 approved: refused for a fresh review, still nothing published', retry.code === 2 && retry.out.includes('T2') && !retry.out.includes('raw evidence') && readRemote(f).create === 0 && !remoteBranches(f.work).includes(BRANCH), `${retry.code}: ${retry.out}`);
 }
 
 // ── the round's own base, not the project's base branch ───────────────────────────────────────────

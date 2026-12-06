@@ -73,7 +73,12 @@ try {
   const restoredSnapshot = invoke(approved, `execFileSync('git',['checkout','HEAD~1','--','entry.txt']); execFileSync('git',['checkout','HEAD','--','entry.txt'])`);
   assert.equal(restoredSnapshot.status, 0, restoredSnapshot.stdout + restoredSnapshot.stderr);
   assert.equal(readVerdict(readFileSync(file, 'utf8')), null);
-  const treeMutation = invoke(approved, `appendFileSync(${JSON.stringify(join(repo, folder, 'proof.txt'))},'changed evidence')`);
+  // Raw evidence written while the UI is open is not the implementation (2026-12-06: deliver never
+  // commits it, so the approval does not bind it); a record file is.
+  const evidenceMutation = invoke(approved, `appendFileSync(${JSON.stringify(join(repo, folder, 'proof.txt'))},'changed evidence')`);
+  assert.equal(evidenceMutation.status, 0, evidenceMutation.stdout + evidenceMutation.stderr);
+  assert.doesNotMatch(evidenceMutation.stderr, /implementation changed/);
+  const treeMutation = invoke(approved, `appendFileSync(${JSON.stringify(join(repo, folder, 'NOTES.md'))},'changed record')`);
   assert.equal(treeMutation.status, 2, treeMutation.stdout + treeMutation.stderr);
   assert.match(treeMutation.stderr, /implementation changed/);
   assert.equal(readVerdict(readFileSync(file, 'utf8')), null);

@@ -6,7 +6,7 @@ import { strandedTestDatabases, worktreeDatabase } from './db.ts';
 import { devCommands } from './dev.ts';
 import { includedFiles, sanitizeEnv } from './env.ts';
 import { agreementGap } from '../../src/round/agreement.ts';
-import { protectedFilesGap, directUrls, pageOf, agreementCaseGap, prBaseOf, roundFolderSubject, baselineRunnerEnv, baselineStackEnv, runnerEnv, secretsGap, setup, stackUrls, teardown, trackerNote, verificationStackEnv } from './index.ts';
+import { protectedFilesGap, directUrls, pageOf, agreementCaseGap, prBaseOf, roundFolderSubject, roundRecordFile, baselineRunnerEnv, baselineStackEnv, runnerEnv, secretsGap, setup, stackUrls, teardown, trackerNote, verificationStackEnv } from './index.ts';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -80,6 +80,14 @@ check('stranded: a dead run\'s database and its suffixed one; not a running run\
 // ── the tracker note
 check('round-folder subject: a ticketed branch starts with its ticket, as the ticket-id hook asks', roundFolderSubject({ id: 'fix/JX-1534-admin-media-import' }).startsWith('JX-1534: round folder'), roundFolderSubject({ id: 'fix/JX-1534-admin-media-import' }));
 check('round-folder subject: the first ticket id of a round on sub-tasks', roundFolderSubject({ id: 'feat/JX-1-x', ids: ['JX-1112', 'JX-1113'] }).startsWith('JX-1112: '));
+// The round's record, the only part of its folder deliver commits (2026-12-06). Names from dev's rounds.
+const recordNames = ['TICKET.md', 'AGREEMENT.md', 'AGREEMENT-REVIEW.md', 'ASSESSMENT.md', 'EARLIER.md', 'BLOCKED-commit2.md', 'proof/CALL-STACK-AS-BUILT.md', 'FROZEN.txt', 'SEALS.txt', 'repro/x.spec.ts', 'repro/global-setup.ts', 'repro/playwright.config.ts', 'repro/probe.py', 'repro/run.sh', 'repro/fixtures/orders.json', 'repro/rows.csv', 'repro/README.md', 'JX-1296/repro/x.spec.ts', 'assess2/repro/locale.spec.ts', 'scenario.mjs', 'capture.mjs', 'measure.sh', 'e2e.sh', 'JX-1296/scenario.mjs', 'assess2/probe.py', 'proof/shots.mjs'];
+const evidenceNames = ['proof/after-1.png', 'proof/run.log', 'proof/side-by-side-he-1440.gif', 'einat-repro.mp4', 'attachments/brief.docx', 'repro/red-on-dev.txt', 'repro/full-backend-suite.log', 'repro/.auth/buyer.json', 'repro/auth/seller.json', 'repro/test-results/.last-run.json', 'repro/playwright-report/index.html', 'repro/node_modules/x/index.js', 'repro/.env', 'proof/FROZEN.txt', 'assess/notes.txt', 'repro', 'proof/repro/vitest.txt', 'JX-1296/repro/.auth/buyer.json', 'requests-b2b-base.json', 'proof/users-before.json', 'design/columns.csv', 'ci.yml', '.scenario.mjs', 'repro/node_modules/x/scenario.mjs', 'auth/setup.mjs', 'repro/.helper.ts'];
+// #269 review (2026-12-06): `wf show` runs <folder>/scenario.mjs for the T2 walk, so code is record at
+// any depth; data files (.json .csv .sql .yml .yaml) only under repro/.
+check('round record: the .md files, the seals, code at any depth (a top-level and a nested scenario.mjs) and repro data', recordNames.every(roundRecordFile), recordNames.filter((n) => !roundRecordFile(n)).join());
+check('round evidence: captures, run output, downloads, data outside repro/, logins, packages and dotfiles', evidenceNames.every((n) => !roundRecordFile(n)), evidenceNames.filter(roundRecordFile).join());
+check('round record: a Windows path reads the same', roundRecordFile('repro\\x.spec.ts') && !roundRecordFile('repro\\.auth\\buyer.json'));
 check('round-folder subject: a round with no ticket keeps docs(id)', roundFolderSubject({ id: 'chore/cjx-files' }).startsWith('docs(chore/cjx-files): round folder'));
 const note = trackerNote({ ids: ['JX-1112', 'JX-1113'], url: 'https://github.com/x/y/pull/7' });
 check('the note is JIRA.md', note.file === 'JIRA.md');
