@@ -134,6 +134,11 @@ Keep these guarantees on every harness:
   remote-effect receipts on disk. Never invent a result. Never infer permission from silence.
   Never discard unconfirmed work.
 
+- When the project keeps its round folders in a records repository, the rounds folder is a git
+  worktree of that repository (`wf records` mounts it). Write only in the folder of this round. Do
+  not run git in the rounds folder: `wf deliver` publishes the record there. A checkout without
+  the mount gets it from `wf records`.
+
 Only the final human T2 authorizes `wf deliver`. Change only the worktree of this round. Respect
 the protected project files and hooks. Never bypass them with `--no-verify`.
 

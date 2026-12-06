@@ -18,7 +18,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { seams } from '../seams.ts';
-import { mergedBaseCheck, prBaseOf, protectedFilesGap, roundFolderSubject, isTicketless, runnerEnv, trackerIdsGap, trackerNote } from '../project.ts';
+import { mergedBaseCheck, prBaseOf, protectedFilesGap, roundFolderSubject, roundRecordSubject, roundsDir, isTicketless, runnerEnv, trackerIdsGap, trackerNote } from '../project.ts';
+import { foreignMountChanges, isMounted, prRecordLine, publishRecord, recordCommitTrailers, recordsRepo, recordTrailer, slugOf } from '../round/records.ts';
+import type { RecordsRepo } from '../round/records.ts';
 import { agreementPath, agreementT2WalkLines, assessmentGap, ASSESSMENT_FILE, TICKET_FILE, verificationCases } from '../round/agreement.ts';
 import { randomUUID } from 'node:crypto';
 import { captureCorrection, correctionGate, outstandingCorrections } from '../round/corrections.ts';
@@ -60,7 +62,8 @@ function unmergedAttemptPatch(current: State): Partial<State> {
 	} : {}) };
 }
 
-type PrSources = { ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number };
+// `record`: the round's record published to the records repository (records.ts), linked in place of the folder.
+type PrSources = { ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number; record?: { label: string; url: string } };
 
 // The agreement owns the T2 walk bullet's plain/bold labels and continuation boundary.
 const t2WalkOf = (text: string): string => agreementT2WalkLines(text).find((line) => /^open:/i.test(line)) ?? '';
@@ -187,6 +190,48 @@ export function committedEvidenceGap(toplevel: string, folder: string, base: str
 	return committedEvidenceRefusal(paths, folder, base, published);
 }
 
+/** Why this branch touches the rounds folder since `base` (a project whose round folders live in a records repository), or null. */
+export function roundsFolderGap(toplevel: string, base: string): string | null {
+	let paths: string[];
+	try {
+		paths = execFileSync('git', ['-C', toplevel, 'diff', '--name-only', '-z', '--no-renames', `${base}...HEAD`, '--', `:(literal)${roundsDir}`], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
+	} catch (error) {
+		return `could not list the branch's files under ${roundsDir}/ since ${base} (${error instanceof Error ? error.message.split('\n')[0] : String(error)}); nothing was published`;
+	}
+	if (!paths.length) return null;
+	const shown = paths.slice(0, 5).join(', ') + (paths.length > 5 ? ` and ${paths.length - 5} more` : '');
+	return `this branch changes ${paths.length} file(s) under ${roundsDir}/ since ${base} (${shown}), and this project's round folders live in their records repository, not in the product: take them out of the branch's commits (\`wf records move\` does it for a round started before the move); nothing was published`;
+}
+
+/**
+ * Publish the round's record to its records repository and link it from the product with an empty
+ * commit carrying `Round-Record: <repo>@<sha>:<slug>` (records.ts). Both are safe to repeat: the record is
+ * compared with what the records branch already holds, and the trailer commit is made once per record
+ * commit. Exits on a refusal, before the product is pushed. The receipt goes in state as `records`.
+ */
+function publishRoundRecord(o: { toplevel: string; folder: string; notePath: string | null; records: RecordsRepo; id: string; ids?: string[]; branch: string; base: string }): { records: RecordsRepo; sha: string; slug: string } {
+	const slug = slugOf(o.folder);
+	if (!slug) {
+		console.error(`wf deliver: the round folder ${o.folder} is not under ${roundsDir}/, so it has no place in the records repository; nothing was published`);
+		process.exit(2);
+	}
+	const f = o.folder.replace(/\\/g, '/').replace(/\/$/, '');
+	const note = o.notePath?.replace(/\\/g, '/');
+	const exclude = ['REVIEW.md', 'CHECKPOINT-REVIEW.md', ...(note?.startsWith(`${f}/`) ? [note.slice(f.length + 1)] : [])];
+	const subject = roundRecordSubject({ id: o.id, ids: o.ids, slug });
+	const result = publishRecord({ toplevel: o.toplevel, folder: o.folder, exclude, subject, trailers: recordCommitTrailers(o.branch) });
+	if (result.kind === 'refused') {
+		console.error(`wf deliver: ${result.why}`);
+		process.exit(1);
+	}
+	writeState(o.toplevel, () => ({ records: { sha: result.sha, tree: result.tree } }));
+	console.log(`wf deliver: round record ${slug} ${result.landed === 'now' ? 'pushed to' : 'already on'} ${o.records.repo} ${o.records.branch} at ${result.sha.slice(0, 12)}`);
+	const trailer = recordTrailer(o.records, result.sha, slug);
+	const carried = git(o.toplevel, ['log', '--format=%(trailers:key=Round-Record,valueonly)', `${o.base}..HEAD`]).split('\n').map((l) => l.trim()).filter(Boolean);
+	if (!carried.includes(trailer.slice('Round-Record: '.length))) execFileSync('git', ['-C', o.toplevel, 'commit', '-q', '--allow-empty', '-m', subject, '-m', trailer]);
+	return { records: o.records, sha: result.sha, slug };
+}
+
 /**
  * Raw evidence is not committed (roundEvidenceFile), so a PR body's link to it would lead nowhere.
  * Images are uploaded by `gh --attach` (localImageAttachments) and still show; a plain link
@@ -205,7 +250,7 @@ export function evidenceLinkNote(body: string, toplevel: string, folder: string)
 }
 
 /** Preserve the working document's UI evidence in the PR description, outside optional notes. */
-export function prBody({ ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET }: PrSources) {
+export function prBody({ ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET, record }: PrSources) {
 	const folder = roundFolder ?? agreementFilePath.replace(/\/[^/]+$/, '');
 	const A = sectionsOf(agreement);
 	const K = sectionsOf(ticket);
@@ -264,8 +309,8 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 	};
 	const assemble = () =>
 		[
-			cut ? `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the branch at \`${agreementFilePath}\`.\n` : '',
-			`Round folder: \`${folder}/\`\n`,
+			cut ? (record ? `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the round record: ${record.url}\n` : `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the branch at \`${agreementFilePath}\`.\n`) : '',
+			record ? `Round record: [${record.label}](${record.url})\n` : `Round folder: \`${folder}/\`\n`,
 			section('Intent', K.Intent),
 			section('Agreement', agreementBody),
 			section('UI evidence', A['UI evidence']),
@@ -1052,10 +1097,25 @@ async function runLockedDelivery(toplevel: string) {
 		process.exit(2);
 	}
 
+	// With a records repository (records.ts) the round folder is not the product's: a branch that touches
+	// it is refused, as the project's CI refuses it, and the record is published there below.
+	const records = recordsRepo();
+	if (records) {
+		const touched = roundsFolderGap(toplevel, base);
+		if (touched) {
+			console.error(`wf deliver: ${touched}`);
+			process.exit(2);
+		}
+		const foreignInMount = isMounted(toplevel) ? foreignMountChanges(toplevel, folder) : `${roundsDir}/ is not the records mount here, so the round's record cannot be published; run \`wf records\` in this worktree (it takes the folder in), then wf deliver again`;
+		if (foreignInMount) {
+			console.error(`wf deliver: ${foreignInMount}; nothing was published`);
+			process.exit(2);
+		}
+	}
 	// Raw evidence this branch already commits is refused before a first publication: wf commits only
 	// the round's record, and the PR would carry the rest into the base's history (2026-12-06). An open
 	// PR, published by an older deliver that committed the whole folder, goes on with a note.
-	const evidenceGap = committedEvidenceGap(toplevel, folder, base, resume.do === 'resume');
+	const evidenceGap = records ? null : committedEvidenceGap(toplevel, folder, base, resume.do === 'resume');
 	if (evidenceGap) {
 		console.error(`wf deliver: ${evidenceGap.text}`);
 		if (evidenceGap.refuse) process.exit(2);
@@ -1069,7 +1129,8 @@ async function runLockedDelivery(toplevel: string) {
 	// uncommitted, and reap keeps them in ~/.cache/wf-reaped (Shay, 2026-09-27). A checkpoint review
 	// (CHECKPOINT-REVIEW.md) is the same paperwork, and repro/.auth holds a live login.
 	requireApprovedContent('before the round-folder commit');
-	const record = roundRecordChanges(execFileSync('git', ['-C', toplevel, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }), folder);
+	const recordPublished = records ? publishRoundRecord({ toplevel, folder, notePath, records, id, ids: state?.ids, branch, base }) : null;
+	const record = records ? [] : roundRecordChanges(execFileSync('git', ['-C', toplevel, 'status', '--porcelain', '-z', '--no-renames', '--untracked-files=all', '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }), folder);
 	if (record.length) {
 		// The paths go on stdin as literal pathspecs: a round folder named `r[1]` must not glob its sibling
 		// `r1`, and a round's record can run past Windows' 32K command line. Pathspec, not a bare commit: a
@@ -1125,7 +1186,7 @@ async function runLockedDelivery(toplevel: string) {
 	const assessment = existsSync(assessmentFile) ? readFileSync(assessmentFile, 'utf8') : '';
 	const ticketPath = join(toplevel, folder, TICKET_FILE);
 	const ticket = existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '';
-	const rawBody = prBody({ ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder });
+	const rawBody = prBody({ ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder, ...(recordPublished ? { record: prRecordLine(recordPublished.records, recordPublished.sha, recordPublished.slug) } : {}) });
 	const images = localImageAttachments(evidenceLinkNote(rawBody, toplevel, folder), toplevel, folder);
 	const attachArgs = images.attach.slice(0, GH_ATTACH_LIMIT).flatMap((a) => ['--attach', a]);
 	writeFileSync(body, images.body);

@@ -133,6 +133,8 @@ export type State = {
 	pr_repair?: { readonly url: string; readonly head: string } | null;
 	/** T2's approval carried across deliver's rebase onto a moved base, identical patch only (approval-carry.ts). */
 	approval_carry?: ApprovalCarry;
+	/** The round's record as deliver published it to the project's records repository (records.ts): that commit and the record's tree. */
+	records?: { sha: string; tree: string };
 	/** The full check of the base a confirmed merge landed on (merged-base.ts); detection only. */
 	merged_base_check?: MergedBaseResult;
 	// When a person last re-read the ticket against the round's paperwork after it changed
@@ -275,6 +277,11 @@ export function readState(toplevel: string): State | null {
 	}
 	// No version bump: an older wf ignores both. Without the carry its deliver refuses the rebased
 	// identity (closed); without the result its `wf next` says plain done (a lost report, no wrong action).
+	// No version bump: an older wf ignores it, and only a project with a records repository writes it.
+	if ('records' in parsed) {
+		const r = parsed.records;
+		if (r === null || typeof r !== 'object' || Array.isArray(r) || !('sha' in r) || typeof r.sha !== 'string' || !/^[a-f0-9]{40}$/.test(r.sha) || !('tree' in r) || typeof r.tree !== 'string' || !/^[a-f0-9]{40}$/.test(r.tree)) throw new CorruptStateError(file, 'invalid records receipt');
+	}
 	if ('approval_carry' in parsed) {
 		const gap = approvalCarryGap(parsed.approval_carry);
 		if (gap) throw new CorruptStateError(file, gap);

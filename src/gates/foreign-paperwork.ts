@@ -12,6 +12,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { dirtyFiles } from '../dirty-files.ts';
 import { roundsDir } from '../project.ts';
+import { mountChanges } from '../round/records.ts';
 import { AGREEMENT_REVIEW_FILE, CHECKPOINT_REVIEW_FILE, REVIEW_FILE } from '../round/agreement.ts';
 
 // A person's verdict on a round: T1 (AGREEMENT-REVIEW.md), a checkpoint, T2 (REVIEW.md).
@@ -43,6 +44,15 @@ export function foreignApprovalGap(toplevel: string, folder: string | null, base
 	// A deletion carries nothing: the branch's deletions are filtered out above, and a dirty path counts
 	// only while the file exists.
 	const present = dirtyFiles(toplevel).filter((p) => existsSync(join(toplevel, p)));
-	const records = foreignApprovalRecords([...present, ...committed], folder);
+	// With a records repository the round folders are a worktree of their own (records.ts), whose
+	// worktrees share one stash stack too: what the mount has changed or committed and not published.
+	let mounted: string[] = [];
+	try {
+		const changes = mountChanges(toplevel);
+		mounted = changes ? [...changes.dirty.filter((p) => existsSync(join(toplevel, p))), ...changes.committed] : [];
+	} catch (error) {
+		return `could not list the records mount's files to check for another round's approval record (${error instanceof Error ? error.message : String(error)})`;
+	}
+	const records = foreignApprovalRecords([...present, ...committed, ...mounted], folder);
 	return records.length ? foreignApprovalRefusal(records, folder) : null;
 }

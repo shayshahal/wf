@@ -188,6 +188,8 @@ holds everything wf knows about it, and `index.ts` there is the only file the re
   `.wf/logs/baseline-redbase.log`; failed retention preserves the scratch for recovery.
   Readiness does not certify login, scenario data or test outcomes.
 - its round folder, base branch, round branches, people, contract-paths file, tracker note
+- `records`: the repository its round folders live in, or null while they live in the product repo
+  (below)
 - `guidance`: the folder of its notes for agents, in its own repo. A note whose frontmatter has
   `globs:` (Amp's AGENTS.md form, from the repo root) is put in the build and assessment briefs when
   an actual changed file matches (`src/round/guidance.ts`); the rest are
@@ -196,6 +198,31 @@ holds everything wf knows about it, and `index.ts` there is the only file the re
 
 Next to it: `ROUND.md` (tracker, statuses, people, branches: read by the round skill),
 `prompts/<phase>.md` (appended to that phase's prompt) and whatever implements the above.
+
+### Round records in their own repository
+
+A project that names `records` (`{ repo, branch }`) keeps its round folders out of the product: the
+product ignores the rounds folder, and every checkout of it sees the records at that same path, as a
+git worktree of one bare clone of the records repository (`<git-common-dir>/wf-records.git`,
+`src/round/records.ts`). Agents, skills and the product's own `<roundsDir>/…` citations read the same
+paths as before.
+
+- `wf new` refuses a base that still tracks the rounds folder, mounts the records in the new
+  checkout (any way it was made: the kit's, a machine's, a host's `--here`), and reads earlier rounds
+  and their rulings from the records branch. `wf next` fast-forwards the mount.
+- `wf deliver` commits the round's record (the project's record files) in the mount and pushes it
+  onto the records branch before the product, safe to repeat; the product gets an empty commit with
+  `Round-Record: <repo>@<sha>:<slug>` and the PR body a `Round record:` link.
+- T2's approval stays one `tree:` hash: the product without the rounds folder, with the round's own
+  record grafted back at its folder, which is the hash the same bytes made in the repository.
+- `wf reap` refuses while the mount holds an unpublished record commit, keeps the mount's uncommitted
+  files in `~/.cache/wf-reaped`, and removes the mount.
+- `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a
+  teammate runs. `wf records seed <ref> [--dry-run]` copies a commit's record files into the records
+  repository (adds only); `wf records move` moves an open round's folder out of its branch, carrying a
+  current T2 approval only for the same patch and record.
+
+JewelryX names none yet (`records: null`): with it null, every round works as before.
 
 Rounds still use JewelryX. A second, narrower binding supports tool-only lint-kit diagnostics;
 it does not add lint-kit rounds or arbitrary-project dispatch.
