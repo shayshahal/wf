@@ -38,6 +38,55 @@ export function paperworkToKeep(porcelain: string) {
 		.filter((f) => f.startsWith(`${roundsDir}/`) || /^(SPEC|SPEC-REVIEW|REVIEW)\.md$/.test(f));
 }
 
+// Pure: how to put the round's uncommitted paperwork back to the branch's commit once reap has a
+// byte-identical copy of each file (`saved`). A modified tracked file is restored from HEAD; an untracked
+// or newly added one is removed. Anything else (a rename, a deletion, a file not saved, a file outside the
+// paperwork) is left as it is: the host then keeps the checkout, which is right for work wf did not save.
+// 2026-12-05: every reaped T3 round kept 3 uncommitted files (AGREEMENT.md edited, JIRA.md, REVIEW.md),
+// and T3's storage cleanup keeps any worktree with uncommitted changes, so none of 30 merged rounds'
+// worktrees was ever removed.
+export function paperworkSettleActions(porcelain: string, saved: (file: string) => boolean): { restore: string[]; remove: string[]; left: string[] } {
+	const restore: string[] = [];
+	const remove: string[] = [];
+	const left: string[] = [];
+	const paperwork = new Set(paperworkToKeep(porcelain));
+	for (const line of porcelain.split('\n')) {
+		if (line.length <= 3) continue;
+		const xy = line.slice(0, 2);
+		const file = line.slice(3).replace(/^"|"$/g, '');
+		if (!paperwork.has(file) || /[RCDU]/.test(xy) || !saved(file)) left.push(file);
+		else if (xy === '??' || xy[0] === 'A') remove.push(file);
+		else restore.push(file);
+	}
+	return { restore, remove, left };
+}
+
+// Put the saved paperwork back to the branch's commit (paperworkSettleActions), so the checkout is clean
+// for the host that owns it. Returns what stays uncommitted. Best-effort: a failed git call leaves the
+// files as they were, and says so.
+export function settleKeptPaperwork(path: string, dest: string): { left: string[]; error: string | null } {
+	let porcelain = '';
+	try { porcelain = execFileSync('git', ['-C', path, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' }); } catch (e) {
+		return { left: [], error: `git status: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}` };
+	}
+	const same = (f: string) => {
+		try { return readFileSync(join(path, f)).equals(readFileSync(join(dest, f))); } catch {
+			// No copy (or no file): not saved, so it stays.
+			return false;
+		}
+	};
+	const { restore, remove, left } = paperworkSettleActions(porcelain, same);
+	try {
+		const staged = [...restore, ...remove];
+		if (staged.length) execFileSync('git', ['-C', path, 'reset', '-q', '--', ...staged], { encoding: 'utf8' });
+		if (restore.length) execFileSync('git', ['-C', path, 'checkout', '-q', 'HEAD', '--', ...restore], { encoding: 'utf8' });
+		for (const f of remove) rmSync(join(path, f), { force: true });
+	} catch (e) {
+		return { left: [...restore, ...remove, ...left], error: e instanceof Error ? e.message.split('\n')[0] : String(e) };
+	}
+	return { left, error: null };
+}
+
 // The round's own record in .wf/, which git never lists (wf excludes the folder): its state, with the
 // time it spent in each step, and the logs friction.ts reads. Reap dropped them, so no past round could
 // be measured but by its ROUNDS.md line (2026-10-03: the five reaped rounds had none). Not logs/: the
@@ -67,7 +116,7 @@ export function reapSummary({ slug, dest, files, committed, folder, worktree, wo
 	const proof = files.filter((f) => folder && f.startsWith(`${folder}/proof/`)).length;
 	return [
 		hostOwned
-			? `reaped ${slug}: checkout ${worktree}: kept — the session host created it (adopted with wf new --here); remove it from the host once no session needs it`
+			? `reaped ${slug}: checkout ${worktree}: kept — the session host created it (adopted with wf new --here); the host removes it (T3: its storage cleanup, once the PR is merged and the checkout is clean), or remove it from the host once no session needs it`
 			: `reaped ${slug}: worktree ${worktree}: ${worktreeGone ? 'deleted' : 'NOT deleted (still there)'}`,
 		archivedEarlier ? `kept copy: ${dest} — archived by an earlier reap of this round that stopped at a later step` : files.length ? `kept copy: ${dest} — ${files.length} file(s): ${proof} proof artifact(s), ${files.length - proof} other (uncommitted paperwork, round record)` : 'kept copy: none (nothing uncommitted or ignored to keep)',
 		archivedEarlier ? `in git, not copied: the committed files under ${folder ?? '(no round folder)'}/ stay in the branch's commits` : committed === null ? 'in git: could not list the committed round files (git ls-files failed)' : `in git, not copied: ${committed.length} committed file(s) under ${folder ?? '(no round folder)'}/ — they stay in the branch's commits, not in the kept copy`,
@@ -440,6 +489,12 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 		rmSync(join(path, '.wf'), { recursive: true, force: true });
 		console.log('launch.json entries: ok');
 		console.log(`round record ${join(path, '.wf')}: removed — this checkout is no longer a round`);
+		// After .wf/ goes (git never lists it): the paperwork reap copied goes back to the branch's commit, so
+		// the host's own cleanup can remove a clean checkout once the PR is merged (T3: Settings, storage).
+		const settled = settleKeptPaperwork(path, join(homedir(), '.cache', 'wf-reaped', slug));
+		console.log(settled.error ? `uncommitted paperwork: left as it was (${settled.error}); the host keeps a checkout with uncommitted changes`
+			: settled.left.length ? `uncommitted paperwork: back to the branch's commit, except ${settled.left.join(', ')} (no identical copy, or not paperwork); the host keeps a checkout with uncommitted changes`
+			: 'uncommitted paperwork: back to the branch\'s commit (the kept copy has it); the checkout is clean');
 		console.log(`local branch ${branch}: kept — it is checked out in the session host's checkout; it goes when the host removes that checkout, or delete it by hand after`);
 		console.log(reapSummary({ slug, dest: join(homedir(), '.cache', 'wf-reaped', slug), ...(kept ?? { files: [], committed: [] }), archivedEarlier: kept === null, folder: state.folder, worktree: path, worktreeGone: false, hostOwned: true }));
 		return 0;

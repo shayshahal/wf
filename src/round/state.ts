@@ -125,6 +125,8 @@ export type State = {
 	delivery?: DeliveryReceipt;
 	/** Published open PR, separate from confirmed merge evidence. */
 	pr_handoff?: DeliveryReceipt;
+	/** The person's merge request wf sent for that handoff's head (src/gates/merge-card.ts). */
+	merge_card?: { key: string; url: string; head: string; ref: string; link: string; at: string };
 	/** Confirmed post-merge obligations, independent of notification marks. */
 	post_completion?: PostCompletion;
 	/** An observed OPEN published candidate; its presence alone permits repair of that candidate. */
@@ -261,6 +263,11 @@ export function readState(toplevel: string): State | null {
 	if ('pr_handoff' in parsed) {
 		const gap = deliveryReceiptGap(parsed.pr_handoff);
 		if (gap) throw new CorruptStateError(file, `invalid PR handoff: ${gap}`);
+	}
+	if ('merge_card' in parsed) {
+		const card = parsed.merge_card;
+		const text = (k: string) => card !== null && typeof card === 'object' && k in card && typeof (card as Record<string, unknown>)[k] === 'string' && Boolean((card as Record<string, string>)[k]);
+		if (!['key', 'url', 'head', 'ref', 'link', 'at'].every(text)) throw new CorruptStateError(file, 'invalid merge_card');
 	}
 	if ('pr_repair' in parsed && parsed.pr_repair !== null) {
 		const repair = parsed.pr_repair;

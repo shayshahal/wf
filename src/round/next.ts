@@ -15,6 +15,7 @@
 // It does the bookkeeping itself (the step, a question the round now waits on).
 import { execFileSync } from 'node:child_process';
 import { refreshPublishedDelivery } from '../gates/deliver.ts';
+import { ensureMergeCard } from '../gates/merge-card.ts';
 import { assessmentRecipeOnlyCommits } from './assessment-reuse.ts';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,6 +84,8 @@ export type Snapshot = {
 	mergeAttempt?: State['merge_attempt'];
 	delivery?: State['delivery'];
 	prHandoff?: State['pr_handoff'];
+	/** The Inbox link of the merge card sent for the handoff's head, if any. */
+	mergeCard?: string;
 	prRepair?: State['pr_repair'];
 	postCompletion?: State['post_completion'];
 	/** The full check of the base the merge landed on; red or unchecked is told to the user (merged-base.ts). */
@@ -154,7 +157,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 	if (s.step === 'pr' && s.prHandoff && !corrections.length && s.head === s.prHandoff.head) {
 		const left = unpostedSections(s.note?.text ?? null);
 		if (left.length) return act(`post: ${left.join(', ')} — fill and post ${s.note!.file} using the project command (ROUND.md), stating the work is in the open PR awaiting merge. Then \`${wf} next\``);
-		return act(`wait user: PR ${s.prHandoff.url} remains open for human merge; after it merges run \`${wf} deliver\` to reconcile, then \`${wf} next\``);
+		return act(`wait user: PR ${s.prHandoff.url} remains open for human merge${s.mergeCard ? ` (merge card: ${s.mergeCard}; the person's "done" wakes this session)` : ''}; after it merges run \`${wf} deliver\` to reconcile, then \`${wf} next\``);
 	}
 	if (s.step === 'pr' && !corrections.length) return act(`deliver: T2 approved — \`${wf} deliver\` (push, open PR, tracker note; leave the PR open), then \`${wf} next\``);
 
@@ -380,6 +383,7 @@ export function snapshotOf(toplevel: string): Snapshot {
 		mergeAttempt: state.merge_attempt,
 		delivery: state.delivery,
 		prHandoff: state.pr_handoff,
+		mergeCard: state.merge_card && state.pr_handoff && state.merge_card.head === state.pr_handoff.head ? state.merge_card.link : undefined,
 		prRepair: state.pr_repair,
 		postCompletion: state.post_completion,
 		mergedBaseCheck: state.merged_base_check,
@@ -437,6 +441,9 @@ export async function runNext() {
 			process.exitCode = 2;
 			return;
 		}
+		// Still open: a merge card deliver could not send (or a round published before wf sent cards) goes now.
+		const card = await ensureMergeCard(toplevel);
+		if (card) console.log(card);
 	}
 	const snapshot = snapshotOf(toplevel);
 	const expectedCorrections = correctionStateSha({ corrections: snapshot.corrections });

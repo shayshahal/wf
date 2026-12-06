@@ -99,6 +99,9 @@ export function protectedBranch(branch: string, defaultBranch: string | null = n
  */
 export type Adoption = { kind: 'adopt'; path: string; from: string; branch: string; resume: boolean; at: string | null; notes: string[] } | { kind: 'refused'; why: string };
 
+/** Pure: two branch names that differ only in letter case. */
+export const sameNameOtherCase = (a: string, b: string): boolean => a !== b && a.toLowerCase() === b.toLowerCase();
+
 /** Judge the binding and the checkout before anything is fetched, renamed or written. */
 export function adoptionGap({ binding, facts, branch }: { binding: SessionWorkspace | null; facts: CheckoutFacts; branch: string }): Adoption {
 	const refused = (why: string): Adoption => ({ kind: 'refused', why });
@@ -128,7 +131,10 @@ export function adoptionGap({ binding, facts, branch }: { binding: SessionWorksp
 		return refused(`the session host names branch ${from} but Git is on ${facts.current}; switch back to ${from} or open a session bound to this checkout`);
 	}
 	if (facts.upstream) return refused(`branch ${facts.current} is published: it tracks ${facts.upstream}, which is not the round's base; renaming it would orphan that remote branch and any PR on it. Adopt only a fresh checkout the host made for this session, or run wf new <branch> without --here from the project root`);
-	if (facts.current !== branch && facts.branchExists(branch)) return refused(`branch ${branch} already exists; choose a new round branch name`);
+	// The same name in another case is this checkout's own branch, not another one: on a case-insensitive
+	// file system Git finds `refs/heads/fix/JX-1865-…` as the loose ref T3 wrote for `fix/jx-1865-…`
+	// (JX-1865, 2026-12-05: T3 named the branch in lower case and wf refused the ticket's own case).
+	if (facts.current !== branch && !sameNameOtherCase(facts.current, branch) && facts.branchExists(branch)) return refused(`branch ${branch} already exists; choose a new round branch name`);
 	// A remote branch that only shares the name (T3's model-picked names repeat, #261): this branch does
 	// not track it, and renaming a local branch never touches a remote one. Whatever that remote branch
 	// holds is not here: a checkout with commits the base lacks is refused after the fetch (baseAction).
@@ -455,7 +461,13 @@ export async function adoptCheckout({ adoption, base, port, log, recordState }: 
 		// An upstream that is only the base it was cut from (adoptionGap refused any other): a created
 		// round has none (workspace-allocation.ts), and the renamed branch must not pull or push the base.
 		if (spawnSync('git', ['-C', path, 'config', '--get', `branch.${current}.merge`]).status === 0) git(['branch', '--unset-upstream', current]);
-		git(['branch', '-m', current, branch]);
+		if (sameNameOtherCase(current, branch)) {
+			// A case-only rename: Git on a case-insensitive file system refuses it ("a branch named … already
+			// exists"), so it goes through a name of its own (measured on Git for Windows, 2026-12-06).
+			const step = `wf-rename-${process.pid}-${Date.now()}`;
+			git(['branch', '-m', current, step]);
+			git(['branch', '-m', step, branch]);
+		} else git(['branch', '-m', current, branch]);
 		console.log(`wf new --here: renamed branch ${current} → ${branch}; the session host may keep showing ${current}`);
 	}
 	excludeWfFolder(path);

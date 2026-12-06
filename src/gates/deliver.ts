@@ -31,6 +31,7 @@ import { commitContentSha, headContentSha, trackerNotePath, worktreeContentSha }
 import type { ContentIdentity } from './content-identity.ts';
 import { approvedIdentity, carriedIdentity } from './approval-carry.ts';
 import { freshenBase } from './base-freshness.ts';
+import { ensureMergeCard } from './merge-card.ts';
 import { foreignApprovalGap } from './foreign-paperwork.ts';
 import { checkMergedBase } from './merged-base-check.ts';
 import { mergedBaseLines } from './merged-base.ts';
@@ -628,6 +629,8 @@ async function finishDelivery({ toplevel, state, folder, ids, url, head, because
 			return { ...(kept ? { note: kept } : {}), pr_handoff: { url, head, contentSha }, pr_repair: null };
 		});
 		console.log(`${url} remains open; ${kept ? `tracker note: ${kept}` : 'no tracker note (ticketless round)'}; run wf next`);
+		const card = await ensureMergeCard(toplevel);
+		if (card) console.log(card);
 		const released = await stopWorktreeServers(toplevel);
 		if (released.kind === 'refused') { console.error(released.why); process.exitCode = 1; }
 		return;

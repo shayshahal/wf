@@ -451,6 +451,10 @@ export function trackerNote({ ids, url }: { ids: string[]; url: string }): { fil
 	return { file: 'JIRA.md', text: `${[head, ...ids.map(section)].join('\n\n')}\n` };
 }
 
+// How the person merges a round's PR, said on the merge card wf sends (src/gates/merge-card.ts). The rule
+// is the repo's (AGENTS.md): a fix/* or feat/* branch keeps its own commits for bisect and revert.
+export const mergeHow: string = 'Use «Create a merge commit», not squash (AGENTS.md).';
+
 // The branch a round's PR is opened against and looked up on: the round's own base ref (`wf new --base
 // origin/v1.1` for a ticket labelled v1.1) without its `origin/`, else the project base. deliver asked
 // the project base for every round, so a v1.1 round's PR was opened against dev and the reconciliation
