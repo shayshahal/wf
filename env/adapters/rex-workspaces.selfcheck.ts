@@ -5,7 +5,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { insideRex, reviewerAgentName, rexReviewerHandoff, rexTabLabel, rexTabsLabelled, rexWorkspaceHandoff } from './rex-workspaces.ts';
+import { insideRex, reviewerAgentName, rexReviewerHandoff, roundAgentName, rexTabLabel, rexTabsLabelled, rexWorkspaceHandoff } from './rex-workspaces.ts';
 
 const root = mkdtempSync(join(tmpdir(), 'wf rex peer '));
 const repo = join(root, 'repo');
@@ -33,7 +33,7 @@ try {
 	const save = (value: unknown) => writeFileSync(stateFile, JSON.stringify(value));
 	const state = () => JSON.parse(readFileSync(stateFile, 'utf8'));
 	// A renamed real Node executable speaks the CLI through a preload, so argv crosses shell:false on
-	// Windows with spaces, quotes and metacharacters intact (as in the Herdr check). Node reads the first
+	// Windows with spaces, quotes and metacharacters intact. Node reads the first
 	// argument as its script and resolves it to a path, so the peer takes that word back by basename.
 	const executable = join(bin, process.platform === 'win32' ? 'rex.exe' : 'rex');
 	copyFileSync(process.execPath, executable); chmodSync(executable, 0o755);
@@ -49,7 +49,7 @@ if (basename(process.execPath).toLowerCase().startsWith('rex')) {
  fail();
 }
 `);
-	const env = { ...process.env, HERDR_ENV: '', REX_BLOCK: 'block:fixture', PATH: `${bin}${delimiter}${process.env.PATH}`, NODE_OPTIONS: `--import=${pathToFileURL(peer).href}` };
+	const env = { ...process.env, REX_BLOCK: 'block:fixture', PATH: `${bin}${delimiter}${process.env.PATH}`, NODE_OPTIONS: `--import=${pathToFileURL(peer).href}` };
 	const invoke = (argv: string[], extra: NodeJS.ProcessEnv = {}, target = entry) => spawnSync(process.execPath, [target, ...argv], { cwd: repo, env: { ...env, ...extra }, encoding: 'utf8', timeout: 30_000 });
 	const output = (result: ReturnType<typeof invoke>) => `${result.stdout}\n${result.stderr}`;
 	check('pure: label, discovery parse and the Rex-terminal test', () => {
@@ -101,11 +101,19 @@ if (basename(process.execPath).toLowerCase().startsWith('rex')) {
 	check('opening does not change Git identity', () => {
 		assert.equal(git('worktree', 'list', '--porcelain'), authority); assert.equal(git('rev-parse', 'HEAD'), head);
 	});
-	check('handoff is inert outside Rex, explicit and argv-safe inside it, and keeps a native binding first', () => {
+	check('handoff is inert outside Rex; inside it, leads with a rex_agent start in the checkout, then the shell tab, and keeps a native binding first', () => {
 		assert.equal(rexWorkspaceHandoff({}), null);
 		const handoff = rexWorkspaceHandoff({ REX_BLOCK: 'block:x' }); assert.ok(handoff); const text = handoff(checkout);
 		assert.match(text, /not opened by wf/); assert.match(text, /without taking focus/); assert.match(text, /not wf reap/);
-		assert.ok(text.includes(JSON.stringify(['wfk', 'rex', 'open', checkout.replace(/\\/g, '/')])));
+		// 2026-12-06: the round's agent must start inside the worktree, and a finished one must release it (EPERM on reap).
+		const start = /start a Pi agent there with the rex_agent tool: rex_agent (\{.*\})$/m.exec(text);
+		assert.ok(start, text);
+		const call = JSON.parse(start[1]) as Record<string, unknown>;
+		assert.deepEqual([call.action, call.cwd, call.placement, call.closeWhenDone, call.name], ['start', checkout.replace(/\\/g, '/'), 'float', true, roundAgentName(checkout)]);
+		assert.match(String(call.prompt), /run wf next \(wfk next\) from this worktree/);
+		assert.match(text, /EPERM/);
+		const shell = text.indexOf(JSON.stringify(['wfk', 'rex', 'open', checkout.replace(/\\/g, '/')]));
+		assert.ok(shell > text.indexOf('rex_agent {'), 'the shell tab is the second option');
 		const native = rexWorkspaceHandoff({ REX_BLOCK: 'block:x', T3_MCP_URL: 'http://unused', T3_MCP_BEARER_TOKEN: 'fixture-secret' }); assert.ok(native);
 		assert.ok(native(checkout).indexOf('T3 Code') < native(checkout).indexOf('Rex (not opened')); assert.doesNotMatch(native(checkout), /fixture-secret/);
 	});
@@ -118,8 +126,10 @@ if (basename(process.execPath).toLowerCase().startsWith('rex')) {
 		assert.match(String(call.prompt), /Run `wfk brief assess` in this worktree and do exactly what it prints/);
 		assert.match(text, /ask the user to answer it in that tab/); assert.match(text, /Then run wf next/);
 	});
-	check('reviewer names always fit rex_agent\'s name rule', () => {
+	check('reviewer and round agent names always fit rex_agent\'s name rule', () => {
 		for (const b of ['main', 'feat/x', 'A/B/C', '---', 'x'.repeat(80), 'fix/ÜML', '9lives']) assert.match(reviewerAgentName(b), /^[a-z][a-z0-9_-]{0,31}$/, b);
+		for (const p of ['C:/Users/Shay/work/wt/jeweleryx/fix-jx-1865-auction', 'C:\\wt\\x\\', '/', "existing $ ' checkout", 'y'.repeat(80)]) assert.match(roundAgentName(p), /^[a-z][a-z0-9_-]{0,31}$/, p);
+		assert.equal(roundAgentName('C:/Users/Shay/work/wt/jeweleryx/fix-jx-1865'), 'round-fix-jx-1865');
 	});
 	console.log(`${passed} existing-checkout Rex checks green; controlled CLI peer, not a live UI/focus claim`);
 } finally { rmSync(root, { recursive: true, force: true }); }

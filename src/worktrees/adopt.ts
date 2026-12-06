@@ -143,20 +143,20 @@ export function adoptionGap({ binding, facts, branch }: { binding: SessionWorksp
 }
 
 /**
- * Plain `wf new` from the host checkout this session is bound to, while that checkout is one
- * `--here` would adopt (clean, no round yet, no commits or remote branch of its own): the new
- * worktree could never be this session's, so its setup would be spent on a round the session is
- * refused in. Refused before anything is fetched or created. A session bound to a wf round (the
- * existing-worktree fallback) or to a checkout with work of its own gets plain `wf new` unchanged,
- * as do the project root and a terminal (PR #260 review: the first version refused every attached
- * session and pointed rounds at a `--here` that then refused them).
+ * Whether plain `wf new` adopts this checkout, as `--here` does: the session is bound to a host
+ * checkout of its own, the shell is in it, and `--here` would adopt it with no work of its own (clean,
+ * no round yet, no commits or remote branch of its own). A new worktree could never be this session's,
+ * so its setup would be spent on a round the session is refused in. Until 2026-12-06 wf refused here
+ * and asked for `--here`; Shay's ruling that day (Inbox thread "Worktrees without herdr") made plain
+ * `wf new` take the checkout over by itself. A session bound to a wf round (the existing-worktree
+ * fallback) or to a checkout with work of its own still cuts a new worktree, as do the project root and
+ * a terminal (PR #260 review: the first refusal hit every attached session).
  */
-export function ownCheckoutGap(binding: SessionWorkspace | null, facts: CheckoutFacts | null, branch: string): string | null {
-	if (!binding || binding.kind !== 'bound' || binding.attached !== true || !facts || !samePath(facts.top, binding.path)) return null;
+export function adoptsOwnCheckout(binding: SessionWorkspace | null, facts: CheckoutFacts | null, branch: string): boolean {
+	if (!binding || binding.kind !== 'bound' || binding.attached !== true || !facts || !samePath(facts.top, binding.path)) return false;
 	// Uncommitted changes are work of its own too: such a checkout may orchestrate a round elsewhere.
 	const judged = adoptionGap({ binding, facts, branch });
-	if (judged.kind !== 'adopt' || (!judged.resume && facts.ownCommits !== 0)) return null;
-	return `this session is bound to its own host checkout ${binding.path}, which has no round and no work of its own; a new worktree could never be bound to this session. Make this checkout the round: wf new <branch> --here --class A|B|C [--id <id>]. To cut a separate worktree on purpose (a round for another session), add --new-worktree, or run wf new from the project root or a terminal`;
+	return judged.kind === 'adopt' && (judged.resume || facts.ownCommits === 0);
 }
 
 /** Read the checkout the shell is in; throws outside a Git work tree. */

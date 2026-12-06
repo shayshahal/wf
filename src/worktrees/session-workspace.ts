@@ -7,16 +7,16 @@ import { seams } from '../seams.ts';
 
 /**
  * A session the host gave a checkout of its own (T3's subagent worktree) can run a round there:
- * `wf new <branch> --here` adopts it. Named when such a session is refused for another round's path,
+ * `wf new <branch>` from it adopts it (as `--here`, adopt.ts adoptsOwnCheckout). Named when such a session is refused for another round's path,
  * because a separate `wf new` checkout can never be bound to it (2026-11-28: T3's delegate_task offers
  * only the project root or a fresh T3 worktree, so a subagent that ran plain `wf new` was refused by
  * every next step). Not when its checkout is already a round: then the session belongs to that round.
  */
-export const adoptGuidance = (bound: string) => `this session has its own host checkout (${bound}): to run the round in it, run wf new <branch> --here --class A|B|C [--id <id>] from that checkout instead of a separate wf new`;
+export const adoptGuidance = (bound: string) => `this session has its own host checkout (${bound}): to run the round in it, run wf new <branch> --class A|B|C [--id <id>] from that checkout: it adopts this checkout (as --here) instead of cutting a separate one`;
 
 // What a session bound elsewhere can do, by what it is bound to.
 function routeFor(binding: { path: string; attached?: boolean }): string {
-	if (!binding.attached) return 'for a round not started yet, a subagent the host gives its own checkout (T3: delegate_task with isolation "worktree") can instead run it there with wf new <branch> --here';
+	if (!binding.attached) return 'for a round not started yet, a subagent the host gives its own checkout (T3: delegate_task with isolation "worktree") can instead run it there with wf new <branch>, which adopts that checkout (as --here)';
 	if (existsSync(join(binding.path, '.wf', 'state.json'))) return `this session belongs to the round at ${binding.path}: continue that round there, and run this one from a session bound to its own path`;
 	return adoptGuidance(binding.path);
 }

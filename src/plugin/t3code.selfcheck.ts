@@ -26,8 +26,10 @@ const native = t3Presentation({ T3_MCP_URL: 'http://localhost/session', T3_MCP_B
 assert.ok(native);
 assert.ok(!native.guidance.includes('secret-not-for-output'));
 assert.match(native.guidance, /discover their names and input schemas/);
-// 2026-11-28: the subagent route first, the existing-worktree launch as the fallback.
-assert.match(native.guidance, /delegate_task with isolation "worktree".*wf new <branch> --here .*then wf next/);
+// 2026-11-28: the subagent route first, the existing-worktree launch as the fallback. 2026-12-06: plain
+// wf new adopts the fresh T3 worktree, so the guidance no longer says it is refused.
+assert.match(native.guidance, /delegate_task with isolation "worktree".*wf new <branch> --class .*then wf next: from a fresh T3 worktree wf adopts it, as --here does/);
+assert.doesNotMatch(native.guidance, /is refused \(its new worktree/);
 // 2026-11-29: a reply wakes a finished T3 subagent only when wf sent the message (filed under the T3 thread).
 assert.ok(native.guidance.includes(T3_INBOX_GUIDANCE));
 // #263 review N7: the wake is promised only where wf can tag the thread (T3CODE_THREAD_ID); the ACP route may lack it.
@@ -47,7 +49,7 @@ assert.match(T3_INBOX_GUIDANCE, /`wf ask --reply-to <reply id> --body -` when yo
 assert.match(T3_INBOX_GUIDANCE, /Never answer with the plannotator_inbox tool/);
 assert.match(T3_INBOX_GUIDANCE, /one more task completion each time a reply wakes this thread/);
 assert.match(native.guidance, /fallback: wf new <branch> from the project root, then thread_launch with workspaceStrategy\.type existing_worktree/);
-assert.match(native.guidance, /adopted checkout \(wf new --here\): reap may run in the bound thread itself/);
+assert.match(native.guidance, /adopted checkout \(wf new from a T3 worktree, or --here\): reap may run in the bound thread itself/);
 assert.equal(t3WorkspaceHandoff({}), null);
 assert.equal(t3WorkspaceHandoff({ T3CODE_PROJECT_ROOT: '/project-script' }), null);
 for (const credentials of [
@@ -65,7 +67,7 @@ for (const credentials of [
 	assert.ok(!('branch' in launch.workspaceStrategy), 'native metadata must not trigger T3 branch renaming');
 	assert.match(instructions, /not opened by wf/);
 	assert.match(instructions, /setup scripts.*safely repeatable/);
-	assert.match(instructions, /fallback route.*delegate_task with isolation "worktree".*wf new <branch> --here/);
+	assert.match(instructions, /fallback route.*delegate_task with isolation "worktree".*wf new <branch> in its own worktree \(it adopts it, as --here\)/);
 	assert.match(launch.message, /Read .wf\/state.json/);
 	assert.ok(!instructions.includes('secret-not-for-output'));
 }

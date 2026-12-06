@@ -1,6 +1,7 @@
-// Rex adapter: open an existing wf-owned checkout in a background Rex tab (#259). Existing-checkout
-// integration only, like the Herdr one (#158): worktrunk/Git keep allocation and cleanup, closing a tab
-// is not `wf reap`, and nothing here starts an agent or rebinds a session.
+// Rex adapter: hand a new wf-owned checkout to an agent that starts inside it, or open it in a
+// background Rex tab (#259). Existing-checkout integration only: worktrunk/Git keep allocation and
+// cleanup, closing a tab is not `wf reap`, and wf itself never starts an agent or rebinds a session;
+// the handoff names the rex_agent call the session makes.
 //
 // A tab is found again by its label, `wf:<branch>` (the checkout's folder name when detached), in the
 // session the caller's pane belongs to. The label is the only identity Rex keeps for us, and finding by
@@ -146,16 +147,41 @@ export function rexReviewerHandoff(env: NodeJS.ProcessEnv): Seams['reviewerHando
 	};
 }
 
-/** Print an explicit existing-checkout handoff inside Rex; an authenticated native session handoff keeps priority. */
+/** Pure: a `rex_agent` name for the agent of the round in a checkout, from its folder name, within rex_agent's name rule. */
+export function roundAgentName(path: string): string {
+	const slug = (path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
+	return `round-${slug || 'wf'}`.slice(0, 32).replace(/-+$/, '');
+}
+
+/**
+ * The handoff inside Rex: an agent that starts in the checkout, with the plain shell tab second. A
+ * round's agent must start there: wf refuses next/serve/seed/check from a session bound elsewhere, and
+ * a running session cannot move. rex_agent (pi-rex-agents) starts a new Pi session with `cwd` set.
+ * `closeWhenDone`: a finished agent releases the folder. On Windows an idle agent whose cwd is the
+ * worktree keeps it open, and `wf reap` failed with EPERM (round docs/shadcn-copies-per-app, 2026-12-06).
+ * An authenticated native session handoff (T3) keeps priority.
+ */
 export function rexWorkspaceHandoff(env: NodeJS.ProcessEnv): Seams['workspaceHandoff'] {
 	if (!insideRex(env)) return null;
 	const native = t3WorkspaceHandoff(env);
-	return (path) => [
-		...(native ? [native(path)] : []),
-		'workspace handoff: Rex (not opened by wf)',
-		`wf-owned checkout: ${path}`,
-		`Explicit background open (argv): ${JSON.stringify(['wfk', 'rex', 'open', path.replace(/\\/g, '/')])}`,
-		'It opens a shell tab at this checkout in the current Rex session without taking focus, or reuses the tab labelled for this branch.',
-		'Opening does not start an agent or move this session. Closing the tab is not wf reap or delivered work; use the recorded wf entry for cleanup.',
-	].join('\n');
+	return (path) => {
+		const cwd = path.replace(/\\/g, '/');
+		const call = {
+			action: 'start',
+			name: roundAgentName(path),
+			cwd,
+			placement: 'float',
+			closeWhenDone: true,
+			prompt: `You run the wf round in this worktree (${cwd}). Read .wf/state.json for its entry and round folder, then the round folder's TICKET.md, then run wf next (wfk next) from this worktree and do what it prints. Stay in this worktree.`,
+		};
+		return [
+			...(native ? [native(path)] : []),
+			'workspace handoff: Rex (not opened by wf)',
+			`wf-owned checkout: ${path}`,
+			`To work on it in Rex, start a Pi agent there with the rex_agent tool: rex_agent ${JSON.stringify(call)}`,
+			'Before the start, save the request and scope answers in the round folder\'s TICKET.md, and carry any unsaved context into the prompt. The agent starts inside the checkout, which is what wf next needs; this session cannot move there. closeWhenDone releases the folder once the agent finishes, so wf reap can remove it (on Windows an idle agent inside the worktree makes reap fail with EPERM); rex_agent resume brings the agent back.',
+			`For a plain shell tab instead (argv): ${JSON.stringify(['wfk', 'rex', 'open', cwd])}. It opens a shell tab at this checkout in the current Rex session without taking focus, or reuses the tab labelled for this branch; it starts no agent.`,
+			'Neither moves this session. Closing a tab or agent is not wf reap or delivered work; use the recorded wf entry for cleanup.',
+		].join('\n');
+	};
 }

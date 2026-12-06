@@ -1,5 +1,6 @@
 // git-worktree.ts — the kit's worktrees, where no env plugs its own in (seams.ts): plain git,
-// in <repo>/.claude/worktrees/<slug>, Claude Code Desktop's own place (kit and env plan, step 3).
+// in <repo>/.claude/worktrees/<slug>, Claude Code Desktop's own place (kit and env plan, step 3), or
+// wherever the machine's seams.worktreesHome puts them.
 //   create: git worktree add, the project's setup steps side by side (no stack: the phases that use one
 //           start it, serve.ts ensureServers)
 //   remove: stop the stack, close the show browser, the project's teardown while the worktree is still
@@ -12,7 +13,7 @@ import type { RemovalStep, Seams, Worktree } from '../seams.ts';
 import { stopWorktreeServers } from './serve.ts';
 import { stopShowBrowser } from './show-browser.ts';
 import { stopWorktreeProcesses } from './worktree-processes.ts';
-import { basePortForBranch, excludeFromGit, excludeWfFolder, slugForBranch } from './worktree.ts';
+import { basePortForBranch, excludeWfFolder, excludeWorktreesHome, slugForBranch } from './worktree.ts';
 
 // The project's setup steps all at once, as worktrunk runs them: a command runs in a shell, its
 // output in the log; a function is awaited here. Returns the failed steps.
@@ -40,8 +41,8 @@ export async function setupCheckout({ path, branch, port, log }: Parameters<NonN
 	excludeWfFolder(path);
 	// The person's clone must not show the rounds as untracked files: JewelryX's main branch ignores
 	// no .claude/ (its .gitignore was five weeks behind dev's, 2026-09-27), and a clone on main is
-	// where a teammate starts.
-	excludeFromGit(path, '/.claude/worktrees/');
+	// where a teammate starts. Only when the worktrees folder is inside the clone (worktreesHomeExclude).
+	excludeWorktreesHome(path);
 	const fd = openSync(log, 'w');
 	const failed = await runSetup({ worktree: path, slug: slugForBranch(branch), port, fd });
 	closeSync(fd);

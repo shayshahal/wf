@@ -17,7 +17,7 @@ export function prepareReviewDataDir(worktree: string): string {
   return dir;
 }
 // The binary: PATH first; else the Windows installer's dir, because a harness started
-// before the install (pi, herdr) keeps its old PATH and would otherwise fall back to $EDITOR.
+// before the install (pi, a terminal multiplexer) keeps its old PATH and would otherwise fall back to $EDITOR.
 const installedExe = () => (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'plannotator', 'plannotator.exe') : null);
 // Shared by the review and Inbox adapters; a harness may have kept its pre-install PATH.
 export function plannotatorBin() {

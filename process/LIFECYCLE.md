@@ -1,8 +1,9 @@
 # Worktree lifecycle
 
 wf owns the creation, the placement and the cleanup of the round workspace.
-- Every adapter uses the same checkout: `<repo>/.claude/worktrees/<slug>`. For a bare layout, the
-  checkout is beside the bare repository.
+- Every adapter uses the same checkout: `<worktrees folder>/<slug>`. The kit's folder is
+  `<repo>/.claude/worktrees`; for a bare layout, `<repo>` is the folder holding the bare repository.
+  A machine may choose one folder of its own (`src/seams.ts` `worktreesHome`).
 - The machine chooses how to allocate and remove it (`src/seams.ts`, `createWorktree` and
   `removalPlan`). The location does not change for each host.
 - A native host opens this existing checkout. It does not create a second round worktree.
@@ -32,7 +33,7 @@ evidence all refer to that exact worktree and its actual Git branch.
 - Existing rounds keep their registered paths. This policy does not migrate them. It does not
   change the host-wide worktree settings.
 
-### A host's own checkout (`wf new <branch> --here`)
+### A host's own checkout (`wf new <branch>`, or `--here`)
 
 A session host can give a session a checkout of its own: T3's `delegate_task` with
 `isolation: "worktree"` gives the child `~/.t3/worktrees/<project>/t3-<id>` on a branch T3 named.
@@ -46,7 +47,7 @@ sequenceDiagram
   participant W as wf
   P->>C: delegate_task, isolation "worktree"
   Note over C: bound to its own T3 worktree, branch T3 named
-  C->>W: wf new <branch> --here --class A|B|C [--id <id>]
+  C->>W: wf new <branch> --class A|B|C [--id <id>] (adopts it, as --here)
   W->>W: check binding, fetch base, fast-forward, rename branch, setup, classify
   C->>W: wf next ... wf deliver
   C->>W: wf reap <branch> (stack, database, .wf/; the checkout stays)
@@ -85,8 +86,8 @@ sequenceDiagram
 - A failure after the rename (setup, classify) leaves the checkout renamed with `adopted` in its
   state and no round folder yet. Run the same command again: it resumes that adoption, with the
   time it began kept in both the state and the record.
-- Plain `wf new` from a host checkout bound to this session is refused while `--here` would adopt
-  it (no round, no work of its own): its new worktree could never be this session's. A session
+- Plain `wf new` from a host checkout bound to this session adopts it, as `--here` does, while it
+  has no round and no work of its own: a new worktree could never be this session's. A session
   bound to a wf round (the fallback below) or to a checkout with work of its own cuts new rounds as
   before, and so do the project root and a terminal. To cut one on purpose from such a session (a
   round for another session, launched on its checkout), add `--new-worktree`.
@@ -156,8 +157,8 @@ sequenceDiagram
 
 Create worktrees only with:
 `wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]...`
-(or adopt a session host's own checkout with `--here`, or cut one from it on purpose with
-`--new-worktree`, above).
+(from a session host's own fresh checkout it adopts that checkout, as `--here` does; cut one from
+it on purpose with `--new-worktree`, above).
 
 - The default base is `origin/<the project's base branch>`.
 - The command makes the worktree, runs the setup of the project, then runs `wf step classify`.

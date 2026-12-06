@@ -4,12 +4,12 @@ import { mkdirSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { withGitHooksDisabled } from './git-hooks.ts';
 import { seams } from '../seams.ts';
-import { listWorktrees, slugForBranch, worktreesHome, excludeFromGit } from './worktree-registry.ts';
+import { listWorktrees, slugForBranch, worktreesHome, excludeWorktreesHome } from './worktree-registry.ts';
 
 /** Allocate a new Git branch and checkout; never delete a branch whose creation failed. */
 export function addWorktree({ branch, path, base, cwd, hooks }: { branch: string; path: string; base: string; cwd?: string; hooks?: 'disabled' }): void {
 	const allocate = (env: NodeJS.ProcessEnv | undefined) => {
-		// Windows: the clone's .claude/worktrees/<slug>/ is 89 characters before a tracked path starts, and
+		// Windows: the clone's .claude/worktrees/<slug>/ (the kit's placement) was 89 characters before a tracked path starts, and
 		// a project's 185-character one put the checkout past 260: "Filename too long", exit 128, on
 		// BJEW-602 (2026-09-27). In the clone's config, not -c: `-c core.longpaths=false` did not reach
 		// the checkout, and every later git command in the worktree needs it too.
@@ -65,7 +65,7 @@ export async function allocateWorkspace({ repository, branch, ref, log }: { read
 		const registered = listWorktrees(repository).filter((tree) => tree.branch === branch);
 		if (registered.length !== 1 || canonical(registered[0].path) !== canonical(path)) return { kind: 'refused', path, branch, why: 'workspace allocation: registry does not confirm the requested branch and destination; no project setup authorized' };
 		// Match the shared placement used by rounds without importing round metadata or project policy.
-		excludeFromGit(repository, '/.claude/worktrees/');
+		excludeWorktreesHome(repository);
 		return { kind: 'allocated', path, branch };
 	} catch (error) {
 		return { kind: 'refused', path, branch, why: `workspace allocation: ${error instanceof Error ? error.message : String(error)}` };

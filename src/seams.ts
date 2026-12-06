@@ -108,6 +108,8 @@ export type Seams = {
 	processes: { snapshot: typeof snapshotProcesses; kill: typeof killOwnedProcesses };
 	entry: string;
 	madeBy: string;
+	/** The folder new worktrees go in, from the repository's folder (its main checkout, or the folder holding a bare repository); null: the kit's `<repository>/.claude/worktrees`. */
+	worktreesHome: ((repository: string) => string) | null;
 	createWorktree: ((o: { branch: string; base: string; log: string; path: string; repository?: string; setup?: 'project' | 'none'; port?: number }) => Worktree | Promise<Worktree>) | null;
 	/** The project's setup in a checkout wf did not create (`wf new --here`); throws with the log on failure. */
 	setupCheckout: ((o: { path: string; branch: string; port: number; log: string }) => void | Promise<void>) | null;
@@ -145,6 +147,12 @@ export const seams: Seams = {
 	entry: join(WF_ROOT, 'wf.mjs'),
 	// Whose wf this is, recorded in each round it makes (state.ts entryGap): 'kit', or the env's name.
 	madeBy: 'kit',
+	// (repository) → the folder every new worktree goes in, as <that folder>/<slug>: creation, disposable
+	// workspaces and everything that names the destination read it (worktree-registry.ts worktreesHome).
+	// `repository` is the main checkout, or the folder holding a bare repository. null: the kit's
+	// <repository>/.claude/worktrees, Claude Code Desktop's own place (kit and env plan, 2026-09-27).
+	// Shay's env puts them in one folder per repository outside it (env/worktrees.ts, 2026-12-06).
+	worktreesHome: null,
 	// ({ branch, base, log, path }) → { path, branch }: allocates at wf's destination and sets it up.
 	// null: the kit's plain git (git-worktree.ts).
 	createWorktree: null,

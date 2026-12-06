@@ -14,7 +14,7 @@ import { approvalExclusions } from '../gates/content-identity.ts';
 import type { RemovalStep, Seams, Worktree } from '../seams.ts';
 
 import { listWorktrees, slugForBranch, worktreesHome } from './worktree-registry.ts';
-export { parseWorktreeList, listWorktrees, mainCheckout, worktreesHome, resolveWorktree, basePortForBranch, slugForBranch, portsAndSlugsForBranches, excludeFromGit } from './worktree-registry.ts';
+export { parseWorktreeList, listWorktrees, mainCheckout, repositoryFolder, worktreesHome, worktreesHomeExclude, excludeWorktreesHome, resolveWorktree, basePortForBranch, slugForBranch, portsAndSlugsForBranches, excludeFromGit } from './worktree-registry.ts';
 export type { WorktreeEntry } from './worktree-registry.ts';
 
 // Pure: the lines wf prints under a round's header, one per app: `<app>: <url>`.

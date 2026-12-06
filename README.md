@@ -98,8 +98,9 @@ and resume rather than claiming to run after exit.
     normal project commands through their harness; final review judges the evidence. Supervised
     execution and isolated baseline helpers retain resource ownership without assertion/proof policy.
   - `src/worktrees/`: `worktree.ts` is the one interface to worktrees: list, ports and slugs
-    (`ports.ts`), create (`wf new`), remove (`wf reap`). wf chooses `<repo>/.claude/worktrees/`
-    for every allocator; envs may plug in allocation mechanics, not a different host's workspace.
+    (`ports.ts`), create (`wf new`), remove (`wf reap`). wf chooses one folder for every allocator:
+    `<repo>/.claude/worktrees/`, or the env's `worktreesHome` (Shay's: `~/work/wt/<repo>/`); envs
+    may plug in allocation mechanics, not a different host's workspace.
     Native sessions bind to this existing checkout; `session-workspace.ts` refuses mismatched round
     work and cleanup of the calling session's workspace. Existing rounds keep their paths.
     No worktree is served from its
@@ -118,7 +119,7 @@ and resume rather than claiming to run after exit.
   - `src/selfcheck.ts` runs every selfcheck and tsc; `src/boundary.selfcheck.ts` fails if the kit
     reaches into `env/`
 - `env/`: Shay's machine, which the kit never imports: worktrunk and its hooks (`env/hook.ts`,
-  `env/worktrees.ts`), self-update (`env/update.ts`), plannotator and herdr (`env/adapters/`), and
+  `env/worktrees.ts`), self-update (`env/update.ts`), plannotator and Rex (`env/adapters/`), and
   per project where the worktrees' databases live (JewelryX: one MongoDB) and portless
   (`env/projects/`).
   `env/projects/jewelryx/rework.ts` measures how much of each change's code is changed again within N days, and by
@@ -342,7 +343,7 @@ Claude Code, plus what the project's `setup` runs (JewelryX: pnpm, uv, docker, p
    echo 'gitdir: ./.bare' > ~/work/jeweleryx/.git
    git -C ~/work/jeweleryx/.bare config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
    git -C ~/work/jeweleryx/.bare fetch origin      # a bare clone has no origin/dev until this
-   git -C ~/work/jeweleryx/.bare worktree add ~/.herdr/worktrees/jeweleryx/dev dev
+   git -C ~/work/jeweleryx/.bare worktree add ~/work/wt/jeweleryx/dev dev
    ```
 7. The project's secrets, on this machine (JewelryX: the four `.env` files `.worktreeinclude` names,
    from `.env.example` plus the real values) at the same paths under `~/.config/wf/<project>/`.

@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { WF_ROOT } from '../paths.ts';
 import { contractPaths } from '../project.ts';
 import type { RemovalStep, SessionWorkspace } from '../seams.ts';
-import { adoptionGap, baseAction, checkoutGone, firstFile, hostOwnedRecord, ownCheckoutGap, protectedBranch, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout, upstreamIsBase } from './adopt.ts';
+import { adoptionGap, baseAction, checkoutGone, firstFile, hostOwnedRecord, adoptsOwnCheckout, protectedBranch, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout, upstreamIsBase } from './adopt.ts';
 import type { CheckoutFacts } from './adopt.ts';
 import { hostOwnedPlanGap } from './reap.ts';
 import { slugForBranch } from './worktree.ts';
@@ -126,17 +126,19 @@ assert.deepEqual(baseAction({ kind: 'behind', own: 0 }, 'origin/dev', 'chore/a')
 const own = (kind: 'ahead' | 'diverged') => { const a = baseAction({ kind, own: 2 }, 'origin/dev', 'chore/a'); return a.kind === 'refused' ? a.why : ''; };
 assert.match(own('ahead'), /2 commit\(s\) of its own that origin\/dev does not have; --here adopts only a checkout with none.*git branch chore\/a-own-work HEAD && git reset --hard origin\/dev.*git cherry-pick origin\/dev\.\.chore\/a-own-work/);
 assert.match(own('diverged'), /lacks part of the base.*git reset --hard origin\/dev/);
-assert.equal(ownCheckoutGap(null, facts(), 'fix/x-2'), null);
-assert.equal(ownCheckoutGap(t3(tmpdir(), 'b', false), facts(), 'fix/x-2'), null, 'the project root still cuts new worktrees');
-assert.equal(ownCheckoutGap(t3(WF_ROOT), facts(), 'fix/x-2'), null, 'elsewhere than the bound checkout: unchanged');
-assert.equal(ownCheckoutGap(t3(tmpdir()), null, 'fix/x-2'), null, 'outside Git: creation reports it');
-assert.match(ownCheckoutGap(t3(tmpdir()), facts(), 'fix/x-2') ?? '', /wf new <branch> --here.*from the project root or a terminal/);
-assert.equal(ownCheckoutGap(t3(tmpdir()), facts({ round: { folder: 'r/x' } }), 'fix/x-2'), null, 'a session bound to a wf round (the existing-worktree fallback) cuts sibling rounds');
-assert.equal(ownCheckoutGap(t3(tmpdir()), facts({ ownCommits: 3 }), 'fix/x-2'), null, 'a checkout with work of its own is not told to adopt');
-assert.equal(ownCheckoutGap(t3(tmpdir()), facts({ ownCommits: null }), 'fix/x-2'), null);
-assert.equal(ownCheckoutGap(t3(tmpdir()), facts({ dirty: [' M a'] }), 'fix/x-2'), null);
-assert.equal(ownCheckoutGap(t3(tmpdir()), facts({ upstream: 'origin/chore/probe-thing' }), 'fix/x-2'), null);
-assert.equal(ownCheckoutGap(t3(tmpdir(), 'main'), facts({ current: 'main' }), 'fix/x-2'), null);
+// Plain wf new adopts the session's own fresh host checkout (2026-12-06), and nothing else.
+assert.equal(adoptsOwnCheckout(null, facts(), 'fix/x-2'), false);
+assert.equal(adoptsOwnCheckout(t3(tmpdir(), 'b', false), facts(), 'fix/x-2'), false, 'the project root still cuts new worktrees');
+assert.equal(adoptsOwnCheckout(t3(WF_ROOT), facts(), 'fix/x-2'), false, 'elsewhere than the bound checkout: unchanged');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), null, 'fix/x-2'), false, 'outside Git: creation reports it');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts(), 'fix/x-2'), true, 'a fresh own checkout is adopted');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ current: 'fix/x-1-a', round: { adopted: { from: 'chore/probe-thing', branch: 'fix/x-1-a' } }, branchExists: () => true }), 'fix/x-1-a'), true, 'a half-done adoption resumes');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ round: { folder: 'r/x' } }), 'fix/x-2'), false, 'a session bound to a wf round (the existing-worktree fallback) cuts sibling rounds');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ ownCommits: 3 }), 'fix/x-2'), false, 'a checkout with work of its own is not adopted');
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ ownCommits: null }), 'fix/x-2'), false);
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ dirty: [' M a'] }), 'fix/x-2'), false);
+assert.equal(adoptsOwnCheckout(t3(tmpdir()), facts({ upstream: 'origin/chore/probe-thing' }), 'fix/x-2'), false);
+assert.equal(adoptsOwnCheckout(t3(tmpdir(), 'main'), facts({ current: 'main' }), 'fix/x-2'), false);
 // A machine's plan that ignores checkout: 'keep' is refused before any step runs. Judged by what each
 // step removes, by path, never by the command's name (#261: wt.exe, rmdir and a path-qualified wt got past).
 const checkout = join(tmpdir(), 't3-zzzz');
@@ -239,9 +241,9 @@ const refused = (result: ReturnType<typeof cli>, pattern: RegExp) => {
 	assert.match(result.stderr, pattern);
 	assert.equal(result.lines.length, 0, 'no setup, creation or removal step ran');
 };
-// Plain wf new got past the --here hint and reached worktree creation (the fixture's, which records and stops).
+// Plain wf new reached worktree creation, adopting nothing (the fixture's, which records and stops).
 const reachedCreation = (result: ReturnType<typeof cli>, branch: string) => {
-	assert.doesNotMatch(result.stderr, /bound to its own host checkout/, result.out);
+	assert.doesNotMatch(result.stdout, /adopting this checkout/, result.out);
 	assert.deepEqual(result.lines, [{ create: branch }], result.out);
 };
 // The same path spelled with other letter case: Windows paths compare case-insensitively.
@@ -286,13 +288,26 @@ try {
 	refused(cli(published, ['new', 'fix/x-6-pub', '--here', '--class', 'A'], t3(published, 'feat/published')), /feat\/published is published: it tracks origin\/feat\/published, which is not the round's base/);
 	unchanged(published, 'feat/published', staleHead);
 
-	// Plain wf new from the session's own host checkout would cut a worktree nobody can bind.
-	const plain = cli(fresh, ['new', 'fix/x-2-plain', '--class', 'A'], t3(fresh));
-	refused(plain, /nothing created — this session is bound to its own host checkout .*wf new <branch> --here.*add --new-worktree/);
+	// Plain wf new from the session's own fresh host checkout adopts it, as --here does (2026-12-06:
+	// it was refused, asking for --here), and says so once.
+	const plainHost = hostCheckout('t3-plain', 'chore/plain-thing');
+	const plain = cli(plainHost, ['new', 'fix/x-2-plain', '--class', 'A'], t3(plainHost, 'chore/plain-thing'));
+	assert.equal(plain.status, 0, plain.out);
+	assert.equal(plain.stdout.match(/adopting this checkout, as with --here/g)?.length, 1, plain.out);
+	assert.match(plain.stdout, /renamed branch chore\/plain-thing → fix\/x-2-plain/);
+	assert.match(plain.stdout, /checkout adopted/);
+	assert.equal(branchOf(plainHost), 'fix/x-2-plain');
+	assert.equal(state(plainHost).adopted.from, 'chore/plain-thing');
+	assert.ok(!plain.lines.some((l) => l.create), 'no worktree cut');
 	assert.equal(existsSync(join(clone, '.claude', 'worktrees')), false, 'no worktree cut');
+	// A checkout with uncommitted changes is work of its own (it may orchestrate rounds elsewhere): plain
+	// wf new cuts a worktree as before, and leaves it alone.
+	writeFileSync(join(fresh, 'scratch.txt'), 'x');
+	reachedCreation(cli(fresh, ['new', 'fix/x-2-dirty', '--class', 'A'], t3(fresh)), 'fix/x-2-dirty');
+	rmSync(join(fresh, 'scratch.txt'));
 	// The override cuts one on purpose (#261), and cannot be combined with --here.
-	reachedCreation(cli(fresh, ['new', 'fix/x-2-plain', '--class', 'A', '--new-worktree'], t3(fresh)), 'fix/x-2-plain');
-	refused(cli(fresh, ['new', 'fix/x-2-plain', '--class', 'A', '--here', '--new-worktree'], t3(fresh)), /--here adopts this checkout and --new-worktree cuts another; choose one/);
+	reachedCreation(cli(fresh, ['new', 'fix/x-2-cut', '--class', 'A', '--new-worktree'], t3(fresh)), 'fix/x-2-cut');
+	refused(cli(fresh, ['new', 'fix/x-2-cut', '--class', 'A', '--here', '--new-worktree'], t3(fresh)), /--here adopts this checkout and --new-worktree cuts another; choose one/);
 	unchanged(fresh, 'chore/probe-thing', staleHead);
 
 	// A checkout with commits of its own on the stale base (diverged): refused with the commands, nothing renamed.
@@ -403,10 +418,10 @@ try {
 	refused(cli(fresh, ['probe'], t3(fresh, 'chore/probe-thing', false)), /native session branch does not match/);
 	const elsewhere = cli(fresh, ['probe'], t3(diverged, 'chore/own-work'));
 	refused(elsewhere, /does not match the round workspace/);
-	assert.match(elsewhere.stderr, /own host checkout .*wf new <branch> --here/);
+	assert.match(elsewhere.stderr, /own host checkout .*wf new <branch> --class .*adopts this checkout \(as --here\)/);
 	const fromRoot = cli(fresh, ['probe'], t3(clone, 'dev', false));
 	refused(fromRoot, /does not match the round workspace/);
-	assert.match(fromRoot.stderr, /delegate_task with isolation "worktree".*wf new <branch> --here/);
+	assert.match(fromRoot.stderr, /delegate_task with isolation "worktree".*wf new <branch>, which adopts that checkout/);
 	// wf agree and wf review check their named round themselves (PR #260 review: both refused every adopted round).
 	const agree = cli(fresh, ['agree', round], t3(fresh, 'chore/probe-thing'));
 	assert.equal(agree.status, 2, agree.out);
@@ -531,7 +546,7 @@ try {
 	assert.match(sweep.stdout, /host-owned record .*: removed — .*t3-ffff is gone and its round \(fix\/x-10-feature\) was reaped/);
 	assert.equal(existsSync(featureRecord), false);
 	assert.ok(recordOf(taken), 'a record whose round was never reaped stays');
-	assert.deepEqual(readdirSync(hosted).sort(), ['t3-aaaa', 't3-bbbb', 't3-dddd', 't3-hhhh', 't3-iiii', 't3-mmmm', 't3-pppp', 't3-tttt'], 'reap removed nothing, residue included');
+	assert.deepEqual(readdirSync(hosted).sort(), ['t3-aaaa', 't3-bbbb', 't3-dddd', 't3-hhhh', 't3-iiii', 't3-mmmm', 't3-plain', 't3-pppp', 't3-tttt'], 'reap removed nothing, residue included');
 	rmSync(join(fresh, '.claude', 'skills', 'linked'));
 
 	// No checkout of the repository survives (a bare layout whose only checkout was the adopted one):
