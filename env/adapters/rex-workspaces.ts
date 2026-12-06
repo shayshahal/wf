@@ -139,10 +139,12 @@ export function reviewerAgentName(branch: string): string {
 export function rexReviewerHandoff(env: NodeJS.ProcessEnv): Seams['reviewerHandoff'] {
 	if (!insideRex(env)) return null;
 	return ({ worktree, branch, brief }) => {
-		const call = { action: 'start', name: reviewerAgentName(branch), cwd: worktree.replace(/\\/g, '/'), prompt: `You are the independent reviewer for this wf round. Run \`${brief}\` in this worktree and do exactly what it prints.`, timeoutSeconds: 3600 };
+		// closeWhenDone: an idle reviewer whose cwd is the worktree holds it open, and reap fails with EPERM on
+		// Windows (docs/shadcn-copies-per-app, 2026-12-06: the reviewer was closed by hand; the author held it too).
+		const call = { action: 'start', name: reviewerAgentName(branch), cwd: worktree.replace(/\\/g, '/'), closeWhenDone: true, prompt: `You are the independent reviewer for this wf round. Run \`${brief}\` in this worktree and do exactly what it prints.`, timeoutSeconds: 3600 };
 		return [
 			`reviewer in Rex: from Pi, rex_agent ${JSON.stringify(call)}`,
-			'It opens a background tab for the reviewer and returns its answer when it finishes. Then run wf next. If the reviewer stops for the user, ask the user to answer it in that tab. Without the rex_agent tool, use another session.',
+			'It opens the reviewer as a minimized float in this tab, returns its answer when it finishes, and then closes it (rex_agent resume brings it back). Then run wf next. If the reviewer stops for the user, ask the user to answer it in its float. Without the rex_agent tool, use another session.',
 		].join('\n');
 	};
 }
