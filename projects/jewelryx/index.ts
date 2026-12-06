@@ -42,6 +42,34 @@ export const roundBranches: string[] = ['fix/*', 'feat/*'];
 export const releaseBranches: string[] = ['v[0-9]*'];
 // Each round's folder is <roundsDir>/<slug> (the project's bug-reports/README.md).
 export const roundsDir: string = 'bug-reports';
+
+// Which of a round folder's files are its record, committed with the PR; `file` is relative to the
+// round folder, with `/`. Everything else is the round's raw evidence: it stays uncommitted in the
+// worktree and `wf reap` keeps a copy. bug-reports/README.md already said raw output is not committed,
+// and nothing enforced it. On dev (2026-12-06) bug-reports/ held 353 MB; the 446 wf rounds' folders
+// 127 MB in 8,421 files, of which this record is 16 MB (12.5%) in 2,822. Their repro/ folders held
+// 21 MB of .txt run output, and fix-jx-1659 committed a 24 MB GIF twice.
+//   - any `.md`: the record a later round or person reads (TICKET, AGREEMENT, ASSESSMENT, EARLIER,
+//     BLOCKED, GROUNDING, proof/CALL-STACK-AS-BUILT.md…), and the ones wf re-reads (AGREEMENT-REVIEW.md
+//     holds T1's sha). REVIEW.md and CHECKPOINT-REVIEW.md are .md too; core keeps them out (deliver.ts).
+//   - FROZEN.txt and SEALS.txt: the seals the README says are committed.
+//   - repro/ sources: the reproduction a later round re-runs (prompts/agree.md sends it there): code,
+//     config, and the .json/.csv/.sql inputs a repro may read. Not its .txt/.log output or captures.
+//     A `repro/` at any depth: a batch round keeps one per ticket folder (fix-jx-1296/JX-1296/), and an
+//     assessor its own (fix-jx-1732/assess2/repro/locale.spec.ts).
+// Never under a login (`auth/`, `.auth/`: Playwright storage state), node_modules, or Playwright's
+// own output folders, whatever the extension: repro/.auth/buyer.json is a live session, not a source.
+const ROUND_SEALS = new Set(['FROZEN.txt', 'SEALS.txt']);
+const REPRO_SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs|py|sh|ps1|yml|yaml|json|csv|sql)$/i;
+const NEVER_RECORD = new Set(['auth', '.auth', 'node_modules', 'test-results', 'playwright-report', '.playwright-cli', '.work']);
+export function roundRecordFile(file: string): boolean {
+	const parts = file.replace(/\\/g, '/').split('/').filter(Boolean);
+	if (!parts.length || parts.slice(0, -1).some((dir) => NEVER_RECORD.has(dir))) return false;
+	const name = parts.at(-1)!;
+	if (/\.md$/i.test(name)) return true;
+	if (parts.length === 1 && ROUND_SEALS.has(name)) return true;
+	return parts.slice(0, -1).includes('repro') && REPRO_SOURCE.test(name) && !name.startsWith('.');
+}
 // The project's contract paths (wf classify: a change under one is class B), in the round's worktree.
 export const contractPaths: string = 'docs/agents/contract-paths.txt';
 // The project's notes for agents, in the round's worktree: one with `globs:` reaches the brief of a

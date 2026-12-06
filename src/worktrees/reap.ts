@@ -18,6 +18,7 @@ import { writeCloneLaunch } from './new.ts';
 import { frictionLine } from '../round/friction.ts';
 import { readState } from '../round/state.ts';
 import { mergedImplementationGap } from '../round/delivered-round.ts';
+import { roundEvidenceFile } from '../gates/content-identity.ts';
 import type { State } from '../round/state.ts';
 import type { RemovalStep } from '../seams.ts';
 import { listWorktrees, removalPlan, resolveWorktree, slugForBranch } from './worktree.ts';
@@ -101,6 +102,19 @@ export const ROUND_RECORD = ['state.json', 'checks.log', 'events.log'];
 // relative to proof/ (nested ones with their folder), and all of them are kept.
 export const proofToKeep = (folder: string, names: string[]) => names.map((n) => `${folder}/proof/${n}`);
 
+// Pure: the round folder's gitignored files to keep, from `git status --porcelain -z --ignored
+// --untracked-files=all -- <folder>` (its `!! ` entries; -uall lists each file, not its folder). Since
+// 2026-12-06 deliver commits only the round's record, and its raw evidence (run logs, captures, dumps,
+// videos) stays in the worktree; a project may gitignore it (JewelryX ignores *.png and *.log under
+// bug-reports/), so git status never calls it untracked and paperworkToKeep never saw it. Not a login
+// (`auth/`, `.auth/`: a live session has no place in a cache) nor installed packages (node_modules).
+const NOT_KEPT = new Set(['auth', '.auth', 'node_modules']);
+export function ignoredEvidenceToKeep(porcelainZ: string, folder: string): string[] {
+	const f = folder.replace(/\\/g, '/').replace(/\/$/, '');
+	return porcelainZ.split('\0').filter((entry) => entry.startsWith('!! ')).map((entry) => entry.slice(3))
+		.filter((path) => path.startsWith(`${f}/`) && !path.endsWith('/') && !path.slice(f.length + 1).split('/').slice(0, -1).some((dir) => NOT_KEPT.has(dir)));
+}
+
 // The files under `dir`, relative to it with `/`, nested folders included.
 function filesUnder(dir: string, within = ''): string[] {
 	return readdirSync(join(dir, within), { withFileTypes: true }).flatMap((e) => {
@@ -113,18 +127,18 @@ function filesUnder(dir: string, within = ''): string[] {
 // is in it, what stayed in git instead (the round folder's commits are in the history, not in the copy), and
 // whether the worktree is gone. `committed` is null when git could not list them.
 export function reapSummary({ slug, dest, files, committed, folder, worktree, worktreeGone, hostOwned = false, archivedEarlier = false }: { slug: string; dest: string; files: string[]; committed: string[] | null; folder: string | undefined; worktree: string; worktreeGone: boolean; hostOwned?: boolean; archivedEarlier?: boolean }): string {
-	const proof = files.filter((f) => folder && f.startsWith(`${folder}/proof/`)).length;
+	const evidence = files.filter((f) => roundEvidenceFile(f, folder ?? null)).length;
 	return [
 		hostOwned
 			? `reaped ${slug}: checkout ${worktree}: kept — the session host created it (adopted with wf new --here); the host removes it (T3: its storage cleanup, once the PR is merged and the checkout is clean), or remove it from the host once no session needs it`
 			: `reaped ${slug}: worktree ${worktree}: ${worktreeGone ? 'deleted' : 'NOT deleted (still there)'}`,
-		archivedEarlier ? `kept copy: ${dest} — archived by an earlier reap of this round that stopped at a later step` : files.length ? `kept copy: ${dest} — ${files.length} file(s): ${proof} proof artifact(s), ${files.length - proof} other (uncommitted paperwork, round record)` : 'kept copy: none (nothing uncommitted or ignored to keep)',
+		archivedEarlier ? `kept copy: ${dest} — archived by an earlier reap of this round that stopped at a later step` : files.length ? `kept copy: ${dest} — ${files.length} file(s): ${evidence} round evidence (never committed: proof/, run output, captures), ${files.length - evidence} other (uncommitted paperwork, round record)` : 'kept copy: none (nothing uncommitted or ignored to keep)',
 		archivedEarlier ? `in git, not copied: the committed files under ${folder ?? '(no round folder)'}/ stay in the branch's commits` : committed === null ? 'in git: could not list the committed round files (git ls-files failed)' : `in git, not copied: ${committed.length} committed file(s) under ${folder ?? '(no round folder)'}/ — they stay in the branch's commits, not in the kept copy`,
 	].join('\n');
 }
 
-// Copies what git will not keep once the worktree is gone: the uncommitted round paperwork, all of proof/
-// and the round's record, into `<cacheRoot>/<slug>`. Returns the files kept, and the committed ones under the
+// Copies what git will not keep once the worktree is gone: the uncommitted round paperwork, all of proof/,
+// the round folder's other gitignored evidence and the round's record, into `<cacheRoot>/<slug>`. Returns the files kept, and the committed ones under the
 // round folder (git has those) or null when git could not list them.
 export function keepRoundPaperwork(path: string, slug: string, folder: string | undefined, cacheRoot = join(homedir(), '.cache', 'wf-reaped')): { files: string[]; committed: string[] | null } {
 	let porcelain = '';
@@ -136,7 +150,14 @@ export function keepRoundPaperwork(path: string, slug: string, folder: string | 
 	}
 	const proofDir = folder ? join(path, folder, 'proof') : null;
 	const pictures = folder && proofDir && existsSync(proofDir) ? proofToKeep(folder, filesUnder(proofDir)) : [];
-	const files = [...new Set([...paperworkToKeep(porcelain), ...pictures, ...ROUND_RECORD.map((f) => `.wf/${f}`).filter((f) => existsSync(join(path, f)))])];
+	let ignored: string[] = [];
+	if (folder) {
+		try { ignored = ignoredEvidenceToKeep(execFileSync('git', ['-C', path, 'status', '--porcelain', '-z', '--ignored', '--untracked-files=all', '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024 }), folder); } catch (e) {
+			// As above: without the list the evidence would go with the worktree, unsaid.
+			throw new Error(`wf reap: cannot list ${path}'s ignored round evidence (git status: ${e instanceof Error ? e.message.split('\n')[0] : String(e)}); nothing removed`);
+		}
+	}
+	const files = [...new Set([...paperworkToKeep(porcelain), ...pictures, ...ignored, ...ROUND_RECORD.map((f) => `.wf/${f}`).filter((f) => existsSync(join(path, f)))])];
 	const dest = join(cacheRoot, slug);
 	for (const f of files) {
 		mkdirSync(dirname(join(dest, f)), { recursive: true });
