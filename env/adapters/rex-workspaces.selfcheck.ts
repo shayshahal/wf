@@ -122,9 +122,9 @@ if (basename(process.execPath).toLowerCase().startsWith('rex')) {
 		const handoff = rexReviewerHandoff({ REX_BLOCK: 'block:x' }); assert.ok(handoff);
 		const text = handoff({ worktree: checkout, branch: 'feat/BJEW-12_Big Thing!', brief: 'wfk brief assess' })!;
 		const call = JSON.parse(/rex_agent (\{.*\})$/m.exec(text)![1]) as Record<string, unknown>;
-		assert.deepEqual([call.action, call.kind, call.name, call.cwd], ['start', undefined, 'review-bjew-12_big-thing', checkout.replace(/\\/g, '/')]);
+		assert.deepEqual([call.action, call.kind, call.name, call.cwd, call.closeWhenDone], ['start', undefined, 'review-bjew-12_big-thing', checkout.replace(/\\/g, '/'), true]);
 		assert.match(String(call.prompt), /Run `wfk brief assess` in this worktree and do exactly what it prints/);
-		assert.match(text, /ask the user to answer it in that tab/); assert.match(text, /Then run wf next/);
+		assert.match(text, /ask the user to answer it in its float/); assert.match(text, /Then run wf next/);
 	});
 	check('reviewer and round agent names always fit rex_agent\'s name rule', () => {
 		for (const b of ['main', 'feat/x', 'A/B/C', '---', 'x'.repeat(80), 'fix/ÜML', '9lives']) assert.match(reviewerAgentName(b), /^[a-z][a-z0-9_-]{0,31}$/, b);
