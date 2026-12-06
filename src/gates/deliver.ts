@@ -158,23 +158,33 @@ export function roundRecordChanges(porcelainZ: string, folder: string): string[]
 		.filter((path) => path.startsWith(`${f}/`) && !paperwork.has(path) && !path.startsWith(`${f}/repro/.auth/`) && !roundEvidenceFile(path, f));
 }
 
-/** Pure: the refusal when `paths`, the round-folder files this branch adds or changes since its base, include raw evidence; null when none do. */
-export function committedEvidenceRefusal(paths: string[], folder: string, base: string): string | null {
+/**
+ * Pure: what deliver says when `paths`, the round-folder files this branch adds or changes since its
+ * base, include raw evidence; null when none do. A first publication is refused. A PR already open
+ * (`published`) only gets a note: an older deliver committed the whole folder, so every round published
+ * before 2026-12-06 carries evidence, and refusing would strand its repair or retry (#269 review: all
+ * 10 rounds then at step pr).
+ */
+export function committedEvidenceRefusal(paths: string[], folder: string, base: string, published = false): { refuse: boolean; text: string } | null {
 	const evidence = paths.filter((path) => roundEvidenceFile(path, folder));
 	if (!evidence.length) return null;
 	const shown = evidence.slice(0, 5).join(', ') + (evidence.length > 5 ? ` and ${evidence.length - 5} more` : '');
-	return `this branch commits ${evidence.length} file(s) of raw evidence under ${folder}/ (${shown}): wf commits only the round's record (the project's roundRecordFile), and a merge would carry the rest into the base's history. Take them out of the branch's commits and keep the files: rewrite the commits that added them (\`git rebase -i ${base}\`, then \`git rm -r --cached -- <file>\` in each), or at least untrack them in a new commit (\`git rm -r --cached -- <file>...\`, which leaves them in the history). The approval does not cover evidence, so neither changes it; nothing was published`;
+	const what = `this branch commits ${evidence.length} file(s) of raw evidence under ${folder}/ (${shown}): wf commits only the round's record (the project's roundRecordFile), and a merge carries the rest into the base's history.`;
+	const how = `take them out of the branch's commits and keep the files: rewrite the commits that added them (\`git rebase -i ${base}\`, then \`git rm -r --cached -- <file>\` in each), or at least untrack them in a new commit (\`git rm -r --cached -- <file>...\`, which leaves them in the history). Committed evidence is part of what T2 approved, so either needs a fresh \`wf review\` and T2`;
+	return published
+		? { refuse: false, text: `note: ${what} The PR was published with them and goes on as it is; to keep them off the base, ${how}` }
+		: { refuse: true, text: `${what} Before the first publication, ${how}; nothing was published` };
 }
 
-/** The refusal when this branch commits raw evidence in the round folder since `base`; null when it does not. */
-export function committedEvidenceGap(toplevel: string, folder: string, base: string): string | null {
+/** What deliver says when this branch commits raw evidence in the round folder since `base` (committedEvidenceRefusal); null when it does not. */
+export function committedEvidenceGap(toplevel: string, folder: string, base: string, published: boolean): { refuse: boolean; text: string } | null {
 	let paths: string[];
 	try {
 		paths = execFileSync('git', ['-C', toplevel, 'diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', `${base}...HEAD`, '--', folder], { encoding: 'utf8', maxBuffer: 1024 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).split('\0').filter(Boolean);
 	} catch (error) {
-		return `could not list the round folder's files this branch commits since ${base} (${error instanceof Error ? error.message.split('\n')[0] : String(error)}); nothing was published`;
+		return { refuse: true, text: `could not list the round folder's files this branch commits since ${base} (${error instanceof Error ? error.message.split('\n')[0] : String(error)}); nothing was published` };
 	}
-	return committedEvidenceRefusal(paths, folder, base);
+	return committedEvidenceRefusal(paths, folder, base, published);
 }
 
 /**
@@ -1042,18 +1052,19 @@ async function runLockedDelivery(toplevel: string) {
 		process.exit(2);
 	}
 
-	// Raw evidence this branch already commits is refused before anything is published: wf commits only
-	// the round's record, and the PR would carry the rest into the base's history (2026-12-06).
-	const evidenceGap = committedEvidenceGap(toplevel, folder, base);
+	// Raw evidence this branch already commits is refused before a first publication: wf commits only
+	// the round's record, and the PR would carry the rest into the base's history (2026-12-06). An open
+	// PR, published by an older deliver that committed the whole folder, goes on with a note.
+	const evidenceGap = committedEvidenceGap(toplevel, folder, base, resume.do === 'resume');
 	if (evidenceGap) {
-		console.error(`wf deliver: ${evidenceGap}`);
-		process.exit(2);
+		console.error(`wf deliver: ${evidenceGap.text}`);
+		if (evidenceGap.refuse) process.exit(2);
 	}
 
 	// The round folder's record ships with the PR: the files the project calls record
 	// (roundRecordFile: JewelryX's .md files, seals and repro sources). The rest of the folder is raw
 	// evidence (run logs, captures, dumps, videos): it stays uncommitted in the worktree, and reap keeps a
-	// copy. Committing the whole folder put 127 MB on dev for 446 rounds, 12.5% of it record (2026-12-06).
+	// copy. Committing the whole folder put 127 MB on dev for 446 rounds, 13.5% of it record (2026-12-06).
 	// REVIEW.md and the tracker note are the round's own paperwork, read by nobody after it: they stay
 	// uncommitted, and reap keeps them in ~/.cache/wf-reaped (Shay, 2026-09-27). A checkpoint review
 	// (CHECKPOINT-REVIEW.md) is the same paperwork, and repro/.auth holds a live login.

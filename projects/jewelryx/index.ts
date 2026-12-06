@@ -47,20 +47,25 @@ export const roundsDir: string = 'bug-reports';
 // round folder, with `/`. Everything else is the round's raw evidence: it stays uncommitted in the
 // worktree and `wf reap` keeps a copy. bug-reports/README.md already said raw output is not committed,
 // and nothing enforced it. On dev (2026-12-06) bug-reports/ held 353 MB; the 446 wf rounds' folders
-// 127 MB in 8,421 files, of which this record is 16 MB (12.5%) in 2,822. Their repro/ folders held
-// 21 MB of .txt run output, and fix-jx-1659 committed a 24 MB GIF twice.
+// 127 MB in 8,421 files, of which this record is 17 MB (13.5%) in 3,174. Their repro/ folders held 21 MB of
+// .txt run output, and fix-jx-1659 committed a 24 MB GIF twice.
 //   - any `.md`: the record a later round or person reads (TICKET, AGREEMENT, ASSESSMENT, EARLIER,
 //     BLOCKED, GROUNDING, proof/CALL-STACK-AS-BUILT.md…), and the ones wf re-reads (AGREEMENT-REVIEW.md
 //     holds T1's sha). REVIEW.md and CHECKPOINT-REVIEW.md are .md too; core keeps them out (deliver.ts).
 //   - FROZEN.txt and SEALS.txt: the seals the README says are committed.
-//   - repro/ sources: the reproduction a later round re-runs (prompts/agree.md sends it there): code,
-//     config, and the .json/.csv/.sql inputs a repro may read. Not its .txt/.log output or captures.
-//     A `repro/` at any depth: a batch round keeps one per ticket folder (fix-jx-1296/JX-1296/), and an
-//     assessor its own (fix-jx-1732/assess2/repro/locale.spec.ts).
+//   - code, at any depth: the scripts a round runs. `wf show` runs `node <folder>/scenario.mjs
+//     reset|prepare` for the T2 walk, and one round's scenario calls other rounds' scenario.mjs; on dev
+//     51 round folders keep a top-level scenario.mjs, 12 a capture.mjs, and 64 AGREEMENT.md files name a
+//     setup script (#269 review, 2026-12-06).
+//   - repro/ data and config: the .json/.csv/.sql inputs a repro may read and its .yml/.yaml config.
+//     Only under a `repro/` folder (at any depth: a batch round keeps one per ticket folder,
+//     fix-jx-1296/JX-1296/, an assessor its own, fix-jx-1732/assess2/repro/): elsewhere such files are
+//     captured output (users-before.json, requests-b2b-base.json). Not .txt/.log output or captures.
 // Never under a login (`auth/`, `.auth/`: Playwright storage state), node_modules, or Playwright's
 // own output folders, whatever the extension: repro/.auth/buyer.json is a live session, not a source.
 const ROUND_SEALS = new Set(['FROZEN.txt', 'SEALS.txt']);
-const REPRO_SOURCE = /\.(ts|tsx|mts|cts|js|mjs|cjs|py|sh|ps1|yml|yaml|json|csv|sql)$/i;
+const ROUND_CODE = /\.(ts|tsx|mts|cts|js|mjs|cjs|py|sh|ps1)$/i;
+const REPRO_DATA = /\.(json|csv|sql|yml|yaml)$/i;
 const NEVER_RECORD = new Set(['auth', '.auth', 'node_modules', 'test-results', 'playwright-report', '.playwright-cli', '.work']);
 export function roundRecordFile(file: string): boolean {
 	const parts = file.replace(/\\/g, '/').split('/').filter(Boolean);
@@ -68,7 +73,8 @@ export function roundRecordFile(file: string): boolean {
 	const name = parts.at(-1)!;
 	if (/\.md$/i.test(name)) return true;
 	if (parts.length === 1 && ROUND_SEALS.has(name)) return true;
-	return parts.slice(0, -1).includes('repro') && REPRO_SOURCE.test(name) && !name.startsWith('.');
+	if (name.startsWith('.')) return false;
+	return ROUND_CODE.test(name) || (parts.slice(0, -1).includes('repro') && REPRO_DATA.test(name));
 }
 // The project's contract paths (wf classify: a change under one is class B), in the round's worktree.
 export const contractPaths: string = 'docs/agents/contract-paths.txt';

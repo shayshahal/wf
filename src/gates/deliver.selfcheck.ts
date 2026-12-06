@@ -112,7 +112,11 @@ check('non-UI PRs need no image section', !body.includes('## UI evidence'));
 	check('the round-folder commit takes the record only', record.join() === 'bug-reports/r/TICKET.md,bug-reports/r/ASSESSMENT.md,bug-reports/r/repro/x.spec.ts,bug-reports/r/EARLIER.md', record.join());
 	check('a branch committing no evidence is not refused', committedEvidenceRefusal(['bug-reports/r/TICKET.md', 'src/a.ts'], 'bug-reports/r', 'abc') === null);
 	const refused = committedEvidenceRefusal(['bug-reports/r/TICKET.md', ...Array.from({ length: 7 }, (_, i) => `bug-reports/r/proof/${i}.txt`)], 'bug-reports/r', 'abc');
-	check('committed evidence is refused, naming five files, the count, and how to take them out', !!refused && refused.includes('7 file(s) of raw evidence') && refused.includes('bug-reports/r/proof/4.txt and 2 more') && !refused.includes('proof/5.txt') && refused.includes('git rebase -i abc') && refused.includes('nothing was published'), String(refused));
+	check('committed evidence is refused before a first publication, naming five files, the count, and how to take them out', !!refused && refused.refuse && refused.text.includes('7 file(s) of raw evidence') && refused.text.includes('bug-reports/r/proof/4.txt and 2 more') && !refused.text.includes('proof/5.txt') && refused.text.includes('git rebase -i abc') && refused.text.includes('fresh `wf review` and T2') && refused.text.includes('nothing was published'), JSON.stringify(refused));
+	// #269 review: every round published before 2026-12-06 carries evidence its deliver committed; its open
+	// PR goes on with a note, so a retry or repair is not stranded.
+	const published = committedEvidenceRefusal(['bug-reports/r/proof/0.txt'], 'bug-reports/r', 'abc', true);
+	check('an open PR that already carries evidence gets a note, not a refusal', !!published && !published.refuse && published.text.startsWith('note: ') && published.text.includes('goes on as it is'), JSON.stringify(published));
 }
 {
 	// gh takes at most 50 --attach per command (JX-1266: 60 images). The images past the first 50 go

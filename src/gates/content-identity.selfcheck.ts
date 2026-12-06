@@ -177,8 +177,9 @@ const repoOf = () => {
 // The round's raw evidence on a real repo (2026-12-06): a capture retaken after T2 moves no identity,
 // committed or not; a record or repro-source change still does. The approved worktree identity is what
 // deliver's record-only commit makes HEAD, with the evidence still on disk and uncommitted. 600 evidence
-// files with long names are committed by hand to pass the drop through stdin, not argv: on Windows a
-// command line stops at 32K characters.
+// files with long names pass the drop through stdin, not argv: on Windows a command line stops at 32K
+// characters. Evidence HEAD commits stays bound (#269 review): committing it moves the identity, and a
+// changed committed file leaves both sides, so worktree and HEAD still agree.
 {
 	const { repo, git } = repoOf();
 	const note = trackerNotePath(folder);
@@ -197,16 +198,52 @@ const repoOf = () => {
 	const long = 'a-capture-with-a-long-descriptive-name-from-a-real-round-of-work';
 	mkdirSync(join(repo, folder, 'proof/runs'), { recursive: true });
 	for (let i = 0; i < 600; i++) writeFileSync(join(repo, folder, `proof/runs/${long}-${i}.txt`), `${i}\n`);
+	let many: string | null = null;
+	try { many = worktreeContentSha(repo, folder, note, 'approval'); } catch (e) { many = `threw: ${(e as Error).message.split('\n')[0]}`; }
+	check('600 uncommitted evidence files are dropped from the worktree identity (stdin, not argv)', many === delivered.worktree, String(many));
 	git('add', '-f', '--', `${folder}/proof`);
 	git('commit', '-q', '-m', 'evidence committed by hand');
-	let many: string | null = null;
-	try { many = headContentSha(repo, folder, note, 'approval'); } catch (e) { many = `threw: ${(e as Error).message.split('\n')[0]}`; }
-	check('600 committed evidence files are dropped from the HEAD identity (stdin, not argv)', many === delivered.head, String(many));
+	const committedNow = approvalIdentity(repo, folder, note);
+	check('committed evidence is bound: committing it moves the identity, worktree and HEAD alike', committedNow.worktree !== delivered.worktree && committedNow.head === committedNow.worktree, JSON.stringify(committedNow));
+	writeFileSync(join(repo, folder, `proof/runs/${long}-7.txt`), 'retaken\n');
+	const changedCommitted = approvalIdentity(repo, folder, note);
+	check('a changed committed evidence file leaves worktree and HEAD alike, so a record-only commit keeps them equal', changedCommitted.worktree === changedCommitted.head && changedCommitted.worktree !== committedNow.worktree, JSON.stringify(changedCommitted));
+	writeFileSync(join(repo, folder, `proof/runs/${long}-7.txt`), '7\n');
 	writeFileSync(join(repo, folder, 'PLAN.md'), 'plan changed\n');
 	check('a record change still moves the identity', approvalIdentity(repo, folder, note).worktree !== delivered.worktree);
 	writeFileSync(join(repo, folder, 'PLAN.md'), 'plan\n');
 	writeFileSync(join(repo, folder, 'repro/fixture.json'), '{}\n');
 	check('a new repro source still moves the identity', approvalIdentity(repo, folder, note).worktree !== delivered.worktree);
+	rmSync(repo, { recursive: true, force: true });
+}
+
+// An approval recorded under the identity before #269 (every round-folder file but REVIEW.md bound) on a
+// round whose folder carries evidence committed earlier — the base's, or an older deliver's — stays
+// current after the switch: committed, unchanged evidence is still bound. On 2026-12-06 all 10 rounds at
+// step pr were such rounds; leaving all evidence out made 6 of their 7 current approvals stale.
+{
+	const { repo, git } = repoOf();
+	const note = trackerNotePath(folder);
+	mkdirSync(join(repo, folder, 'proof'), { recursive: true });
+	writeFileSync(join(repo, folder, 'proof/run.log'), 'inherited run\n');
+	writeFileSync(join(repo, folder, 'proof/after-1.gif'), 'gif\n');
+	git('add', '--', folder, `:(exclude)${folder}/REVIEW.md`);
+	git('commit', '-q', '-m', 'round folder, evidence and all (the deliver before #269)');
+	writeFileSync(join(repo, 'src.ts'), 'fixed\n');
+	git('add', 'src.ts');
+	git('commit', '-q', '-m', 'fix');
+	// The identity as it was before #269, built here by hand: every file but REVIEW.md, in a throwaway index.
+	const before = (tree: 'worktree' | 'head') => {
+		const index = join(mkdtempSync(join(tmpdir(), 'wf-legacy-')), 'index');
+		const env = { ...process.env, GIT_INDEX_FILE: index };
+		if (tree === 'head') execFileSync('git', ['-C', repo, 'read-tree', 'HEAD'], { env }); else execFileSync('git', ['-C', repo, 'add', '-A', '--', '.'], { env });
+		execFileSync('git', ['-C', repo, 'rm', '-q', '--cached', '--ignore-unmatch', '--', `${folder}/REVIEW.md`], { env });
+		return `tree:${execFileSync('git', ['-C', repo, 'write-tree'], { env, encoding: 'utf8' }).trim()}`;
+	};
+	const review = `content-sha: ${before('worktree')}\nhead-sha: ${before('head')}\n\nverdict: approved\n`;
+	check('an approval recorded before #269, with committed evidence in the folder, stays current', approvalContentGap(review, approvalIdentity(repo, folder, note)) === null, String(approvalContentGap(review, approvalIdentity(repo, folder, note))));
+	writeFileSync(join(repo, folder, 'proof/retaken.png.txt'), 'new capture\n');
+	check('…and a capture added after it does not make it stale', approvalContentGap(review, approvalIdentity(repo, folder, note)) === null);
 	rmSync(repo, { recursive: true, force: true });
 }
 

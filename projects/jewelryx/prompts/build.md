@@ -51,10 +51,11 @@ commands during build and assessment, including reset after verification. Comman
 worktree root without a shell; use `uv` argv for Python if needed. Only record operations authorized
 for this round; a recipe does not grant broader database or external-service authority.
 For nonvisual work, write `none — <reason>`. Keep useful named before/after captures under `{{folder}}/proof/`.
-`wf deliver` commits only the round's record: its `.md` files, `FROZEN.txt`/`SEALS.txt` and the
-`repro/` sources (code, config, `.json`/`.csv`/`.sql` inputs). Run output, logs, captures and downloads
-stay uncommitted, and `wf reap` keeps a copy. Never commit them yourself: deliver refuses a branch
-that does. State in the `.md` files what the raw output showed.
+`wf deliver` commits only the round's record: its `.md` files, `FROZEN.txt`/`SEALS.txt`, its scripts
+(`scenario.mjs` and other code, anywhere in the folder) and `repro/` data (`.json`/`.csv`/`.sql`/`.yml`).
+Run output, logs, captures and downloads stay uncommitted, and `wf reap` keeps a copy. Never commit
+them yourself: deliver refuses a branch that does, and taking them out after T2 needs a fresh T2.
+State in the `.md` files what the raw output showed.
 
 Product branches (`fix/*`, `feat/*`) cannot edit `verification/` or `JewelryX-Tools/`.
 If verification needs a protected-asset change, record the exact path, needed change and rerun
