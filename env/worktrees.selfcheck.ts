@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { teardown } from '../src/project.ts';
 import { plug } from '../src/seams.ts';
 import { pieces } from './projects/jewelryx/index.ts';
-import { createWorktree, removalPlan } from './worktrees.ts';
-import { createWorktree as allocateWorktree, listWorktrees, slugForBranch } from '../src/worktrees/worktree.ts';
+import { createWorktree, removalPlan, worktreesHome } from './worktrees.ts';
+import { createWorktree as allocateWorktree, listWorktrees, slugForBranch, worktreesHome as placement, worktreesHomeExclude } from '../src/worktrees/worktree.ts';
 import { seams } from '../src/seams.ts';
 import { hostOwnedPlanGap } from '../src/worktrees/reap.ts';
 
@@ -17,6 +17,12 @@ const check = (name: string, cond: unknown, detail = '') =>
   (console.log(cond ? `  ok   ${name}` : `  FAIL ${name}${detail ? ` — ${detail}` : ''}`) as unknown) || (cond || failures++);
 
 plug({ project: pieces });
+// Shay's one folder per repository (2026-12-06): ~/work/wt/<name of the main checkout, or of the folder
+// holding the bare repository>, outside it, so nothing in the clone needs excluding.
+check('worktrees go in <home>/work/wt/<repository name>', worktreesHome('C:\\Users\\Shay\\work\\jeweleryx\\', 'C:\\Users\\Shay') === 'C:/Users/Shay/work/wt/jeweleryx');
+const bareLayout = [{ path: 'C:/Users/Shay/work/jeweleryx/.bare', bare: true }, { path: 'C:/Users/Shay/work/wt/jeweleryx/dev', bare: false }];
+check('a bare layout is named by the folder holding .bare', placement(bareLayout, (r) => worktreesHome(r, 'C:/Users/Shay')) === 'C:/Users/Shay/work/wt/jeweleryx');
+check('a main checkout is named by its own folder, and its worktrees folder is not excluded from it', placement([{ path: 'C:/src/wf', bare: false }], (r) => worktreesHome(r, 'C:/Users/Shay')) === 'C:/Users/Shay/work/wt/wf' && worktreesHomeExclude([{ path: 'C:/src/wf', bare: false }], (r) => worktreesHome(r, 'C:/Users/Shay')) === null);
 const plan = removalPlan({ branch: 'fix/bjew-1', path: 'C:\\wt\\fix-bjew-1', slug: 'fix-bjew-1', pid: 4242 }, 'win32');
 const labels = plan.map((step) => step.label);
 const down = teardown({ slug: 'fix-bjew-1', worktree: 'C:\\wt\\fix-bjew-1' });
@@ -127,6 +133,15 @@ printf hook-ran > "$PWD/neutral-git-hook-marker"
     check('failed pre-start reports failure and preserves the newly allocated worktree', hookFailure.includes('pre-start hooks failed') && records().length === 3 && listWorktrees().some((tree) => tree.branch === 'round/hook-failure'), hookFailure);
     check('saved global config is byte-identical and no other-tool directory is created', readFileSync(config, 'utf8') === saved && !existsSync(join(root, 'other-tool')) && !existsSync(join(root, 'environment-other-tool')));
     delete process.env.WF_WT_TEST_HOOK_FAIL;
+    // Through the env's placement: a folder outside the repository that does not exist yet.
+    const originalHome = seams.worktreesHome;
+    const home = join(root, 'home');
+    plug({ worktreesHome: (repository) => worktreesHome(repository, home) });
+    try {
+      const outside = await allocateWorktree({ branch: 'round/outside', base: 'main', log: join(root, 'outside.log') });
+      const expected = join(home, 'work', 'wt', repo.split(/[\\/]/).at(-1) ?? '', 'round-outside');
+      check('real wt allocates in the env\'s folder outside the repository, creating it', canonical(outside.path) === canonical(expected) && listWorktrees().some((t) => t.branch === 'round/outside') && !git('status', '--porcelain').includes('work/'), outside.path);
+    } finally { plug({ worktreesHome: originalHome }); }
     const roundWithGitHooks = createWorktree({ branch: 'round/git-hooks', base: 'main', repository: repo, log: join(root, 'round-git-hooks.log'), path: join(repo, '.claude', 'worktrees', 'round-git-hooks') });
     check('round wt retains ordinary repository Git hooks', existsSync(join(roundWithGitHooks.path, 'neutral-git-hook-marker')));
 

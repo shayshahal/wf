@@ -1,12 +1,24 @@
 // env/worktrees.ts — Shay's worktrees: worktrunk creates them (with wf's hooks, env/hook.ts) and
 // removes them. Plugged into the kit's createWorktree and removalPlan seams by env/wf.mjs.
-import { closeSync, existsSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { homedir } from 'node:os';
+import { basename, dirname } from 'node:path';
 import { withGitHooksDisabled } from '../src/worktrees/git-hooks.ts';
 import { teardown } from '../src/project.ts';
 import { releaseCheckoutSteps } from '../src/worktrees/git-worktree.ts';
-import { excludeFromGit, excludeWfFolder, resolveWorktree, listWorktrees } from '../src/worktrees/worktree.ts';
+import { excludeWfFolder, excludeWorktreesHome, resolveWorktree, listWorktrees } from '../src/worktrees/worktree.ts';
 import type { RemovalStep, Seams, Worktree } from '../src/seams.ts';
+
+// Pure: Shay's folder for a repository's worktrees, ~/work/wt/<repository name>, the same for rounds
+// made in Rex pi and in T3 (Shay, 2026-12-06, Inbox thread "Worktrees without herdr": no more herdr,
+// one folder instead of <repo>/.claude/worktrees). `repository` is the main checkout or the folder
+// holding a bare repository (C:/Users/Shay/work/jeweleryx/.bare → jeweleryx). Plugged into
+// seams.worktreesHome by env/wf.ts.
+/** Every worktree of a repository in one folder outside it: <home>/work/wt/<repository name>. */
+export function worktreesHome(repository: string, home: string = homedir()): string {
+	return `${home.replace(/\\/g, '/').replace(/\/+$/, '')}/work/wt/${basename(repository.replace(/\\/g, '/').replace(/\/+$/, ''))}`;
+}
 
 // Created with no hooks, then only wf's (`wt hook <type> user:`) run inside it. worktrunk reads the
 // project's hooks from the folder the command runs in, and 20 older checkouts still carry the
@@ -28,6 +40,9 @@ export function createWorktree({ branch, base, log, path, repository, setup: set
 		// uses JSON's escapes; slash normalization avoids Windows backslashes being escapes.
 		const destination = JSON.stringify(path.replace(/\\/g, '/')).replace(/\x7f/g, '\\u007f');
 		const create = (env?: NodeJS.ProcessEnv) => step('wt switch --create', ['switch', '--create', branch, '--base', base, '--yes', '--no-cd', '--no-hooks', '--config-set', `worktree-path=${destination}`], repository, env);
+		// The folder ~/work/wt/<repository> (worktreesHome) does not exist before the repository's first
+		// round; git makes a destination's parents, but wt's own checks run first.
+		mkdirSync(dirname(path), { recursive: true });
 		// --no-hooks suppresses Worktrunk hooks, not Git's post-checkout/reference hooks.
 		if (setupMode === 'none') withGitHooksDisabled(create);
 		else create();
@@ -40,8 +55,10 @@ export function createWorktree({ branch, base, log, path, repository, setup: set
 		// Neutral callers perform explicit adapter setup in-process, never the ambient project hooks.
 		if (setupMode === 'none') return tree;
 		excludeWfFolder(tree.path);
-		// Shared placement is inside the clone now, even when its base ignores no .claude directory.
-		excludeFromGit(tree.path, '/.claude/worktrees/');
+		// Hides the worktrees folder only where it is inside the clone (the kit's .claude/worktrees). Shay's
+		// is outside every repository (worktreesHome below, 2026-12-06), so this adds nothing there; kept so
+		// that dropping the env's placement never leaves the clone listing rounds as untracked files.
+		excludeWorktreesHome(tree.path);
 		// wt hands the hooks its own hash_port; WF_BASE_PORT is the one wf chose (env/hook.ts), which differs when the hashed one was held.
 		step('pre-start hooks', ['hook', 'pre-start', 'user:', '--yes'], tree.path, port === undefined ? undefined : { ...process.env, WF_BASE_PORT: String(port) });
 		return tree;

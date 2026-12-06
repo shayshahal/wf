@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // new.ts — wf new <branch> [--base <ref>] [--class B|C] [--check] [--id <token>]... [--here | --new-worktree]
-// Create the worktree (worktree.ts createWorktree), or with --here adopt the checkout the session
-// host created for this session (adopt.ts), then classify it. --new-worktree cuts a new worktree from
-// a session whose own host checkout --here would adopt, on purpose: a round for another session (the
-// existing-worktree launch), where plain `wf new` is refused (adopt.ts ownCheckoutGap). --class asserts the class at creation (sticky,
+// Create the worktree (worktree.ts createWorktree), or adopt the checkout the session host created for
+// this session (adopt.ts), then classify it. Plain `wf new` adopts that checkout by itself while it is
+// fresh (adopt.ts adoptsOwnCheckout, 2026-12-06); --here asks for the adoption explicitly, and refuses
+// where it cannot. --new-worktree cuts a new worktree from such a session on purpose: a round for
+// another session (the existing-worktree launch). --class asserts the class at creation (sticky,
 // see step.ts). --id <ticket id> refuses to cut the worktree when a
 // round for that id already exists (a round folder or a commit naming it) —
 // BJEW-585 was fixed under a sibling item and the round burned 26 min rediscovering
@@ -23,7 +24,7 @@ import { chooseNewPort } from './port-claim.ts';
 import { createWorktree, excludeFromGit, listWorktrees, mainCheckout, slugForBranch, urlLines } from './worktree.ts';
 import { seams } from '../seams.ts';
 import { writeState, WF_STATE_VERSION } from '../round/state.ts';
-import { adoptCheckout, adoptionGap, checkoutFacts, ownCheckoutGap } from './adopt.ts';
+import { adoptCheckout, adoptionGap, adoptsOwnCheckout, checkoutFacts } from './adopt.ts';
 import type { Adoption, CheckoutFacts } from './adopt.ts';
 import { earlierFolders, ensureClone, fetchRecords, mountRecords, recordsRepo, showEarlier, tracksRounds } from '../round/records.ts';
 
@@ -132,7 +133,7 @@ export function ownEntryHint(exists: (path: string) => boolean = existsSync): st
 export async function runNew(argv: string[]) {
 	const branch = argv[0];
 	// A flag first is not a branch: `wf new --help` went to git as one and printed git branch's usage (TJEW-670).
-	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]... [--here | --new-worktree]'); refuseCaller(); }
+	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]... [--here | --new-worktree]\n  from a session host\'s own fresh checkout, wf new adopts it (as --here); --new-worktree cuts a separate worktree instead'); refuseCaller(); }
 	if (argv.includes('--here') && argv.includes('--new-worktree')) { console.error('wf new: --here adopts this checkout and --new-worktree cuts another; choose one'); refuseCaller(); }
 	// wt defaults --base to the repo's default branch; rounds branch off the project's base branch.
 	const bi = argv.indexOf('--base');
@@ -147,11 +148,18 @@ export async function runNew(argv: string[]) {
 		refuseCaller();
 	}
 	const ids = argv.flatMap((a, i) => (a === '--id' && argv[i + 1] ? [argv[i + 1]] : []));
-	// The session's bound workspace decides whether this checkout is adopted (--here) or a new one is
-	// cut, before anything is fetched or created (adopt.ts). A terminal has no binding: unchanged.
+	// The session's bound workspace decides whether this checkout is adopted or a new one is cut, before
+	// anything is fetched or created (adopt.ts). A terminal has no binding: unchanged.
 	const binding = (await seams.sessionWorkspace?.()) ?? null;
 	let adoption: Extract<Adoption, { kind: 'adopt' }> | null = null;
-	if (argv.includes('--here')) {
+	let here = argv.includes('--here');
+	if (!here && binding?.kind === 'bound' && binding.attached === true && !argv.includes('--new-worktree')) {
+		let facts: CheckoutFacts | null = null;
+		try { facts = checkoutFacts(process.cwd(), base); } catch { /* not in a git tree: creation reports its own error */ }
+		here = adoptsOwnCheckout(binding, facts, branch);
+		if (here) console.log(`wf new: adopting this checkout, as with --here: it is this session's own host checkout, with no round and no work of its own (--new-worktree cuts a separate worktree instead)`);
+	}
+	if (here) {
 		let judged: Adoption;
 		try { judged = adoptionGap({ binding, facts: checkoutFacts(process.cwd(), base), branch }); } catch (e) {
 			judged = { kind: 'refused', why: `cannot read this checkout (${(e as Error).message.split('\n')[0]})` };
@@ -159,11 +167,6 @@ export async function runNew(argv: string[]) {
 		if (judged.kind === 'refused') { console.error(`wf new --here: nothing changed — ${judged.why}`); process.exit(1); }
 		adoption = judged;
 		if (judged.resume) console.log(`wf new --here: resuming the adoption of this checkout as ${branch} (an earlier run stopped before the round folder)`);
-	} else if (binding?.kind === 'bound' && binding.attached === true && !argv.includes('--new-worktree')) {
-		let facts: CheckoutFacts | null = null;
-		try { facts = checkoutFacts(process.cwd(), base); } catch { /* not in a git tree: creation reports its own error */ }
-		const own = ownCheckoutGap(binding, facts, branch);
-		if (own) { console.error(`wf new: nothing created — ${own}`); process.exit(1); }
 	}
 	// What a round copies its secrets from is a machine fact, so it is asked before anything is fetched or
 	// cut. 2026-10-25: the bare kit entry ran in a repository with no main checkout (a bare layout) and
@@ -265,7 +268,7 @@ export async function runNew(argv: string[]) {
 	for (const line of notes) console.log(line);
 	console.log(`Worktree: ${path}`);
 	if (adoption) {
-		console.log(`Workspace owner: the session host (adopted with --here). This session is already bound here: run wf next from this checkout. Reap releases the stack and the project's resources and leaves this checkout and branch ${branch} to the host.`);
+		console.log(`Workspace owner: the session host (adopted, as with --here). This session is already bound here: run wf next from this checkout. Reap releases the stack and the project's resources and leaves this checkout and branch ${branch} to the host.`);
 		return;
 	}
 	console.log('Workspace owner: wf — bind the session to this existing checkout; resume here, and reap from a surviving session after leaving it.');

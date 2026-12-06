@@ -76,8 +76,8 @@ try {
 	}
 
 	// 2026-11-28: the refusal names the route a session that cannot rebind can still take.
-	assert.match(cli(repo, ['next'], bound(other, 'round/two')).stderr, /for a round not started yet, a subagent .*wf new <branch> --here/);
-	assert.match(cli(repo, ['next'], { kind: 'bound', path: root, branch: 'chore/t3-made', attached: true }).stderr, /this session has its own host checkout .*run wf new <branch> --here/);
+	assert.match(cli(repo, ['next'], bound(other, 'round/two')).stderr, /for a round not started yet, a subagent .*wf new <branch>, which adopts that checkout \(as --here\)/);
+	assert.match(cli(repo, ['next'], { kind: 'bound', path: root, branch: 'chore/t3-made', attached: true }).stderr, /this session has its own host checkout .*run wf new <branch> --class .*it adopts this checkout \(as --here\)/);
 	// A session whose own checkout is already a round belongs to that round; --here would refuse it (PR #260 review).
 	const inRound = cli(repo, ['next'], { kind: 'bound', path: other, branch: 'round/two', attached: true }).stderr;
 	assert.match(inRound, /this session belongs to the round at .*continue that round there/);

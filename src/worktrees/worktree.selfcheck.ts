@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createWorktree, excludeWfFolder, listWorktrees, mainCheckout, parseWorktreeList, resolveWorktree, slugForBranch, urlLines, worktreesHome } from './worktree.ts';
+import { createWorktree, excludeWfFolder, listWorktrees, mainCheckout, parseWorktreeList, resolveWorktree, slugForBranch, urlLines, worktreesHome, worktreesHomeExclude } from './worktree.ts';
 import { addWorktree } from './git-worktree.ts';
 import { plug, seams } from '../seams.ts';
 import { worktreeContentSha } from '../gates/content-identity.ts';
@@ -35,6 +35,8 @@ check('a clone: the main checkout is the first worktree, whatever it has checked
 check('a bare repository has no main checkout', mainCheckout(bareRepo) === null);
 check('the kit\'s worktrees go in <repo>/.claude/worktrees', worktreesHome(clone) === 'C:/work/jx/.claude/worktrees' && worktreesHome([{ path: 'C:\\work\\jx\\', bare: false }]) === 'C:/work/jx/.claude/worktrees');
 check('beside a bare repository, in the folder holding it', worktreesHome(bareRepo) === 'C:/work/jx/.claude/worktrees');
+check('a machine\'s placement gets the repository folder (the main checkout, or the folder holding .bare)', worktreesHome(clone, (r) => `D:/trees/${r.split('/').at(-1)}`) === 'D:/trees/jx' && worktreesHome(bareRepo, (r) => `${r}-trees\\`) === 'C:/work/jx-trees');
+check('the kit\'s folder inside the clone is excluded from it; a bare layout or a folder outside needs nothing', worktreesHomeExclude(clone, null) === '/.claude/worktrees/' && worktreesHomeExclude(bareRepo, null) === null && worktreesHomeExclude(clone, () => 'D:/trees/jx') === null && worktreesHomeExclude(clone, () => 'C:/work/jx-other') === null && worktreesHomeExclude(clone, (r) => `${r}/trees`) === '/trees/');
 check('url lines: one `<app>: <url>` per app, aligned', urlLines({ b2b: 'http://a', admin: 'http://b' }) === 'b2b:   http://a\nadmin: http://b', urlLines({ b2b: 'http://a', admin: 'http://b' }));
 
 // JX-1239 and JX-1350 share the Git exclude file. One worker toggling the shared rule must
