@@ -111,12 +111,12 @@ assert.doesNotMatch(noOpen, /sends it to their Inbox/, 'under WF_NO_OPEN=1 wf ag
 assert.match(noOpen, /WF_NO_OPEN=1 keeps it out of the Inbox: show T1 to the person in the chat.*--verdict/);
 const gap = (question: Question, sha = SHA) => t1VerdictGap({ questions: [question] }, sha, 'fix/r');
 assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u' } })) ?? '', /have not answered/, 'a sent T1 waiting: refused');
-assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u', reply: reply(['Approve']) } })) ?? '', /already carries their verdict/);
+assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u', reply: reply(['Approve']) } })) ?? '', /carries their verdict \(approved\) and is not recorded/);
 assert.equal(gap(q({ inbox: { ref: 'msg_1', url: 'u', reply: reply(null) } })), null, 'a reply that picked neither: allowed');
 assert.equal(gap(q()), null, 'never sent: allowed');
 assert.equal(gap(q({ inbox_send: { at: 't', outcome: 'not-sent' } })), null, 'the send failed: allowed');
-assert.match(gap(q({ inbox_send: { at: 't', outcome: 'unknown' } })) ?? '', /may be in the Inbox.*Retry it with wf agree fix\/r/);
-assert.equal(gap(q({ inbox: { ref: 'msg_1', url: 'u' } }), SHA2), null, 'a T1 for other material does not hold a verdict on this one');
+assert.match(gap(q({ inbox_send: { at: 't', outcome: 'unknown' } })) ?? '', /may be in the Inbox.*Retry it unchanged with wf inbox/);
+assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u' } }), SHA2) ?? '', /sent for agreement-sha aaaaaaaaaaaa, still waits/, 'a waiting card for other material holds the verdict too (#review F2)');
 const kept = closeOpenT1({ questions: [q({ n: 1, inbox: { ref: 'msg_1', url: 'u' } }), q({ n: 2, source: t1Source(SHA2), inbox: { ref: 'msg_2', url: 'u' } })] }, SHA, 'approved', 'now', ['msg_1']);
 assert.deepEqual([kept.questions?.map((x) => x.n), kept.withdrawn?.map((x) => x.n)], [[1], [2]], 'a card that could not be closed keeps its question open');
 const twoSent: State = { questions: [q({ n: 1, inbox: { ref: 'msg_1', url: 'u' } }), q({ n: 2, source: t1Source(SHA2), inbox: { ref: 'msg_2', url: 'u' } })] };

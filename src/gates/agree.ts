@@ -22,7 +22,7 @@ import { runStep } from '../round/step.ts';
 import { addQuestion } from '../round/ask.ts';
 import { askEnvelope, inboxFailureLine, refreshT1, sendInDoubt, sendNote, syncAndShow, syncInbox, t1FailureLine } from '../round/inbox.ts';
 import type { QuestionInbox } from '../seams.ts';
-import { closeT1, isT1, short, t1Body, t1QuestionText, t1ShaOf, t1Source, t1State, t1Thread } from './agree-inbox.ts';
+import { closeT1, isT1, short, t1Body, t1QuestionText, t1ShaOf, t1Source, t1State, t1Thread, t1Verdict } from './agree-inbox.ts';
 
 // The agreed material as one markdown section for the page: Observed + Agreed for a consequential
 // round, Intent for an ordinary one.
@@ -93,6 +93,18 @@ export async function runAgree(argv: string[]): Promise<void> {
 		if (!existsSync(file) || agreementApprovalBinding(readFileSync(file, 'utf8')).agreementSha !== sha) {
 			console.error(`wf agree: no prepared review for this material — run wf agree ${round}, then show it to the person`);
 			process.exit(2);
+		}
+		// The person may have answered a T1 card since it was last read: their pick is recorded first, and a
+		// verdict written here never lands over it (#review F1: Changes requested on sha A, then the material
+		// edited to B and `--verdict approved --sha B`, and their words never reached AGREEMENT-REVIEW.md).
+		if (seams.inbox) {
+			const read = await refreshT1(worktree, seams.inbox);
+			for (const error of read.errors) console.error(error);
+			for (const folded of read.folded) console.log(folded.line);
+			if (read.folded.length) {
+				console.error(`wf agree: the person's reply to T1 was just recorded (above): read it in ${file}, then follow wf next. Nothing else was recorded`);
+				process.exit(2);
+			}
 		}
 		// As T2 (review.ts --done): a T1 in the Inbox gets its verdict from the person's reply there.
 		const t1Gap = t1VerdictGap(readState(worktree) ?? {}, sha, round);
@@ -260,20 +272,31 @@ async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string
 }
 
 /**
- * Pure: why `wf agree --verdict` cannot record T1 for `sha`, or null. A T1 sent to the Inbox for this
- * material gets its verdict from the person's reply there, as T2's inbox review does (review.ts --done):
- * while it waits, or when the reply already carries a pick, a verdict written here would be the agent's,
- * not the person's. Allowed once no answer is coming there: the send failed (or never ran), or the reply
- * picked neither choice. A send in doubt may be in the Inbox: retried first.
+ * Pure: why `wf agree --verdict` cannot record T1 for `sha`, or null. A T1 sent to the Inbox gets its
+ * verdict from the person's reply there, as T2's inbox review does (review.ts --done): while any sent T1
+ * card waits, whatever material it was sent for, or while a reply carries a pick not recorded, a verdict
+ * written here would be the agent's, not the person's (#review F2: editing one word and WF_NO_OPEN=1
+ * got past a check of the current sha only). Allowed once no answer is coming: T1 was not sent (the send
+ * failed), or the reply picked neither choice. A send in doubt may be in the Inbox: retried first.
  */
 export function t1VerdictGap(state: State, sha: string, round: string): string | null {
 	for (const q of (state.questions ?? []).filter(isT1)) {
-		if (t1ShaOf(q) !== sha) continue;
-		const kind = t1State(q, sha).kind;
-		if (kind === 'waiting') return `T1 (q${q.n}) is in the person's Inbox (${q.inbox!.url}) and they have not answered: the verdict comes from their reply there, recorded by wf next or wf inbox. --verdict records a ruling given elsewhere only once no answer is coming there (T1 was not sent, or the reply picked neither choice)`;
-		if (kind === 'record') return `the person's reply to T1 (q${q.n}) already carries their verdict: wf inbox records it`;
-		const doubt = kind === 'unsent' ? sendInDoubt(q) : null;
-		if (doubt) return `${doubt}. Retry it with wf agree ${round} until wf says it was sent or not; a verdict given elsewhere is recorded only then`;
+		const sent = t1ShaOf(q);
+		const forThis = sent === sha;
+		const reply = q.inbox?.reply;
+		const pick = t1Verdict(reply);
+		if (q.inbox && !reply) {
+			return forThis
+				? `T1 (q${q.n}) is in the person's Inbox (${q.inbox.url}) and they have not answered: the verdict comes from their reply there, recorded by wf next or wf inbox. --verdict records a ruling given elsewhere only once no answer is coming there (T1 was not sent, or the reply picked neither choice)`
+				: `T1 (q${q.n}), sent for agreement-sha ${short(sent)}, still waits in the person's Inbox (${q.inbox.url}). Let them answer it, or send the current material with wf agree ${round} (WF_NO_OPEN unset), which closes that card`;
+		}
+		if (pick) {
+			return t1State(q, sha).kind === 'record'
+				? `the person's reply to T1 (q${q.n}) carries their verdict (${pick}) and is not recorded yet: wf inbox records it`
+				: `the person's reply to T1 (q${q.n}) approves the material sent for agreement-sha ${short(sent)}, not this one: send the current material with wf agree ${round} (WF_NO_OPEN unset)`;
+		}
+		const doubt = !q.inbox ? sendInDoubt(q) : null;
+		if (doubt) return `${doubt}. Retry it unchanged with wf inbox (or wf agree ${round} with WF_NO_OPEN unset) until wf says it was sent or not; a verdict given elsewhere is recorded only then`;
 	}
 	return null;
 }

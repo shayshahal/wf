@@ -13,7 +13,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { currentBranch } from '../git-head.ts';
 import { agreementSha, AGREEMENT_REVIEW_FILE } from '../round/agreement.ts';
-import { readState, roundFile, writeState } from '../round/state.ts';
+import { readState, roundFile, sendInDoubt, writeState } from '../round/state.ts';
 import type { Question, QuestionReply, State } from '../round/state.ts';
 import { appendDatedSection, devUrlsFor, renderHeader } from './review-format.ts';
 
@@ -124,10 +124,16 @@ export function t1WaitLine(q: Question, currentSha: string | null, wf: string, b
 	const state = t1State(q, currentSha);
 	const record = `\`${wf} agree ${branch} --verdict <approved|changes-requested|dismissed> --sha ${currentSha ?? '<agreement-sha>'} --note "<their words>"\``;
 	switch (state.kind) {
-		case 'unsent':
+		case 'unsent': {
+			// A send that ended without an answer may be in the Inbox: only a retry under its key settles it, and
+			// --verdict waits for that. `wf inbox` retries it under WF_NO_OPEN=1 too (#review F3: the line sent
+			// the agent to --verdict, which refused it, and back).
+			const doubt = sendInDoubt(q);
+			if (doubt) return `wait user: T1 (q${q.n}): ${doubt} — \`${wf} inbox\` retries it unchanged and says whether it was sent`;
 			return inbox
 				? `wait user: T1 on the agreement is recorded (q${q.n}) but not sent to the person yet — \`${wf} agree ${branch}\` sends it to their Inbox`
 				: `wait user: T1 on the agreement is recorded (q${q.n}) but not sent, and WF_NO_OPEN=1 keeps it out of the Inbox: show T1 to the person in the chat, then record their verdict with ${record}`;
+		}
 		case 'waiting':
 			return `wait user: T1 on the agreement is in the person's Inbox (q${q.n}, agreement-sha ${short(sent)}): ${q.inbox!.url} — their Approve or Changes requested is recorded when \`${wf} next\` or \`${wf} inbox\` reads their reply`;
 		case 'stale':

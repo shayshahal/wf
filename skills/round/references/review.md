@@ -68,9 +68,11 @@ Send it and record the response:
 - Without an Inbox, a configured review UI folds the response. With `WF_NO_OPEN=1` no UI opens:
   show the prepared material in the chat. Then, or after a `dismissed` result, obtain the person's
   actual verdict. Record it with `wf agree <branch> --verdict <approved|changes-requested|dismissed> --sha <agreement-sha> --note "<the person's words>"`. Use the sha from the prepared review. A dismissal is not approval.
-- `--verdict` is refused while a T1 for that material waits in the Inbox, or when the person's
-  reply there already carries their pick: that reply is the verdict. It is accepted when T1 was
-  not sent or the reply picked neither choice; it then closes the T1 card in the Inbox.
+- `--verdict` first reads the Inbox, and records a pick the person sent there. It is refused while
+  any T1 card waits in the Inbox, for this material or an earlier one, or while a reply there carries
+  a pick that is not recorded: the person answers the card, or a plain `wf agree <branch>` sends the
+  current material and closes it. It is accepted when T1 was not sent or the reply picked neither
+  choice; it then closes the T1 card in the Inbox. A send in doubt is settled by `wf inbox` first.
 - Once T1 is approved for the current material, `wf agree <branch>` sends nothing: run `wf next`.
 - Write only the actual ruling of the person. Editing the file is a transport. It does not give an
   agent permission to approve its own work.

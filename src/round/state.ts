@@ -50,6 +50,16 @@ export type Question = {
 	// transport refused it or never reached the Inbox. 'key-used': its key already holds an earlier message.
 	inbox_send?: { at: string; outcome?: 'not-sent' | 'key-used' | 'unknown'; code?: string };
 };
+// Pure: why q's last send may have put its message in the Inbox although wf holds no ref, or null. A send in
+// flight or one whose process died has no outcome yet; 'unknown' and 'key-used' were said by the transport.
+export function sendInDoubt(q: Question): string | null {
+	const send = q.inbox_send;
+	if (q.inbox || !send || send.outcome === 'not-sent') return null;
+	return send.outcome === 'key-used' ? `q${q.n}'s key already holds an earlier message in the Inbox (send at ${send.at}): the person has it`
+		: send.outcome === 'unknown' ? `q${q.n}'s last send (${send.at}) ended without an answer: it may be in the Inbox, and the person may have it`
+		: `q${q.n}'s send at ${send.at} is in flight or its process died: it may be in the Inbox, and the person may have it`;
+}
+
 // .wf/state.json. Every field is optional: each command writes only its own (writeState merges),
 // and a hand-cut worktree has only what `wf step` wrote.
 // `wf_version` is the runtime that wrote the state (2 = the smaller route, #110/#111). A state from

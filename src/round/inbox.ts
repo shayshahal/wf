@@ -20,7 +20,7 @@ import { resolve } from 'node:path';
 import { seams } from '../seams.ts';
 import { refuseCaller } from '../refusal.ts';
 import type { InboxSendOutcome, QuestionInbox } from '../seams.ts';
-import { readState, toplevelOf, writeState } from './state.ts';
+import { readState, sendInDoubt, toplevelOf, writeState } from './state.ts';
 import type { InboxEnvelope, Question, QuestionReply, State } from './state.ts';
 import { foldT1Replies, isT1, t1WaitLine } from '../gates/agree-inbox.ts';
 import type { T1Folded } from '../gates/agree-inbox.ts';
@@ -124,15 +124,8 @@ export function sameAsk(state: State, worktree: string, ask: { to: string; text:
 	return (state.questions ?? []).find((q) => q.to === ask.to && q.text === ask.text && q.inbox_message && content(q.inbox_message) === content(askEnvelope(worktree, q, o))) ?? null;
 }
 
-// Pure: why q's last send may have put its message in the Inbox although wf holds no ref, or null. A send in
-// flight or one whose process died has no outcome yet; 'unknown' and 'key-used' were said by the transport.
-export function sendInDoubt(q: Question): string | null {
-	const send = q.inbox_send;
-	if (q.inbox || !send || send.outcome === 'not-sent') return null;
-	return send.outcome === 'key-used' ? `q${q.n}'s key already holds an earlier message in the Inbox (send at ${send.at}): the person has it`
-		: send.outcome === 'unknown' ? `q${q.n}'s last send (${send.at}) ended without an answer: it may be in the Inbox, and the person may have it`
-		: `q${q.n}'s send at ${send.at} is in flight or its process died: it may be in the Inbox, and the person may have it`;
-}
+// sendInDoubt lives in state.ts (T1's wait line, agree-inbox.ts, needs it without importing this module).
+export { sendInDoubt };
 
 // Pure: the open, never-sent question a corrected ask replaces, or null when the ask is a new question.
 // `n` names it explicitly (`wf ask --q <n>`); without it, the question with the same words to the same
