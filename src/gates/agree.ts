@@ -134,7 +134,8 @@ export async function runAgree(argv: string[]): Promise<void> {
 		console.log(seams.presentation.reviewHandoff({ kind: 'agreement', worktree, document: toAnnotate, pages: [], reviewFile: file }));
 		return;
 	}
-	if (seams.reviewUI?.available()) {
+	// WF_NO_OPEN=1 keeps the external page shut too, as for T2 (review.ts): the person rules in the chat.
+	if (seams.reviewUI?.available() && process.env.WF_NO_OPEN !== '1') {
 		const line = seams.reviewUI.annotate({ worktree, file: toAnnotate, since: new Date().toISOString() });
 		const feedback = line ? foldFeedbackLine(line) : 'verdict: dismissed';
 		appendDatedSection(file, `${header()}${feedback}`);
