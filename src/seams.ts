@@ -64,7 +64,7 @@ export type ReviewInbox = {
 // A failed `post` throws; its error's `sendOutcome` (InboxSendOutcome) says what became of the message.
 // `messageIdGap`: why a `--reply-to` value is not one of this transport's message ids, or null.
 export type QuestionInbox = {
-	post: (o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] }) => Promise<{ ref: string; url: string; notice?: string }>;
+	post: (o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[]; supersedes?: string[] }) => Promise<{ ref: string; url: string; notice?: string }>;
 	read: (o: { worktree: string; ref: string }) => Promise<QuestionReply | null>;
 	messageIdGap?: (id: string) => string | null;
 };

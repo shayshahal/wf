@@ -107,6 +107,21 @@ const preT1 = say(base({ klass: 'B', files: { agreement: NO_UNASKED, assessment:
 check('JX-1367: no Not asked for bullet goes back to agree before T1, not to the person', preT1.startsWith('work agree') && preT1.includes('Not asked for'), preT1);
 check('JX-1367: an agreement approved before the rule is not reopened for the bullet', !say(base({ klass: 'B', step: 'build', files: { agreement: NO_UNASKED, assessment: null, review: null, blocked: null }, t1: { sha: 's1', reviewed: 's1', verdict: 'approved' } })).includes('Not asked for'));
 check('B/C a new agreement sha (material changed): T1 again, not approved', say(base({ klass: 'B', step: 'agree', files: { agreement: AGREEMENT, assessment: null, review: null, blocked: null }, t1: { sha: 's2', reviewed: 's1', verdict: 'approved' } })).startsWith('wait user: T1'));
+// 2026-12-07 (JX-1891, JX-1892): a subagent round sat at T1 that was never sent. With an Inbox, the line
+// says T1 is not sent and that `wf agree` sends it; once sent, it names the T1 question and its link.
+const T1_READY = { klass: 'B' as const, files: { agreement: AGREEMENT, assessment: null, review: null, blocked: null }, t1: { sha: 's1', reviewed: null, verdict: null } };
+check('T1 with an Inbox, not sent: the line says so and that wf agree sends it', say(base({ ...T1_READY, t1Inbox: true })) === 'wait user: T1 on AGREEMENT.md is not sent to the person yet — `node "C:/wf/wf.mjs" agree fix/r` sends it to their Inbox', say(base({ ...T1_READY, t1Inbox: true })));
+const renewedInbox = say(base({ ...T1_READY, step: 'build', t1: { sha: 's2', reviewed: 's1', verdict: 'approved' }, t1Inbox: true }));
+check('T1 renewed mid-build with an Inbox: the why and the not-sent line', renewedInbox === 'wait user: T1 on AGREEMENT.md (the agreed material changed since T1) is not sent to the person yet — `node "C:/wf/wf.mjs" agree fix/r` sends it to their Inbox', renewedInbox);
+const t1q = (patch: Partial<Snapshot['questions'][number]> = {}) => ({ n: 3, to: 'user', text: 'T1: approve the agreed material of the agreement (agreement-sha s1)', source: 'AGREEMENT-REVIEW.md#agreement-sha:s1', asked: '2026-12-07T00:00:00.000Z', ...patch });
+const sentT1 = say(base({ ...T1_READY, step: 'agree', t1Inbox: true, questions: [t1q({ inbox: { ref: 'msg_1', url: 'http://inbox/#thread=msg_1' } })] }));
+check('T1 sent: the wait line names q3, its sha and the Inbox link, and who records the verdict', sentT1 === "wait user: T1 on the agreement is in the person's Inbox (q3, agreement-sha s1): http://inbox/#thread=msg_1 — their Approve or Changes requested is recorded when `node \"C:/wf/wf.mjs\" next` or `node \"C:/wf/wf.mjs\" inbox` reads their reply", sentT1);
+const unsentT1 = say(base({ ...T1_READY, step: 'agree', t1Inbox: true, questions: [t1q({ inbox_message: { key: 'k', subject: 's', body: 'b' } })] }));
+check('T1 recorded but its send failed: wf agree sends it', unsentT1.includes('not sent to the person yet') && unsentT1.includes('agree fix/r` sends it'), unsentT1);
+const staleT1 = say(base({ ...T1_READY, step: 'agree', t1: { sha: 's2', reviewed: null, verdict: null }, t1Inbox: true, questions: [t1q({ inbox: { ref: 'msg_1', url: 'u', reply: { ref: 'msg_2', text: 'ok', sequence: 1, answers: [{ prompt: 'p', selected: ['Approve'] }] } } })] }));
+check('T1 approved after the material changed: stale, not recorded, wf agree sends the current material', staleT1.includes('changed since (now s2)') && staleT1.includes('not recorded') && staleT1.includes('sends the current material'), staleT1);
+const vagueT1 = say(base({ ...T1_READY, step: 'agree', t1Inbox: true, questions: [t1q({ inbox: { ref: 'msg_1', url: 'u', reply: { ref: 'msg_2', text: 'why the sidebar?', sequence: 1 } } })] }));
+check('a T1 reply that picked neither choice: read it, record by hand or ask again', vagueT1.includes('without picking') && vagueT1.includes('--verdict') && vagueT1.includes('--sha s1'), vagueT1);
 
 // ── the assessment
 check('no ASSESSMENT.md: dispatch assess', say(base({ step: 'assess' })).startsWith('work assess') && say(base({ step: 'assess' })).includes('no ASSESSMENT.md'), say(base({ step: 'assess' })));

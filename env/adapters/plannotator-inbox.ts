@@ -14,6 +14,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { InboxReviewVerdict, InboxSendOutcome, QuestionInbox, ReviewInbox } from '../../src/seams.ts';
+import type { QuestionAnswer, QuestionReply } from '../../src/round/state.ts';
 import { isPlannotatorPresent, plannotatorBin } from './plannotator.ts';
 
 /** Why a call failed, as a tag a caller can branch on without matching message text. */
@@ -176,12 +177,13 @@ export function messageIdGap(id: string): string | null {
 }
 
 /** send_message's arguments for one envelope. A reply_to message joins that thread: no thread name beside it. */
-export function sendMessageArgs(o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] }): Json {
+export function sendMessageArgs(o: { worktree: string; key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[]; supersedes?: string[] }): Json {
 	return {
 		body: o.body,
 		subject: o.subject,
 		...(o.reply_to ? { reply_to: o.reply_to } : { thread: o.thread ?? o.key }),
 		...(o.attachments?.length ? { attachments: o.attachments } : {}),
+		...(o.supersedes?.length ? { supersedes: o.supersedes } : {}),
 		idempotency_key: o.key,
 		project_path: o.worktree,
 	};
@@ -313,7 +315,7 @@ function parseSent(content: Json): { ref: string; url: string } {
 	return { ref, url };
 }
 
-type ThreadMessage = { id: string; person: boolean; replyTo: string | null; body: string; note: boolean };
+type ThreadMessage = { id: string; person: boolean; replyTo: string | null; body: string; note: boolean; answers: QuestionAnswer[] };
 
 function parseThreadMessage(value: unknown): ThreadMessage {
 	if (!isRecord(value) || typeof value.id !== 'string' || typeof value.body !== 'string' || !isRecord(value.author) || typeof value.author.kind !== 'string') {
@@ -323,7 +325,22 @@ function parseThreadMessage(value: unknown): ThreadMessage {
 	if (replyTo !== undefined && replyTo !== null && typeof replyTo !== 'string') {
 		throw new InboxError('unexpected-reply', `read_thread answered message ${value.id} with a reply_to that is not an id`);
 	}
-	return { id: value.id, person: value.author.kind === 'person', replyTo: replyTo ?? null, body: value.body, note: isInboxNote(value) };
+	return { id: value.id, person: value.author.kind === 'person', replyTo: replyTo ?? null, body: value.body, note: isInboxNote(value), answers: sentAnswers(value.questions) };
+}
+
+/**
+ * The answers the person sent on a message's question cards: read_thread lists each question of the message
+ * with its `state` and `answer` (`{ selected, note?, other? }`). Only a `sent` answer counts: a `picked` one
+ * is the person's draft, not yet sent. Measured on a throwaway Inbox (0.29.22, 2026-12-07): after the person
+ * picked "Approve" and sent, the asked message read `questions: [{ key, q: 1, state: "sent", answer: {
+ * selected: ["Approve"], note }, kind: "single", prompt }]`, plain and `format: "full"` alike.
+ */
+export function sentAnswers(questions: unknown): QuestionAnswer[] {
+	if (!Array.isArray(questions)) return [];
+	return questions.flatMap((q: unknown) => {
+		if (!isRecord(q) || q.state !== 'sent' || typeof q.prompt !== 'string' || !isRecord(q.answer) || !Array.isArray(q.answer.selected)) return [];
+		return [{ prompt: q.prompt, selected: q.answer.selected.filter((s: unknown): s is string => typeof s === 'string') }];
+	});
 }
 
 /**
@@ -361,18 +378,20 @@ function parseThread(content: Json): ThreadMessage[] {
  * highest sequence it has seen). Notes (isInboxNote: set aside, reopened, a reaction, ...) answer nothing.
  * The text is the raw body.
  */
-function answerTo(messages: ThreadMessage[], ref: string): { ref: string; text: string; sequence: number } | null {
+function answerTo(messages: ThreadMessage[], ref: string): QuestionReply | null {
 	const asked = messages.findIndex((m) => m.id === ref);
 	if (asked < 0) throw new InboxError('unexpected-reply', `read_thread's thread does not contain message ${ref}`);
 	const tree = new Set([ref]);
-	let latest: { ref: string; text: string; sequence: number } | null = null;
+	let latest: QuestionReply | null = null;
 	for (let sequence = asked + 1; sequence < messages.length; sequence++) {
 		const m = messages[sequence]!;
 		if (m.replyTo === null || !tree.has(m.replyTo)) continue;
 		tree.add(m.id);
 		if (m.person && !m.note) latest = { ref: m.id, text: m.body, sequence };
 	}
-	return latest;
+	// The cards' answers are on the asked message, as they stand now; they go with the latest reply.
+	const answers = messages[asked]!.answers;
+	return latest && answers.length ? { ...latest, answers } : latest;
 }
 
 function assertThreadName(key: string) {

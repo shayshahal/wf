@@ -396,7 +396,28 @@ On Shay's entry, `wf inbox` sends open `wf ask` questions addressed to `user` to
 Inbox (CLI 0.28.9+). The round skill runs it when a question waits, and again on a reply or resume.
 Each question has a retry-safe message reference in `.wf/state.json`; replies are saved there
 until the agent records the person's ruling with `wf decide --q <n>`. Agreement changes still
-use `--revise`; T1/T2 still use `wf agree`/`wf review`. `wf next` never polls the Inbox.
+use `--revise`; T1/T2 still use `wf agree`/`wf review`. `wf next` reads the Inbox only for a sent T1
+(below).
+
+## T1 in the Inbox
+
+With an Inbox configured (Shay's entry) and `WF_NO_OPEN` unset, `wf agree` sends T1 to it instead of
+opening the annotate page: one `:::question` (Approve / Changes requested) with the agreed material
+attached (`.wf/t1/<sha>/AGREEMENT-T1.md`), recorded as a question whose `source` binds it to the
+agreed-material sha (`AGREEMENT-REVIEW.md#agreement-sha:<sha>`, src/gates/agree-inbox.ts). The pick the
+person sends on that card is the verdict: `wf next` (it reads the Inbox for a sent T1 only) or
+`wf inbox` writes it into AGREEMENT-REVIEW.md, bound to the sent sha, with their reply quoted, and closes
+the question; `wf decide` refuses it. An approval of material that changed since the send is not
+recorded; `wf agree` sends the current material into the same thread and supersedes the old card. A
+reply with no pick stays open for the agent to read. `wf agree --verdict` (a verdict given in the chat)
+reads the Inbox first and records a pick sent there; it is refused while any sent T1 card waits,
+whatever material it was sent for, or a reply carries a pick not recorded. Once T1 was not sent, or its
+reply picked neither choice, it records the verdict, closes the question and closes the card in the
+Inbox with a note that supersedes it (a card it cannot close keeps its question open, and the same
+command retries). `wf agree` after T1 was approved for the current material sends nothing. Known gap: a
+T1 sent by hand with `wf ask` (before this) is an ordinary question to wf, so `wf agree` beside it sends
+a second card; answer or withdraw the hand-sent one first. Before this (2026-12-07) T1 was only prepared, and subagent rounds JX-1891 and
+JX-1892 waited at a T1 the person never saw.
 
 An agent asks in its own words with `wf ask --body <file>|- [--thread <name> | --reply-to <message id>]
 [--attach <path>]...`: the question is recorded with its message before it is sent, and a retry

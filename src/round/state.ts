@@ -25,10 +25,16 @@ import type { MergedBaseResult } from '../gates/merged-base.ts';
 
 export type RoundClass = 'A' | 'B' | 'C';
 // The latest received answer in its thread's message order; transport alone grants no authority.
-export type QuestionReply = { ref: string; text: string; sequence: number };
+// `answers`: the choices the person sent on the asked message's question cards, when the transport has
+// them (Plannotator: the card's sent answer). T1 reads its verdict from them (agree-inbox.ts); a
+// transport without them leaves the verdict to be recorded by hand.
+export type QuestionReply = { ref: string; text: string; sequence: number; answers?: QuestionAnswer[] };
+export type QuestionAnswer = { prompt: string; selected: string[] };
 // One Inbox message as wf sends it. `key` is its idempotency key: the same key never posts twice.
-// Without `thread` and `reply_to` the message opens a thread named `key`.
-export type InboxEnvelope = { key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] };
+// Without `thread` and `reply_to` the message opens a thread named `key`. `supersedes`: earlier
+// messages whose open questions this one replaces (a T1 sent again for changed material), so their
+// cards close instead of waiting on the person.
+export type InboxEnvelope = { key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[]; supersedes?: string[] };
 // A question `wf ask` opened; `wf decide` moves it to `answered` with its answer (ask.ts).
 export type Question = {
 	n: number; to: string; text: string; default?: string; source?: string; asked: string; answer?: string | null; answered?: string;
@@ -44,6 +50,16 @@ export type Question = {
 	// transport refused it or never reached the Inbox. 'key-used': its key already holds an earlier message.
 	inbox_send?: { at: string; outcome?: 'not-sent' | 'key-used' | 'unknown'; code?: string };
 };
+// Pure: why q's last send may have put its message in the Inbox although wf holds no ref, or null. A send in
+// flight or one whose process died has no outcome yet; 'unknown' and 'key-used' were said by the transport.
+export function sendInDoubt(q: Question): string | null {
+	const send = q.inbox_send;
+	if (q.inbox || !send || send.outcome === 'not-sent') return null;
+	return send.outcome === 'key-used' ? `q${q.n}'s key already holds an earlier message in the Inbox (send at ${send.at}): the person has it`
+		: send.outcome === 'unknown' ? `q${q.n}'s last send (${send.at}) ended without an answer: it may be in the Inbox, and the person may have it`
+		: `q${q.n}'s send at ${send.at} is in flight or its process died: it may be in the Inbox, and the person may have it`;
+}
+
 // .wf/state.json. Every field is optional: each command writes only its own (writeState merges),
 // and a hand-cut worktree has only what `wf step` wrote.
 // `wf_version` is the runtime that wrote the state (2 = the smaller route, #110/#111). A state from

@@ -26,6 +26,7 @@ import { revisionSha } from './agreement.ts';
 import { readState, roundFile, toplevelOf, writeState } from './state.ts';
 import type { Question, State } from './state.ts';
 import { isAssessmentRulingSource } from './agreement.ts';
+import { isT1 } from '../gates/agree-inbox.ts';
 import { seams } from '../seams.ts';
 import { askEnvelope, flagValue, questionPrompt, readBodyArg, replaceableAsk, replyToGap, resolveAttachments, sameAsk, syncAndShow, takeRepeated, threadNameGap, withdrawQuestion } from './inbox.ts';
 import type { AskTransport } from './inbox.ts';
@@ -77,7 +78,7 @@ export function appendAnswer(blockedText: string, answer: string, date = new Dat
 
 // Pure: `wf status --all` lines under a round.
 export function questionLines(state: State | null): string[] {
-	return (state?.questions ?? []).map((q) => `? q${q.n} → ${q.to}: ${q.text}${q.default ? ` (default: ${q.default})` : ''}${q.inbox ? ` · ${q.inbox.reply ? 'reply saved — wf inbox, then wf decide' : q.inbox.url}` : ''}`);
+	return (state?.questions ?? []).map((q) => `? q${q.n} → ${q.to}: ${q.text}${q.default ? ` (default: ${q.default})` : ''}${q.inbox ? ` · ${q.inbox.reply ? (isT1(q) ? 'reply saved — wf next or wf inbox records the T1 verdict' : 'reply saved — wf inbox, then wf decide') : q.inbox.url}` : ''}`);
 }
 
 export type Args<V extends string, B extends string> = { positionals: string[] } & { [K in V]?: string } & { [K in B]?: true };
@@ -347,6 +348,13 @@ export async function runDecide(argv: string[]): Promise<void> {
 	const target = a.q == null ? open[0].n : Number(String(a.q).replace(/^q/, ''));
 	if (a.q != null && !Number.isInteger(target)) {
 		console.error(`wf decide: --q ${a.q} is not a question number`);
+		process.exit(2);
+	}
+	// T1's answer is a verdict on the agreed material, bound to its sha in AGREEMENT-REVIEW.md, not a
+	// decision line in the agreement: it is recorded from the person's Inbox reply, or with wf agree --verdict.
+	const t1 = open.find((q) => q.n === target && isT1(q));
+	if (t1) {
+		console.error(`wf decide: q${target} is T1: the person's Inbox reply is its verdict, recorded by wf next or wf inbox. A verdict they gave elsewhere: wf agree <round> --verdict <approved|changes-requested|dismissed> --sha <agreement-sha> --note "<their words>"`);
 		process.exit(2);
 	}
 	// Where the answer is read is checked before the state is written: a missing agreement refuses

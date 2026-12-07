@@ -21,7 +21,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { addQuestion, blockedQuestion, openRevisions, recoverProjections } from './ask.ts';
-import { inboxNextLine } from './inbox.ts';
+import { inboxNextLine, refreshT1 } from './inbox.ts';
+import { isT1, t1WaitLine } from '../gates/agree-inbox.ts';
 import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, AGREEMENT_FILE, AGREEMENT_REVIEW_FILE, ASSESSMENT_FILE, assessmentGap, assessmentHead, assessmentVerdict, caseFiles, consequential, hasT2Walk, notAskedForGap, REVIEW_FILE, t2WalkRecipeGap, verificationCases } from './agreement.ts';
 import { contractPaths as contractPathsFile, trackerCompletionGap } from '../project.ts';
 import { classFromFiles } from '../gates/classify.ts';
@@ -64,6 +65,8 @@ export type Snapshot = {
 	answered: Question[];
 	files: Record<'agreement' | 'assessment' | 'review' | 'blocked', string | null>;
 	t1: { sha: string | null; revisionSha?: string | null; reviewed: string | null; verdict: string | null };
+	/** `wf agree` sends T1 to the person's Inbox (an Inbox is configured and WF_NO_OPEN is not 1). */
+	t1Inbox?: boolean;
 	head: string;
 	note: { file: string; text: string | null } | null;
 	contractPaths?: string | null;
@@ -135,7 +138,12 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 	};
 	const open = s.questions ?? [];
 
-	if (open.length) return act(open.map((q) => `wait ${q.to}: q${q.n} ${q.text}${q.default ? ` (default: ${q.default})` : ''}`).join('\n'));
+	if (open.length) return act(open.map((q) => isT1(q) ? t1WaitLine(q, s.t1.sha, wf, s.branch, s.t1Inbox !== false) : `wait ${q.to}: q${q.n} ${q.text}${q.default ? ` (default: ${q.default})` : ''}`).join('\n'));
+	// No T1 question is open here: T1 was not sent (2026-12-07: a subagent round "showed" it in its own
+	// thread and stopped, JX-1891 and JX-1892), so the line says the command that sends it.
+	const t1Wait = (why: string | null) => s.t1Inbox
+		? `wait user: T1 on AGREEMENT.md${why ? ` (${why})` : ''} is not sent to the person yet — \`${wf} agree ${s.branch}\` sends it to their Inbox`
+		: `wait user: T1 on AGREEMENT.md${why ? ` (${why})` : ''} — \`${wf} agree ${s.branch}\``;
 	if (s.step === 'held') return act('wait user: the round is held (wf step <name> resumes it)');
 	// The tracker hears last, one section per item; a session can die between two posts, so the note
 	// says which are posted and a resumed round posts the rest, never one twice.
@@ -200,7 +208,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 		if (consequential(s.klass) && !t1Approved) {
 			const why = s.t1.reviewed === null ? `no ${AGREEMENT_REVIEW_FILE} yet` : s.t1.reviewed !== s.t1.sha ? 'the agreed material changed since T1' : `T1 verdict is ${s.t1.verdict ?? 'pending'}`;
 			effects.push({ step: ['agree', '--waiting-on', 'user'] });
-			return act(`wait user: T1 on AGREEMENT.md (${why}) — \`${wf} agree ${s.branch}\``);
+			return act(t1Wait(why));
 		}
 	}
 	const assessmentFile = ASSESSMENT_FILE;
@@ -232,7 +240,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 				const unasked = notAskedForGap(s.files.agreement);
 				if (unasked) return work('agree', unasked);
 				if (step !== 'agree') effects.push({ step: ['agree', '--waiting-on', 'user'] });
-				return act(`wait user: T1 on AGREEMENT.md — \`${wf} agree ${s.branch}\``);
+				return act(t1Wait(null));
 			}
 		}
 		effects.push({ step: ['build'] });
@@ -406,6 +414,7 @@ export function snapshotOf(toplevel: string): Snapshot {
 			blocked: read(join(dir, 'BLOCKED.md')),
 		},
 		t1: { sha: agreementSha(toplevel, state.class ?? null, state.folder ?? null), revisionSha: revisionSha(toplevel, state.class ?? null, state.folder ?? null), reviewed: lastField(agreementReview, 'agreement-sha'), verdict: readVerdict(agreementReview) },
+		t1Inbox: Boolean(seams.inbox) && process.env.WF_NO_OPEN !== '1',
 		note: state.note ? { file: state.note, text: read(join(toplevel, state.note)) } : null,
 		contractPaths: read(join(toplevel, contractPathsFile)),
 		folder: state.folder ?? null,
@@ -432,6 +441,13 @@ export async function runNext() {
 		refuseCaller();
 	}
 	recoverProjections(toplevel);
+	// The person's reply to T1 is recorded here too, not only by `wf inbox` after its wake: a round that
+	// runs `wf next` mid-turn picks up the verdict at once (agree-inbox.ts).
+	if (seams.inbox && (state.questions ?? []).some((q) => isT1(q) && q.inbox)) {
+		const read = await refreshT1(toplevel, seams.inbox);
+		for (const error of read.errors) console.error(error);
+		for (const folded of read.folded) console.log(folded.line);
+	}
 	// The records mount follows the records repository (records.ts): rounds delivered since this one began
 	// arrive here. Best-effort: a fetch at most every ten minutes, a fast-forward only, said when skipped.
 	if (recordsRepo()) {
