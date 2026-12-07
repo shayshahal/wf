@@ -25,10 +25,16 @@ import type { MergedBaseResult } from '../gates/merged-base.ts';
 
 export type RoundClass = 'A' | 'B' | 'C';
 // The latest received answer in its thread's message order; transport alone grants no authority.
-export type QuestionReply = { ref: string; text: string; sequence: number };
+// `answers`: the choices the person sent on the asked message's question cards, when the transport has
+// them (Plannotator: the card's sent answer). T1 reads its verdict from them (agree-inbox.ts); a
+// transport without them leaves the verdict to be recorded by hand.
+export type QuestionReply = { ref: string; text: string; sequence: number; answers?: QuestionAnswer[] };
+export type QuestionAnswer = { prompt: string; selected: string[] };
 // One Inbox message as wf sends it. `key` is its idempotency key: the same key never posts twice.
-// Without `thread` and `reply_to` the message opens a thread named `key`.
-export type InboxEnvelope = { key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[] };
+// Without `thread` and `reply_to` the message opens a thread named `key`. `supersedes`: earlier
+// messages whose open questions this one replaces (a T1 sent again for changed material), so their
+// cards close instead of waiting on the person.
+export type InboxEnvelope = { key: string; subject: string; body: string; thread?: string; reply_to?: string; attachments?: string[]; supersedes?: string[] };
 // A question `wf ask` opened; `wf decide` moves it to `answered` with its answer (ask.ts).
 export type Question = {
 	n: number; to: string; text: string; default?: string; source?: string; asked: string; answer?: string | null; answered?: string;

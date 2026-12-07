@@ -22,6 +22,11 @@ import { refuseCaller } from '../refusal.ts';
 import type { InboxSendOutcome, QuestionInbox } from '../seams.ts';
 import { readState, toplevelOf, writeState } from './state.ts';
 import type { InboxEnvelope, Question, QuestionReply, State } from './state.ts';
+import { foldT1Replies, isT1, t1WaitLine } from '../gates/agree-inbox.ts';
+import type { T1Folded } from '../gates/agree-inbox.ts';
+import { agreementSha } from './agreement.ts';
+import { currentBranch } from '../git-head.ts';
+import { wfEntryCommand } from '../paths.ts';
 
 // Pure: stable across retries, distinct across worktrees and questions even when their words match.
 export function inboxKey(worktree: string, question: Question): string {
@@ -190,9 +195,13 @@ export function resolveAttachments(paths: readonly string[], cwd = process.cwd()
 // Pure: the line under `wf next`'s wait on a user question when an Inbox is configured. A reply that
 // wakes the session arrives as an Inbox message. It is answered through wf, never the harness's own
 // Inbox tool, so the thread keeps one sender (see the header).
+// T1's reply needs no `wf decide`: its card's pick is the verdict, recorded by `wf next` or `wf inbox`.
 export function inboxNextLine(state: State | null, hasInbox: boolean): string | null {
-	if (!hasInbox || !(state?.questions ?? []).some((q) => q.to === 'user')) return null;
-	return 'inbox: `wf inbox` sends the open user questions and saves the replies; after a woken Inbox reply run `wf inbox`, then `wf decide` (a reply to a `wf review` message is its verdict: `wf review --done`). Answer in its thread through wf, which records it: `wf ask --reply-to <message id> --body -` (expects an answer) or `wf inbox --reply-to <message id> --body -` (expects none).';
+	const user = (state?.questions ?? []).filter((q) => q.to === 'user');
+	if (!hasInbox || !user.length) return null;
+	const t1 = 'the person\'s reply to T1 wakes this session; `wf next` or `wf inbox` records its verdict in AGREEMENT-REVIEW.md, with no `wf decide`';
+	if (user.every(isT1)) return `inbox: ${t1}.`;
+	return `inbox: \`wf inbox\` sends the open user questions and saves the replies; after a woken Inbox reply run \`wf inbox\`, then \`wf decide\` (a reply to a \`wf review\` message is its verdict: \`wf review --done\`). Answer in its thread through wf, which records it: \`wf ask --reply-to <message id> --body -\` (expects an answer) or \`wf inbox --reply-to <message id> --body -\` (expects none).${user.some(isT1) ? ` T1 differs: ${t1}.` : ''}`;
 }
 
 function messageBody(question: Question): string {
@@ -333,9 +342,11 @@ export async function sendNote(worktree: string, inbox: QuestionInbox, o: { repl
 	return { ref, url, ...(notice ? { notice } : {}), replayed: false };
 }
 
-// The durable reply is displayed on every resume until wf decide records the person's ruling.
-export function inboxLines(state: State): string[] {
+// The durable reply is displayed on every resume until wf decide records the person's ruling. A T1
+// question is said as `wf next` says it (t1WaitLine), with the round's current agreement sha.
+export function inboxLines(state: State, t1: { sha: string | null; wf: string; branch: string } | null = null): string[] {
 	return (state.questions ?? []).filter((q) => q.to === 'user').flatMap((q) => {
+		if (t1 && isT1(q)) return [`q${q.n}: ${t1WaitLine(q, t1.sha, t1.wf, t1.branch).replace(/^wait user: /, '')}`];
 		const label = `q${q.n}: ${q.text}${q.default ? ` (default: ${q.default})` : ''}`;
 		if (!q.inbox) return [`${label} · not posted`];
 		const line = `${label} · ${q.inbox.url}`;
@@ -377,6 +388,41 @@ export function parseInboxArgs(argv: readonly string[], idGap: ((id: string) => 
 	if (gap) throw new Error(gap);
 	if (flags.body !== undefined && words.length) throw new Error(`give the message once: --body ${flags.body} or the words "${words.join(' ')}", not both`);
 	return { sync: false, replyTo: replyTo.trim(), body: flags.body ?? null, words, attach };
+}
+
+// Pure: what the agent reads about a failed send or read of T1 (a T1 question): `wf agree` sends it and
+// retries it, not `wf ask` (a T1 question is the round's own, so `wf ask --q`/`--withdraw` refuse it).
+export function t1FailureLine(f: InboxFailure, agree: string): string {
+	if (f.op === 'read') return `wf inbox: T1 (q${f.n}): its reply was not read: ${f.error} — retry wf next or wf inbox`;
+	if (f.outcome === 'not-sent') return [
+		`wf agree: T1 (q${f.n}) was not sent: ${f.error}`,
+		`  Nothing was posted${f.code ? ` (refused: ${f.code})` : ''}. Retry: ${agree}. Or show T1 in the chat instead and record the person's verdict: WF_NO_OPEN=1 ${agree}`,
+	].join('\n');
+	return [
+		`wf agree: T1 (q${f.n}) may have reached the Inbox: ${f.error}`,
+		`  Retry it unchanged: ${agree} (or wf inbox). Under its key the Inbox answers with the message if it landed, and posts it once if not.`,
+	].join('\n');
+}
+
+/**
+ * Read the replies of the round's open, sent T1 questions and fold a verdict into AGREEMENT-REVIEW.md
+ * (agree-inbox.ts). `wf next` and `wf agree` run it, so the person's reply is recorded by whichever
+ * command the round runs next, without waiting for its wake to start a turn (2026-12-07: a reply that
+ * arrived mid-turn waited until the turn ended). A read that fails is said, not thrown.
+ */
+export async function refreshT1(worktree: string, inbox: QuestionInbox): Promise<{ folded: T1Folded[]; errors: string[] }> {
+	const errors: string[] = [];
+	for (const q of readState(worktree)?.questions ?? []) {
+		if (!isT1(q) || !q.inbox) continue;
+		const ref = q.inbox.ref;
+		try {
+			const reply = await inbox.read({ worktree, ref });
+			if (reply) writeState(worktree, (current) => applyReply(current, ref, reply));
+		} catch (e) {
+			errors.push(t1FailureLine({ n: q.n, op: 'read', error: errorText(e) }, ''));
+		}
+	}
+	return { folded: foldT1Replies(worktree), errors };
 }
 
 // No waiting loop: one post/read pass. The kit without an inbox tells the caller to ask directly.
@@ -440,7 +486,15 @@ export async function syncAndShow(worktree: string, inbox: QuestionInbox, o: { a
 		return;
 	}
 	for (const notice of result.notices) console.error(notice);
-	for (const failure of result.failures) console.error(inboxFailureLine(failure));
+	const branch = currentBranch(worktree);
+	const wf = wfEntryCommand(seams.entry);
+	const synced = readState(worktree);
+	for (const failure of result.failures) {
+		const t1 = synced?.questions?.find((q) => q.n === failure.n && isT1(q));
+		console.error(t1 ? t1FailureLine(failure, `${wf} agree ${branch}`) : inboxFailureLine(failure));
+	}
+	// A reply to T1 is its verdict: recorded here, with no `wf decide` (agree-inbox.ts).
+	for (const folded of foldT1Replies(worktree)) console.log(folded.line);
 	const failed = o.asked === undefined ? result.failures.length > 0 : result.failures.some((f) => f.n === o.asked && f.op === 'post');
 	if (failed) process.exitCode = 2;
 	const current = readState(worktree);
@@ -449,6 +503,6 @@ export async function syncAndShow(worktree: string, inbox: QuestionInbox, o: { a
 		process.exitCode = 2;
 		return;
 	}
-	const lines = inboxLines(current);
+	const lines = inboxLines(current, { sha: agreementSha(worktree, current.class ?? null, current.folder ?? null), wf, branch });
 	console.log(lines.length ? lines.join('\n') : 'wf inbox: no open user questions');
 }

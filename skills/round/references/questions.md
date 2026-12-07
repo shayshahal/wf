@@ -35,7 +35,8 @@ only in chat or in an Inbox message.
 
 Done when the actual ruling is saved against its original question, and the next action of the
 task shows it. An Inbox reply alone is not a decision record. It is not T1 or T2 approval, except the verdict
-that `wf review --done` reads from the person's reply to a review `wf review` sent.
+that `wf review --done` reads from the person's reply to a review `wf review` sent, and the pick on
+the T1 card `wf agree` sent, which `wf next` and `wf inbox` record (review.md § T1).
 
 ## The Inbox
 

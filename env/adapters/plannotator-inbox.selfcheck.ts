@@ -254,6 +254,16 @@ try {
 		check('the reply text comes back exactly, form answers and trailing space included', got?.text === answers, JSON.stringify(got));
 		check('ref is the reply own message id, sequence its zero-based position in the thread', got?.ref === id && got.sequence === 1, JSON.stringify(got));
 		const again = await f.inbox.read({ worktree, ref: a.ref });
+		// T1 (agree-inbox.ts): the card's sent answer, read from the asked message, goes with the reply. A pick
+		// the person has not sent yet (`picked`) is their draft and does not.
+		const carded = f.state();
+		const asked = carded.messages.find((m) => m.id === a.ref)!;
+		asked.questions = [{ key: 'q-1', q: 1, state: 'sent', answer: { selected: ['Approve'], note: 'n' }, kind: 'single', prompt: 'Approve?' }, { key: 'q-2', q: 2, state: 'picked', answer: { selected: ['Changes requested'] }, kind: 'single', prompt: 'Draft?' }];
+		f.write(carded);
+		const withCard = await f.inbox.read({ worktree, ref: a.ref });
+		check('the sent card answer comes with the reply; a picked draft does not', JSON.stringify(withCard?.answers) === JSON.stringify([{ prompt: 'Approve?', selected: ['Approve'] }]) && withCard?.ref === id, JSON.stringify(withCard));
+		delete asked.questions;
+		f.write(carded);
 		check('reading again returns the same reply and sequence', again?.ref === id && again.sequence === 1);
 		const fix = f.personReplies(a.ref, 'Actually, the jobs queue.');
 		const latest = await f.inbox.read({ worktree, ref: a.ref });
@@ -479,6 +489,7 @@ try {
 		check('send_message: no thread and no reply_to → the key names the thread', JSON.stringify(sendMessageArgs(base)) === JSON.stringify({ body: 'b', subject: 's', thread: 'wf-q-1', idempotency_key: 'wf-q-1', project_path: worktree }), JSON.stringify(sendMessageArgs(base)));
 		check('send_message: a thread name is the thread, the key stays the idempotency key', JSON.stringify(sendMessageArgs({ ...base, thread: 'TEST — wf ask' })) === JSON.stringify({ body: 'b', subject: 's', thread: 'TEST — wf ask', idempotency_key: 'wf-q-1', project_path: worktree }));
 		const replying = sendMessageArgs({ ...base, thread: 'ignored', reply_to: 'msg_9', attachments: ['/a.md'] });
+		check('send_message: supersedes passes through (a T1 sent again closes the old card)', JSON.stringify(sendMessageArgs({ ...base, reply_to: 'msg_9', supersedes: ['msg_9'] })) === JSON.stringify({ body: 'b', subject: 's', reply_to: 'msg_9', supersedes: ['msg_9'], idempotency_key: 'wf-q-1', project_path: worktree }));
 		check('send_message: reply_to joins that thread with no thread name beside it; attachments pass through', JSON.stringify(replying) === JSON.stringify({ body: 'b', subject: 's', reply_to: 'msg_9', attachments: ['/a.md'], idempotency_key: 'wf-q-1', project_path: worktree }), JSON.stringify(replying));
 		// #266 review SF3: a --reply-to that is not a message id is refused before anything is recorded.
 		check('a message id is msg_ and a ULID', messageIdGap('msg_01KB3ZQ8V4M6T7Y9A2C5E8H1JN') === null && questionInbox.messageIdGap === messageIdGap);

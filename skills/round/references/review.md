@@ -51,13 +51,26 @@ For B/C work, run `wf agree <branch>` when the agreement is ready.
   choices and the verification. The supporting logs can stay linked.
 - The verdict of the person is bound to the sha of the agreed material in `AGREEMENT-REVIEW.md`.
 
-Record the response:
-- With a configured review UI, the command folds the response.
-- Without a review UI, or after a `dismissed` result, show the prepared material and obtain the
-  person's actual verdict. Record it with `wf agree <branch> --verdict <approved|changes-requested|dismissed> --sha <agreement-sha> --note "<the person's words>"`. Use the sha from the prepared review. A dismissal is not approval.
+Send it and record the response:
+- With a configured Inbox, `wf agree <branch>` sends T1 to the person's Inbox itself: one question
+  (Approve / Changes requested) bound to the agreed-material sha, the material attached, recorded
+  as a T1 question `q<n>`. Do not show T1 in your own thread or send it with `wf ask` or the Inbox
+  tools: a subagent's thread is not where the person looks. `wf next` names the sent T1 and its link.
+- The person's pick on that card is their verdict. `wf next` or `wf inbox` reads their reply and
+  records it in `AGREEMENT-REVIEW.md` (the bound sha, their reply quoted, the verdict). No
+  `wf decide`: it refuses a T1 question. Then follow `wf next`.
+- An approval of material that changed after the send is not recorded. Run `wf agree <branch>`
+  again: it sends the current material in the same thread and closes the old card. A reply that
+  picked neither choice stays open: read it, then record what the person decided (below) or ask
+  again with `wf agree <branch>`.
+- If T1 was not sent (the Inbox refused it), retry with `wf agree <branch>`, or show it in the chat
+  with `WF_NO_OPEN=1 wf agree <branch>`.
+- Without an Inbox, or with `WF_NO_OPEN=1`, a configured review UI folds the response. Otherwise,
+  or after a `dismissed` result, show the prepared material and obtain the person's actual
+  verdict. Record it with `wf agree <branch> --verdict <approved|changes-requested|dismissed> --sha <agreement-sha> --note "<the person's words>"`. Use the sha from the prepared review. A dismissal is not approval. This also closes a T1 still open in the Inbox.
 - Write only the actual ruling of the person. Editing the file is a transport. It does not give an
   agent permission to approve its own work.
-- After you record the verdict, run `wf next`.
+- After the verdict is recorded, run `wf next`.
 
 Done when the current agreed material has the approval of the person, or the requested changes
 have returned to agreement. The T2 walk bullet and its indented recipe are working detail: a
