@@ -138,7 +138,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 	};
 	const open = s.questions ?? [];
 
-	if (open.length) return act(open.map((q) => isT1(q) ? t1WaitLine(q, s.t1.sha, wf, s.branch) : `wait ${q.to}: q${q.n} ${q.text}${q.default ? ` (default: ${q.default})` : ''}`).join('\n'));
+	if (open.length) return act(open.map((q) => isT1(q) ? t1WaitLine(q, s.t1.sha, wf, s.branch, s.t1Inbox !== false) : `wait ${q.to}: q${q.n} ${q.text}${q.default ? ` (default: ${q.default})` : ''}`).join('\n'));
 	// No T1 question is open here: T1 was not sent (2026-12-07: a subagent round "showed" it in its own
 	// thread and stopped, JX-1891 and JX-1892), so the line says the command that sends it.
 	const t1Wait = (why: string | null) => s.t1Inbox

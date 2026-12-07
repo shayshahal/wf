@@ -20,7 +20,7 @@ import { readState, roundFile, writeState } from '../round/state.ts';
 import type { Question, State } from '../round/state.ts';
 import { runStep } from '../round/step.ts';
 import { addQuestion } from '../round/ask.ts';
-import { askEnvelope, refreshT1, syncAndShow } from '../round/inbox.ts';
+import { askEnvelope, inboxFailureLine, refreshT1, sendInDoubt, sendNote, syncAndShow, syncInbox, t1FailureLine } from '../round/inbox.ts';
 import type { QuestionInbox } from '../seams.ts';
 import { closeT1, isT1, short, t1Body, t1QuestionText, t1ShaOf, t1Source, t1State, t1Thread } from './agree-inbox.ts';
 
@@ -94,6 +94,26 @@ export async function runAgree(argv: string[]): Promise<void> {
 			console.error(`wf agree: no prepared review for this material — run wf agree ${round}, then show it to the person`);
 			process.exit(2);
 		}
+		// As T2 (review.ts --done): a T1 in the Inbox gets its verdict from the person's reply there.
+		const t1Gap = t1VerdictGap(readState(worktree) ?? {}, sha, round);
+		if (t1Gap) {
+			console.error(`wf agree: ${t1Gap}`);
+			process.exit(2);
+		}
+	}
+	const inbox = seams.inbox && process.env.WF_NO_OPEN !== '1' ? seams.inbox : null;
+	if (!verdict && inbox) {
+		// A reply already in is read first: it may be T1's verdict. An approval of this very material is
+		// final: a second `wf agree` sends nothing and leaves the step alone (#review of feat/t1-inbox: it
+		// sent a new T1 and moved the round back to agree).
+		const read = await refreshT1(worktree, inbox);
+		for (const error of read.errors) console.error(error);
+		for (const folded of read.folded) console.log(folded.line);
+		const binding = existsSync(file) ? agreementApprovalBinding(readFileSync(file, 'utf8')) : null;
+		if (binding?.agreementSha === sha && binding.verdict === 'approved') {
+			console.log(`T1 is approved for this agreed material (agreement-sha ${short(sha)}, ${file}): nothing sent. Run wf next.`);
+			return;
+		}
 	}
 	const previous = process.cwd();
 	process.chdir(worktree);
@@ -105,9 +125,14 @@ export async function runAgree(argv: string[]): Promise<void> {
 	if (verdict) {
 		// Newlines in quoted feedback cannot inject a review header or a second verdict.
 		appendDatedSection(file, `${header()}note — ${note}\nverdict: ${verdict}`);
-		// The person ruled outside the Inbox: a T1 still open there is answered by this record.
-		writeState(worktree, (s) => closeOpenT1(s, sha, `${verdict} (wf agree --verdict: ${note})`));
+		// The person ruled outside the Inbox: a T1 still open there is answered by this record, and its card
+		// is closed, so the person is not left with a question nobody reads.
+		// A card that could not be closed keeps its question open, so `wf next` says so and the same
+		// command closes it on a retry.
 		console.log(`wf agree: recorded ${verdict} for agreement-sha ${sha} in ${file}`);
+		const sentCards = (readState(worktree)?.questions ?? []).filter((q) => isT1(q) && q.inbox).map((q) => q.inbox!.ref);
+		const stillOpen = await closeT1Cards(worktree, sentCards, `T1 for \`${round}\` is recorded outside the Inbox: ${verdict}, for agreement-sha \`${short(sha)}\` ("${note}"). This T1 no longer waits on you.`);
+		writeState(worktree, (s) => closeOpenT1(s, sha, `${verdict} (wf agree --verdict: ${note})`, undefined, stillOpen));
 		return;
 	}
 	mkdirSync(join(worktree, '.wf'), { recursive: true });
@@ -121,11 +146,11 @@ export async function runAgree(argv: string[]): Promise<void> {
 	if (unasked.length) console.log([`not asked for — decide each at T1:`, ...unasked.map((item) => `  - ${item}`)].join('\n'));
 	// The Inbox takes precedence, as T2's inbox review does (review.ts): the person sees T1 wherever the
 	// round runs. `WF_NO_OPEN=1` keeps T1 in the session (the person is in the chat).
-	if (seams.inbox && process.env.WF_NO_OPEN !== '1') {
+	if (inbox) {
 		if (!existsSync(file) || agreementApprovalBinding(readFileSync(file, 'utf8')).agreementSha !== sha) {
 			appendDatedSection(file, renderSkeleton({ round, klass, agreementSha: sha, urls: devUrlsFor(worktree) }));
 		}
-		return sendT1(seams.inbox, { worktree, round, sha, file, agreement: agreement.split(/[\\/]/).pop() ?? 'AGREEMENT.md', extract: toAnnotate, unasked });
+		return sendT1(inbox, { worktree, round, sha, file, agreement: agreement.split(/[\\/]/).pop() ?? 'AGREEMENT.md', extract: toAnnotate, unasked });
 	}
 	if (seams.presentation) {
 		// Native tools belong to the calling session. Prepare the bound record without inventing a verdict.
@@ -161,9 +186,10 @@ review file: ${file}
 
 // Pure: the state with every open T1 question closed by a verdict recorded outside the Inbox: the one
 // sent for this material is answered, one sent for other material is superseded.
-export function closeOpenT1(state: State, sha: string, answer: string, now = new Date().toISOString()): State {
+// `keep`: the Inbox refs of cards that could not be closed; their questions stay open.
+export function closeOpenT1(state: State, sha: string, answer: string, now = new Date().toISOString(), keep: readonly string[] = []): State {
 	let next: State = state;
-	for (const q of (state.questions ?? []).filter(isT1)) {
+	for (const q of (state.questions ?? []).filter((x) => isT1(x) && !(x.inbox && keep.includes(x.inbox.ref)))) {
 		next = { ...next, ...closeT1(next, q.n, t1ShaOf(q) === sha ? { answer } : { withdrawn: `superseded: T1 recorded for agreement-sha ${short(sha)}` }, now) };
 	}
 	return next;
@@ -182,12 +208,13 @@ export function askT1(state: State, worktree: string, o: { sha: string; round: s
 	if (same) return { state, question: same, reused: true };
 	let next: State = state;
 	for (const q of open) next = { ...next, ...closeT1(next, q.n, { withdrawn: `superseded: T1 asked again for agreement-sha ${short(o.sha)}` }, now) };
-	const replaced = open.filter((q) => q.inbox).at(-1) ?? null;
+	const sentCards = open.filter((q) => q.inbox);
+	const replaced = sentCards.at(-1) ?? null;
 	const added = addQuestion(next, { to: 'user', text: t1QuestionText(o.sha), source: t1Source(o.sha) }, now);
 	const asked = added.questions.at(-1)!;
 	const body = t1Body({ round: o.round, agreement: o.agreement, sha: o.sha, material: o.material, unasked: o.unasked, replaces: replaced ? t1ShaOf(replaced) : null });
 	const envelope = askEnvelope(worktree, asked, { body, subject: `T1: ${o.round}`, ...(replaced?.inbox ? { replyTo: replaced.inbox.ref } : { thread: t1Thread(o.round) }), attachments: [o.material] });
-	const question: Question = { ...asked, inbox_message: replaced?.inbox ? { ...envelope, supersedes: [replaced.inbox.ref] } : envelope };
+	const question: Question = { ...asked, inbox_message: replaced?.inbox ? { ...envelope, supersedes: sentCards.map((q) => q.inbox!.ref) } : envelope };
 	return { state: { ...added, questions: [...added.questions.slice(0, -1), question] }, question, reused: false };
 }
 
@@ -195,13 +222,20 @@ export function askT1(state: State, worktree: string, o: { sha: string; round: s
 // read first, and may be T1's verdict.
 async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string; sha: string; file: string; agreement: string; extract: string; unasked: readonly string[] }): Promise<void> {
 	const { worktree, round, sha, file } = o;
-	const read = await refreshT1(worktree, inbox);
-	for (const error of read.errors) console.error(error);
-	for (const folded of read.folded) console.log(folded.line);
-	const decided = read.folded.find((f) => f.sha === sha);
-	if (decided) {
-		console.log(`T1 is decided: ${decided.verdict}. Run wf next.`);
-		return;
+	// A T1 this send replaces whose last send ended without an answer may be in the Inbox with no ref to
+	// close its card by. Retry it first: under its key the Inbox answers with the message if it landed (and
+	// it is then superseded below), or posts it once. Still unknown: nothing is replaced.
+	const replacedInDoubt = () => (readState(worktree)?.questions ?? []).filter((q) => isT1(q) && !(t1ShaOf(q) === sha && t1State(q, sha).kind !== 'no-verdict') && sendInDoubt(q));
+	if (replacedInDoubt().length) {
+		const retried = await syncInbox(worktree, inbox);
+		for (const notice of retried.notices) console.error(notice);
+		const after = readState(worktree)?.questions ?? [];
+		for (const f of retried.failures) console.error(after.some((q) => q.n === f.n && isT1(q)) ? t1FailureLine(f, `wf agree ${round}`) : inboxFailureLine(f));
+		const left = replacedInDoubt();
+		if (left.length) {
+			console.error(`wf agree: ${left.map((q) => sendInDoubt(q)).join('; ')}. A new T1 would leave that card open: retry wf agree ${round} when the Inbox answers`);
+			process.exit(2);
+		}
 	}
 	// The material as sent, under its own sha: the attachment of a retried send is the same file.
 	const dir = join(worktree, '.wf', 't1', short(sha));
@@ -223,4 +257,47 @@ async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string
 	await syncAndShow(worktree, inbox, { asked: q.n });
 	const sent = readState(worktree)?.questions?.find((x) => x.n === q.n)?.inbox;
 	if (sent) console.log(`T1 sent to the person's Inbox: ${sent.url}\nTheir Approve or Changes requested comes back as their reply: wf next (or wf inbox) records it in ${file} as their verdict. Do not record T1 yourself, and do not show it again in the chat.`);
+}
+
+/**
+ * Pure: why `wf agree --verdict` cannot record T1 for `sha`, or null. A T1 sent to the Inbox for this
+ * material gets its verdict from the person's reply there, as T2's inbox review does (review.ts --done):
+ * while it waits, or when the reply already carries a pick, a verdict written here would be the agent's,
+ * not the person's. Allowed once no answer is coming there: the send failed (or never ran), or the reply
+ * picked neither choice. A send in doubt may be in the Inbox: retried first.
+ */
+export function t1VerdictGap(state: State, sha: string, round: string): string | null {
+	for (const q of (state.questions ?? []).filter(isT1)) {
+		if (t1ShaOf(q) !== sha) continue;
+		const kind = t1State(q, sha).kind;
+		if (kind === 'waiting') return `T1 (q${q.n}) is in the person's Inbox (${q.inbox!.url}) and they have not answered: the verdict comes from their reply there, recorded by wf next or wf inbox. --verdict records a ruling given elsewhere only once no answer is coming there (T1 was not sent, or the reply picked neither choice)`;
+		if (kind === 'record') return `the person's reply to T1 (q${q.n}) already carries their verdict: wf inbox records it`;
+		const doubt = kind === 'unsent' ? sendInDoubt(q) : null;
+		if (doubt) return `${doubt}. Retry it with wf agree ${round} until wf says it was sent or not; a verdict given elsewhere is recorded only then`;
+	}
+	return null;
+}
+
+// Close the Inbox cards of T1 questions the round no longer reads: one note into each card's thread that
+// supersedes it. Best effort, said: the verdict is already recorded.
+// Returns the refs whose card is still open.
+async function closeT1Cards(worktree: string, refs: readonly string[], body: string): Promise<string[]> {
+	if (!refs.length) return [];
+	if (!seams.inbox) {
+		console.error(`wf agree: T1's card stays open in the person's Inbox (${refs.join(', ')}): this wf entry has no Inbox. Run the same command with the entry that made the round to close it`);
+		process.exitCode = 2;
+		return [...refs];
+	}
+	const open: string[] = [];
+	for (const ref of refs) {
+		try {
+			await sendNote(worktree, seams.inbox, { replyTo: ref, body, supersedes: [ref] });
+			console.log(`closed T1's card in the person's Inbox (${ref})`);
+		} catch (e) {
+			console.error(`wf agree: T1's card ${ref} stays open in the person's Inbox: ${(e as Error).message}. Run the same command again to close it (a retry sends the note once)`);
+			process.exitCode = 2;
+			open.push(ref);
+		}
+	}
+	return open;
 }

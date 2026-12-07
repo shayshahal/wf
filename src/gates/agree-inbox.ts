@@ -117,14 +117,17 @@ export function closeT1(state: State, n: number, how: { answer: string } | { wit
 
 /**
  * Pure: the `wf next` line for an open T1 question. `wf` is the entry command, `branch` the round.
+ * `inbox`: `wf agree` sends to the Inbox here (false under WF_NO_OPEN=1: T1 is shown in the chat).
  */
-export function t1WaitLine(q: Question, currentSha: string | null, wf: string, branch: string): string {
+export function t1WaitLine(q: Question, currentSha: string | null, wf: string, branch: string, inbox = true): string {
 	const sent = t1ShaOf(q);
 	const state = t1State(q, currentSha);
 	const record = `\`${wf} agree ${branch} --verdict <approved|changes-requested|dismissed> --sha ${currentSha ?? '<agreement-sha>'} --note "<their words>"\``;
 	switch (state.kind) {
 		case 'unsent':
-			return `wait user: T1 on the agreement is recorded (q${q.n}) but not sent to the person yet — \`${wf} agree ${branch}\` sends it to their Inbox`;
+			return inbox
+				? `wait user: T1 on the agreement is recorded (q${q.n}) but not sent to the person yet — \`${wf} agree ${branch}\` sends it to their Inbox`
+				: `wait user: T1 on the agreement is recorded (q${q.n}) but not sent, and WF_NO_OPEN=1 keeps it out of the Inbox: show T1 to the person in the chat, then record their verdict with ${record}`;
 		case 'waiting':
 			return `wait user: T1 on the agreement is in the person's Inbox (q${q.n}, agreement-sha ${short(sent)}): ${q.inbox!.url} — their Approve or Changes requested is recorded when \`${wf} next\` or \`${wf} inbox\` reads their reply`;
 		case 'stale':
@@ -134,6 +137,12 @@ export function t1WaitLine(q: Question, currentSha: string | null, wf: string, b
 		case 'record':
 			return `wait user: the person's reply to T1 (q${q.n}) is ${state.verdict}, not recorded yet — \`${wf} inbox\` records it`;
 	}
+}
+
+/** Pure: whether AGREEMENT-REVIEW.md already holds the fold of reply `ref`: its own `inbox-reply:` line,
+ * at the start of a line, so the person's quoted words (`> inbox-reply: …`) never count. */
+export function hasT1Section(text: string, ref: string): boolean {
+	return text.replace(/\r\n/g, '\n').split('\n').some((line) => line.trimEnd() === `inbox-reply: ${ref}`);
 }
 
 /** One T1 verdict a fold recorded: the question, the sha it was bound to, the verdict, the line said. */
@@ -155,7 +164,7 @@ export function foldT1Replies(worktree: string): T1Folded[] {
 		const sha = t1ShaOf(q)!;
 		const file = roundFile(worktree, AGREEMENT_REVIEW_FILE);
 		const ref = q.inbox.reply.ref;
-		if (!(existsSync(file) && readFileSync(file, 'utf8').includes(`inbox-reply: ${ref}\n`))) {
+		if (!(existsSync(file) && hasT1Section(readFileSync(file, 'utf8'), ref))) {
 			const header = renderHeader({ round: currentBranch(worktree), klass: state.class ?? 'A', agreementSha: sha, urls: devUrlsFor(worktree) });
 			appendDatedSection(file, t1Section({ header, ref, text: q.inbox.reply.text, verdict: outcome.verdict }));
 		}

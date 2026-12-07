@@ -85,7 +85,7 @@ const text = (behavior: string) => `# e2e\n## Observed\n- measured at a.txt:1\n#
 writeFileSync(agreement, text('two columns'));
 
 const url = (file: string) => JSON.stringify(pathToFileURL(join(WF_ROOT, file)).href);
-function wf(call: string): string {
+function wf(call: string, expect = 0): string {
 	const code = `import { plug } from ${url('src/seams.ts')};
 import { questionInbox } from ${url('env/adapters/plannotator-inbox.ts')};
 plug({ inbox: questionInbox });
@@ -93,7 +93,7 @@ ${call}`;
 	const out = spawnSync(process.execPath, ['--input-type=module', '-e', code], { cwd: repo, encoding: 'utf8', env });
 	const said = `${out.stdout}${out.stderr}`;
 	console.log(said.replace(/^/gm, '  | '));
-	assert.equal(out.status, 0, said);
+	assert.equal(out.status, expect, said);
 	return said;
 }
 const agree = () => wf(`const { runAgree } = await import(${url('src/gates/agree.ts')}); await runAgree(['fix/e2e']);`);
@@ -119,6 +119,13 @@ try {
 	console.log('3. wf next while T1 waits');
 	assert.match(next(), /T1 on the agreement is in the person's Inbox \(q1/);
 
+	console.log('3b. probe: wf agree --verdict while the card waits is refused');
+	const sha1 = agreementSha(repo, 'B', folder)!;
+	const reviewBefore = readFileSync(review, 'utf8');
+	assert.match(wf(`const { runAgree } = await import(${url('src/gates/agree.ts')}); await runAgree(${JSON.stringify(['fix/e2e', '--verdict', 'approved', '--sha', sha1, '--note', 'agent says yes'])});`, 2), /have not answered/);
+	assert.equal(readFileSync(review, 'utf8'), reviewBefore);
+	assert.equal((await questionOf(repo, first.inbox.ref)).state, 'open', 'the card still waits on the person');
+
 	console.log('4. the agreed material changes; wf agree sends T1 again and closes the first card');
 	writeFileSync(agreement, text('one column'));
 	agree();
@@ -139,6 +146,26 @@ try {
 	console.log('6. wf next advances to build');
 	assert.match(next(), /^work build:/m);
 	assert.equal(state().step, 'build');
+
+	console.log('7. probe: wf agree again after the approval sends nothing');
+	const count = async () => ((await mcp('read_thread', { message_id: second.inbox!.ref, format: 'full', project_path: repo })) as { thread: { messages: unknown[] } }).thread.messages.length;
+	const before = await count();
+	assert.match(agree(), /T1 is approved for this agreed material .*nothing sent/);
+	assert.equal(await count(), before, 'no new message in the thread');
+	assert.equal(state().step, 'build');
+	console.log('8. a reply that picks neither choice; --verdict records the ruling and closes the card');
+	writeFileSync(agreement, text('one column, a footer'));
+	agree();
+	const third = state().questions![0];
+	assert.ok(third.inbox && third.n === 3, JSON.stringify(state().questions));
+	const res = await fetch(`${origin}/api/inbox/messages/${third.inbox.ref}/reply`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ idempotency_key: 'e2e-words', words: 'Which footer?', questions: [] }) });
+	assert.equal(res.status, 200, await res.text());
+	assert.match(next(), /replied to T1 \(q3\) without picking/);
+	const sha3 = agreementSha(repo, 'B', folder)!;
+	assert.match(wf(`const { runAgree } = await import(${url('src/gates/agree.ts')}); await runAgree(${JSON.stringify(['fix/e2e', '--verdict', 'approved', '--sha', sha3, '--note', 'Shay in the chat: the ticket footer, approved'])});`), /closed T1's card/);
+	assert.notEqual((await questionOf(repo, third.inbox.ref)).state, 'open', 'the card no longer waits on the person');
+	assert.deepEqual(state().questions, []);
+	assert.deepEqual(agreementApprovalBinding(readFileSync(review, 'utf8')), { verdict: 'approved', agreementSha: sha3 });
 	console.log('\nT1 inbox e2e: green');
 } finally {
 	const stop = spawnSync(bin, ['inbox', 'stop'], { env, encoding: 'utf8' });

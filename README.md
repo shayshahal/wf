@@ -410,7 +410,10 @@ person sends on that card is the verdict: `wf next` (it reads the Inbox for a se
 the question; `wf decide` refuses it. An approval of material that changed since the send is not
 recorded; `wf agree` sends the current material into the same thread and supersedes the old card. A
 reply with no pick stays open for the agent to read. `wf agree --verdict` (a verdict given in the chat)
-closes an open T1 too. Before this (2026-12-07) T1 was only prepared, and subagent rounds JX-1891 and
+is refused while a T1 for that material waits in the Inbox or its reply carries a pick; once T1 was
+not sent, or its reply picked neither choice, it records the verdict, closes the question and closes
+the card in the Inbox with a note that supersedes it (a card it cannot close keeps its question open,
+and the same command retries). `wf agree` after T1 was approved for the current material sends nothing. Before this (2026-12-07) T1 was only prepared, and subagent rounds JX-1891 and
 JX-1892 waited at a T1 the person never saw.
 
 An agent asks in its own words with `wf ask --body <file>|- [--thread <name> | --reply-to <message id>]

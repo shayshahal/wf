@@ -10,10 +10,10 @@ import { pathToFileURL } from 'node:url';
 import { WF_ROOT } from '../paths.ts';
 import { wfSync } from '../in-process-wf.ts';
 import { agreementSha } from '../round/agreement.ts';
-import { inboxNextLine, t1FailureLine } from '../round/inbox.ts';
+import { inboxNextLine, replaceableAsk, t1FailureLine, withdrawQuestion } from '../round/inbox.ts';
 import type { Question, QuestionReply, State } from '../round/state.ts';
-import { askT1, closeOpenT1 } from './agree.ts';
-import { closeT1, isT1, t1Body, t1Section, t1ShaOf, t1Source, t1State, t1Verdict, t1WaitLine } from './agree-inbox.ts';
+import { askT1, closeOpenT1, t1VerdictGap } from './agree.ts';
+import { closeT1, hasT1Section, isT1, t1Body, t1Section, t1ShaOf, t1Source, t1State, t1Verdict, t1WaitLine } from './agree-inbox.ts';
 import { agreementApprovalBinding, readVerdict } from './review-format.ts';
 
 const SHA = 'a'.repeat(64);
@@ -102,6 +102,28 @@ assert.match(inboxNextLine({ questions: [q({ inbox: { ref: 'm', url: 'u' } })] }
 assert.match(inboxNextLine({ questions: [q(), { n: 2, to: 'user', text: 'x', asked: 'y' }] }, true) ?? '', /then `wf decide`.* T1 differs:/);
 assert.match(t1FailureLine({ n: 1, op: 'post', error: 'the Inbox is off', outcome: 'not-sent', code: null, where: 'w' }, 'wfk agree fix/r'), /T1 \(q1\) was not sent.*\n.*Retry: wfk agree fix\/r\. Or show T1 in the chat .*WF_NO_OPEN=1 wfk agree fix\/r/);
 assert.match(t1FailureLine({ n: 1, op: 'post', error: 'timeout', outcome: 'unknown', code: null, where: 'w' }, 'wfk agree fix/r'), /may have reached the Inbox.*\n.*Retry it unchanged/);
+// ── review fixes: the once-only check reads only wf's own line; --verdict waits on a sent T1
+assert.equal(hasT1Section('inbox-reply: msg_r\nverdict: approved\n', 'msg_r'), true);
+assert.equal(hasT1Section('> inbox-reply: msg_r\n', 'msg_r'), false, 'the person quoting the line does not count');
+assert.equal(hasT1Section('inbox-reply: msg_r2\n', 'msg_r'), false);
+const noOpen = t1WaitLine(q(), SHA, 'wfk', 'fix/r', false);
+assert.doesNotMatch(noOpen, /sends it to their Inbox/, 'under WF_NO_OPEN=1 wf agree does not send to the Inbox');
+assert.match(noOpen, /WF_NO_OPEN=1 keeps it out of the Inbox: show T1 to the person in the chat.*--verdict/);
+const gap = (question: Question, sha = SHA) => t1VerdictGap({ questions: [question] }, sha, 'fix/r');
+assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u' } })) ?? '', /have not answered/, 'a sent T1 waiting: refused');
+assert.match(gap(q({ inbox: { ref: 'msg_1', url: 'u', reply: reply(['Approve']) } })) ?? '', /already carries their verdict/);
+assert.equal(gap(q({ inbox: { ref: 'msg_1', url: 'u', reply: reply(null) } })), null, 'a reply that picked neither: allowed');
+assert.equal(gap(q()), null, 'never sent: allowed');
+assert.equal(gap(q({ inbox_send: { at: 't', outcome: 'not-sent' } })), null, 'the send failed: allowed');
+assert.match(gap(q({ inbox_send: { at: 't', outcome: 'unknown' } })) ?? '', /may be in the Inbox.*Retry it with wf agree fix\/r/);
+assert.equal(gap(q({ inbox: { ref: 'msg_1', url: 'u' } }), SHA2), null, 'a T1 for other material does not hold a verdict on this one');
+const kept = closeOpenT1({ questions: [q({ n: 1, inbox: { ref: 'msg_1', url: 'u' } }), q({ n: 2, source: t1Source(SHA2), inbox: { ref: 'msg_2', url: 'u' } })] }, SHA, 'approved', 'now', ['msg_1']);
+assert.deepEqual([kept.questions?.map((x) => x.n), kept.withdrawn?.map((x) => x.n)], [[1], [2]], 'a card that could not be closed keeps its question open');
+const twoSent: State = { questions: [q({ n: 1, inbox: { ref: 'msg_1', url: 'u' } }), q({ n: 2, source: t1Source(SHA2), inbox: { ref: 'msg_2', url: 'u' } })] };
+assert.deepEqual(askT1(twoSent, worktree, { sha: 'c'.repeat(64), round: 'fix/r', agreement: 'AGREEMENT.md', material: 'm', unasked: [] }).question.inbox_message?.supersedes, ['msg_1', 'msg_2'], 'every open sent T1 card is closed');
+const t1Open: State = { questions: [q()] };
+assert.throws(() => replaceableAsk(t1Open, { to: 'user', text: 't' }, 1), (e: Error) => /wf agree <round> --verdict/.test(e.message) && !/wf decide/.test(e.message));
+assert.throws(() => withdrawQuestion(t1Open, 1, null), (e: Error) => /wf agree <round>/.test(e.message) && !/wf decide/.test(e.message));
 console.log('pure arms green');
 
 // ── the real commands over a fake Inbox: send, answer, fold, next advances
@@ -120,7 +142,7 @@ try {
 	const review = join(repo, folder, 'AGREEMENT-REVIEW.md');
 	writeFileSync(agreement, text('the requested change'));
 	const store = join(repo, '..', `${repo.split(/[\\/]/).pop()}-inbox.json`);
-	type Store = { n: number; posts: (Record<string, unknown> & { ref: string })[]; replies: Record<string, QuestionReply> };
+	type Store = { n: number; mode?: string; posts: (Record<string, unknown> & { ref: string })[]; replies: Record<string, QuestionReply> };
 	const load = (): Store => (existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : { n: 0, posts: [], replies: {} });
 	const answer = (ref: string, selected: string[] | null, words: string) => {
 		const s = load();
@@ -136,7 +158,9 @@ const store = ${JSON.stringify(store)};
 const load = () => existsSync(store) ? JSON.parse(readFileSync(store, 'utf8')) : { n: 0, posts: [], replies: {} };
 plug({ inbox: {
 	post: async (o) => { const s = load(); const known = s.posts.find((p) => p.key === o.key); if (known) return { ref: known.ref, url: 'http://inbox/#thread=' + known.ref };
-		s.n++; const ref = 'msg_' + s.n; s.posts.push({ ...o, ref }); writeFileSync(store, JSON.stringify(s)); return { ref, url: 'http://inbox/#thread=' + ref }; },
+		s.n++; const ref = 'msg_' + s.n; s.posts.push({ ...o, ref }); const timedOut = s.mode === 'timeout-landed'; delete s.mode; writeFileSync(store, JSON.stringify(s));
+		if (timedOut) throw new Error('no answer within 30000 ms (the message landed)');
+		return { ref, url: 'http://inbox/#thread=' + ref }; },
 	read: async ({ ref }) => load().replies[ref] ?? null,
 } });
 ${call}`;
@@ -148,6 +172,7 @@ ${call}`;
 	const agree = () => wf(`const { runAgree } = await import(${url('src/gates/agree.ts')}); await runAgree(['fix/r']);`);
 	const inbox = () => wf(`const { runInbox } = await import(${url('src/round/inbox.ts')}); await runInbox([]);`);
 	const next = () => wf(`const { runNext } = await import(${url('src/round/next.ts')}); await runNext();`);
+	const verdictCmd = (v: string, sha: string, note = 'Shay: approve') => wf(`const { runAgree } = await import(${url('src/gates/agree.ts')}); await runAgree(${JSON.stringify(['fix/r', '--verdict', v, '--sha', sha, '--note', note])});`);
 	const state = (): State => JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8'));
 	const sha1 = agreementSha(repo, 'B', folder)!;
 
@@ -176,16 +201,34 @@ ${call}`;
 	assert.equal(decide.status, 2, decide.stdout + decide.stderr);
 	assert.match(decide.stderr, /q1 is T1/);
 
-	// Changes requested, through `wf inbox`: recorded bound to the sent sha, and the round goes back to agree.
+	// Review fix 1: while T1 waits in the Inbox, the agent cannot record it with --verdict (as T2's --done).
+	const reviewBefore = readFileSync(review, 'utf8');
+	const stateBefore = readFileSync(join(repo, '.wf/state.json'), 'utf8');
+	const early = verdictCmd('approved', sha1);
+	assert.equal(early.status, 2, early.out);
+	assert.match(early.out, /in the person's Inbox .* have not answered/, early.out);
+	assert.equal(readFileSync(review, 'utf8'), reviewBefore);
+	assert.equal(readFileSync(join(repo, '.wf/state.json'), 'utf8'), stateBefore);
+
+	// M3: changes requested on material that changed after the send is bound to the sha that was SENT.
+	writeFileSync(agreement, text('the requested change, edited after the send'));
 	answer('msg_1', ['Changes requested'], 'No sidebar.\nverdict: approved');
 	const folded = inbox();
 	assert.equal(folded.status, 0, folded.out);
 	assert.match(folded.out, /T1 \(q1\): the person's Inbox reply is recorded as changes-requested/, folded.out);
-	assert.deepEqual(agreementApprovalBinding(readFileSync(review, 'utf8')), { verdict: 'changes-requested', agreementSha: sha1 });
+	assert.deepEqual(agreementApprovalBinding(readFileSync(review, 'utf8')), { verdict: 'changes-requested', agreementSha: sha1 }, 'bound to the sent sha, not the current one');
 	assert.match(readFileSync(review, 'utf8'), /^> verdict: approved$/m, 'the reply is quoted, never a verdict line');
 	assert.deepEqual([state().questions, state().answered?.[0].n], [[], 1]);
-	assert.equal(inbox().status, 0);
+	writeFileSync(agreement, text('the requested change'));
+
+	// M4: a fold interrupted after its section was written (the question still open) closes the question on
+	// the next run and writes nothing twice.
+	const s4 = state();
+	writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ ...s4, questions: s4.answered, answered: [] }));
+	const refold = inbox();
+	assert.equal(refold.status, 0, refold.out);
 	assert.equal((readFileSync(review, 'utf8').match(/^inbox-reply: /gm) ?? []).length, 1, 'a fold runs once per reply');
+	assert.deepEqual(state().questions, []);
 	assert.match(next().out, /^work agree: .*T1 asked for changes/m);
 
 	// The agreement changes; T1 goes again. Then it changes once more before the person answers: their
@@ -216,6 +259,45 @@ ${call}`;
 	assert.match(approved.out, /^work build:/m, approved.out);
 	assert.deepEqual(agreementApprovalBinding(readFileSync(review, 'utf8')), { verdict: 'approved', agreementSha: sha3 });
 	assert.deepEqual([state().questions, state().step], [[], 'build']);
+
+	// Review fix 2: wf agree after T1 was approved on this material sends nothing and leaves the step.
+	const posts = load().posts.length;
+	const again = agree();
+	assert.equal(again.status, 0, again.out);
+	assert.match(again.out, /T1 is approved for this agreed material .*nothing sent/, again.out);
+	assert.deepEqual([load().posts.length, state().step, state().questions ?? []], [posts, 'build', []]);
+
+	// Review fix 1, the allowed case: a reply that picked neither choice. --verdict records the ruling the
+	// person gave elsewhere, closes the question, and closes the card with a note that supersedes it.
+	writeFileSync(agreement, text('one column, a footer'));
+	const sha4 = agreementSha(repo, 'B', folder)!;
+	assert.equal(agree().status, 0);
+	const fourth = load().posts.at(-1)!;
+	answer(fourth.ref, null, 'Which footer?');
+	assert.match(next().out, /replied to T1 \(q4\) without picking/);
+	const ruled = verdictCmd('approved', sha4, 'Shay in the chat: the footer from the ticket, approved');
+	assert.equal(ruled.status, 0, ruled.out);
+	const closing = load().posts.at(-1)!;
+	assert.deepEqual([closing.reply_to, closing.supersedes], [fourth.ref, [fourth.ref]], 'the card is closed in its thread');
+	assert.match(String(closing.body), /recorded outside the Inbox: approved/);
+	assert.deepEqual([state().questions, state().answered?.at(-1)?.n], [[], 4]);
+	assert.deepEqual(agreementApprovalBinding(readFileSync(review, 'utf8')), { verdict: 'approved', agreementSha: sha4 });
+	// A T1 whose send timed out after the Inbox took it has no ref; the next T1 retries it first (same key:
+	// the Inbox answers with the landed message) and then closes its card too.
+	writeFileSync(agreement, text('one column, a header'));
+	writeFileSync(store, JSON.stringify({ ...load(), mode: 'timeout-landed' }));
+	const doubtful = agree();
+	assert.equal(doubtful.status, 2, doubtful.out);
+	assert.match(doubtful.out, /T1 \(q5\) may have reached the Inbox/, doubtful.out);
+	const landed = load().posts.at(-1)!;
+	assert.equal(state().questions?.[0].inbox, undefined);
+	writeFileSync(agreement, text('one column, a header and a footer'));
+	const replaced = agree();
+	assert.equal(replaced.status, 0, replaced.out);
+	const sixth = load().posts.at(-1)!;
+	assert.notEqual(sixth.ref, landed.ref);
+	assert.deepEqual([sixth.reply_to, sixth.supersedes], [landed.ref, [landed.ref]], 'the landed card is closed by the next T1');
+	assert.deepEqual([state().questions?.map((x) => x.n), state().withdrawn?.at(-1)?.n], [[6], 5]);
 	console.log('CLI arms green');
 } finally {
 	rmSync(repo, { recursive: true, force: true });

@@ -149,11 +149,19 @@ export function replaceableAsk(state: State, ask: { to: string; text: string }, 
 	if (n === null && !q) return null;
 	if (!q) throw new Error(`no open question q${n}${open.length ? ` (open: ${open.map((x) => `q${x.n}`).join(', ')})` : ''}`);
 	if (q.to !== ask.to) throw new Error(`q${q.n} is to ${q.to}: only a question to ${ask.to} can be replaced by this ask`);
-	if (q.source) throw new Error(`q${q.n} comes from ${q.source}: the round asked it, and it closes with its answer (wf decide --q ${q.n} "<answer>"); ask anything else as a new question`);
+	if (q.source) throw new Error(`q${q.n} comes from ${q.source}: the round asked it, and it closes with its answer (${closesWith(q)}); ask anything else as a new question`);
 	if (q.inbox) throw new Error(`q${q.n} was sent already (${q.inbox.url}); the person may be reading it. Say more in its thread: wf ask --reply-to <message id> --body - (expects an answer) or wf inbox --reply-to <message id> --body - (expects none)`);
 	const doubt = sendInDoubt(q);
 	if (doubt) throw new Error(`${doubt}. Retry it unchanged first (wf inbox): it posts once, or answers with the message it posted. Replace it only once wf says it was not sent`);
 	return q;
+}
+
+// Pure: how a question the round asked is closed. T1's answer is a verdict on the agreed material, never a
+// `wf decide` (which refuses it): the person's reply, or `wf agree --verdict` for a ruling given elsewhere.
+function closesWith(q: Question): string {
+	return isT1(q)
+		? 'T1: the person\'s reply in the Inbox, recorded by wf next or wf inbox; a ruling they gave elsewhere: wf agree <round> --verdict <approved|changes-requested|dismissed> --sha <agreement-sha> --note "<their words>"; the material changed: wf agree <round> sends T1 again'
+		: `wf decide --q ${q.n} "<answer>"`;
 }
 
 // Pure: the state without open question n, kept under `withdrawn` with the time and the reason. Not a
@@ -165,7 +173,7 @@ export function withdrawQuestion(state: State, n: number, reason: string | null,
 	const open = state.questions ?? [];
 	const question = open.find((q) => q.n === n);
 	if (!question) throw new Error(`no open question q${n}${open.length ? ` (open: ${open.map((q) => `q${q.n}`).join(', ')})` : ''}`);
-	if (question.source) throw new Error(`q${n} comes from ${question.source}: it closes with its answer (wf decide --q ${n} "<answer>")`);
+	if (question.source) throw new Error(`q${n} comes from ${question.source}: it closes with its answer (${closesWith(question)})`);
 	if (question.inbox) throw new Error(`q${n} was sent (${question.inbox.url}): the person may answer it; record their answer with wf decide --q ${n}`);
 	const doubt = sendInDoubt(question);
 	if (doubt && !evenIfSent) throw new Error(`${doubt}. Retry it first (wf inbox); once it is sent, record the person's answer with wf decide --q ${n}. To withdraw it anyway, knowing the person may answer where wf no longer reads: wf ask --withdraw ${n} --even-if-sent "<why>"`);
@@ -331,22 +339,23 @@ export function inboxFailureLine(f: InboxFailure): string {
 
 // Send a message that expects no reply into the thread of `replyTo` through the round's transport, and
 // record it. A retry with the same words finds its record and posts nothing.
-export async function sendNote(worktree: string, inbox: QuestionInbox, o: { replyTo: string; body: string; attachments?: readonly string[] }): Promise<{ ref: string; url: string; notice?: string; replayed: boolean }> {
+// `supersedes`: earlier messages of that thread whose open cards this note closes (a T1 recorded elsewhere).
+export async function sendNote(worktree: string, inbox: QuestionInbox, o: { replyTo: string; body: string; attachments?: readonly string[]; supersedes?: readonly string[] }): Promise<{ ref: string; url: string; notice?: string; replayed: boolean }> {
 	if (!readState(worktree)) throw new Error('no round in .wf/state.json — run it in the round\'s worktree');
 	const attachments = [...(o.attachments ?? [])];
 	const key = noteKey(worktree, o.replyTo, o.body, attachments);
 	const known = readState(worktree)?.inbox_notes?.find((n) => n.key === key);
 	if (known) return { ref: known.ref, url: known.url, replayed: true };
-	const { ref, url, notice } = await inbox.post({ worktree, key, subject: o.body.split('\n')[0].slice(0, THREAD_NAME_MAX), body: o.body, reply_to: o.replyTo, ...(attachments.length ? { attachments } : {}) });
+	const { ref, url, notice } = await inbox.post({ worktree, key, subject: o.body.split('\n')[0].slice(0, THREAD_NAME_MAX), body: o.body, reply_to: o.replyTo, ...(attachments.length ? { attachments } : {}), ...(o.supersedes?.length ? { supersedes: [...o.supersedes] } : {}) });
 	writeState(worktree, (current) => (current.inbox_notes ?? []).some((n) => n.key === key) ? {} : { inbox_notes: [...(current.inbox_notes ?? []), { key, reply_to: o.replyTo, ref, url, at: new Date().toISOString() }] });
 	return { ref, url, ...(notice ? { notice } : {}), replayed: false };
 }
 
 // The durable reply is displayed on every resume until wf decide records the person's ruling. A T1
 // question is said as `wf next` says it (t1WaitLine), with the round's current agreement sha.
-export function inboxLines(state: State, t1: { sha: string | null; wf: string; branch: string } | null = null): string[] {
+export function inboxLines(state: State, t1: { sha: string | null; wf: string; branch: string; inbox: boolean } | null = null): string[] {
 	return (state.questions ?? []).filter((q) => q.to === 'user').flatMap((q) => {
-		if (t1 && isT1(q)) return [`q${q.n}: ${t1WaitLine(q, t1.sha, t1.wf, t1.branch).replace(/^wait user: /, '')}`];
+		if (t1 && isT1(q)) return [`q${q.n}: ${t1WaitLine(q, t1.sha, t1.wf, t1.branch, t1.inbox).replace(/^wait user: /, '')}`];
 		const label = `q${q.n}: ${q.text}${q.default ? ` (default: ${q.default})` : ''}`;
 		if (!q.inbox) return [`${label} · not posted`];
 		const line = `${label} · ${q.inbox.url}`;
@@ -391,7 +400,7 @@ export function parseInboxArgs(argv: readonly string[], idGap: ((id: string) => 
 }
 
 // Pure: what the agent reads about a failed send or read of T1 (a T1 question): `wf agree` sends it and
-// retries it, not `wf ask` (a T1 question is the round's own, so `wf ask --q`/`--withdraw` refuse it).
+// retries it, not `wf ask` (a T1 question is the round's own: `wf ask --q`/`--withdraw` refuse it and name `wf agree`).
 export function t1FailureLine(f: InboxFailure, agree: string): string {
 	if (f.op === 'read') return `wf inbox: T1 (q${f.n}): its reply was not read: ${f.error} — retry wf next or wf inbox`;
 	if (f.outcome === 'not-sent') return [
@@ -503,6 +512,6 @@ export async function syncAndShow(worktree: string, inbox: QuestionInbox, o: { a
 		process.exitCode = 2;
 		return;
 	}
-	const lines = inboxLines(current, { sha: agreementSha(worktree, current.class ?? null, current.folder ?? null), wf, branch });
+	const lines = inboxLines(current, { sha: agreementSha(worktree, current.class ?? null, current.folder ?? null), wf, branch, inbox: process.env.WF_NO_OPEN !== '1' });
 	console.log(lines.length ? lines.join('\n') : 'wf inbox: no open user questions');
 }
