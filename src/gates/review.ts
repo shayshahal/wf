@@ -28,6 +28,7 @@ import type { State } from '../round/state.ts';
 import { stepHistory } from '../round/friction.ts';
 import { runStep } from '../round/step.ts';
 import { nextAction, snapshotOf } from '../round/next.ts';
+import { isRecordsAside } from '../round/records.ts';
 
 const usage: () => never = () => {
   console.error('usage: wf review <round> [--checkpoint [--base <ref>]] | wf review <round> --done');
@@ -93,7 +94,7 @@ const currentIdentity = (worktree: string): ContentIdentity => {
 // files, not through the diff.
 function dirtyProduct(worktree: string, folder: string | null, notePath: string | null): string[] {
   const dirty = dirtyFiles(worktree);
-  return dirty.filter((p) => !approvalPaperworkExcluded(p, folder, notePath) && !(folder && (p === folder || p.startsWith(`${folder}/`))));
+  return dirty.filter((p) => !approvalPaperworkExcluded(p, folder, notePath) && !(folder && (p === folder || p.startsWith(`${folder}/`))) && !isRecordsAside(p));
 }
 
 // Pure: the files T2 is shown. The round folder's ASSESSMENT.md is read as a file, not through the

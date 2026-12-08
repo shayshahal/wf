@@ -80,6 +80,8 @@ assert.ok(assess.includes(`"You are the independent assessor of the wf round fea
 assert.match(assess, /never this session, and never an assessor that already reported\. After a repair, start a new one the same way\./);
 assert.ok(assess.includes(`End your turn with exactly this line and nothing else: \`${finalLine('feat/jx-1', 'assessor running')}\`.`), assess);
 assert.equal(finalLine('feat/jx-1', 'assessor running'), 'round feat/jx-1: assessor running — nothing for you');
+// Live smoke of #275: a failed assessor is stuck, not a reason to start another.
+assert.ok(assess.includes(`If its completion says it failed (an error from the host or the agent, and no assessment written), do not start another one: answer the parent with that error and \`${wf} next\`, then end your turn.`), assess);
 
 const agentT2 = lines('review: T2 — see the fix first', { base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions' });
 assert.match(agentT2, /T2 on refactor\/business-transactions may be done by an independent agent \(project rule agentT2Bases: refactor\/business-transactions\)/);
@@ -87,6 +89,7 @@ assert.match(agentT2, /Start it yourself, unless one you started is still runnin
 assert.ok(agentT2.includes(`You built none of this round and wrote none of its assessments. Run \`WF_NO_OPEN=1 ${wf} review feat/jx-1\` in that worktree and do what it prints.`), agentT2);
 assert.match(agentT2, /Never this session, an assessor, or a T2 agent that already reported\./);
 assert.ok(agentT2.includes(finalLine('feat/jx-1', 'T2 agent running')), agentT2);
+assert.match(agentT2, /If its completion says it failed \(an error from the host or the agent, and no verdict recorded\), do not start another one/);
 const personT2 = lines('review: T2 — see the fix first');
 assert.ok(personT2.includes(`T2 is the person's. Run \`${wf} review feat/jx-1\` yourself: it sends T2 to their Inbox`), personT2);
 assert.ok(personT2.includes(finalLine('feat/jx-1', "T2 waiting on the person's Inbox")), personT2);

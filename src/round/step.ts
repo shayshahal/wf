@@ -27,6 +27,7 @@ import { deliveredCommandGap } from './delivered-round.ts';
 import { correctionGate, correctionStateSha, outstandingCorrections } from './corrections.ts';
 import { shouldStopRoundServers } from './round-servers.ts';
 import { stopWorktreeServers } from '../worktrees/serve.ts';
+import { someNames } from './records.ts';
 
 // #138: judge root proof files at both handoffs, while the capture's owner can still repair it.
 function proofHandoffGap(toplevel: string, state: State): string | null {
@@ -42,8 +43,9 @@ function proofHandoffGap(toplevel: string, state: State): string | null {
 
 /** All build handoff gates, shared by direct step and next's recovery before it mutates state. */
 export function assessmentHandoffGap(toplevel: string, state: State): string | null {
+	// changedFiles leaves out a records folder wf set aside (#275 smoke: it counted, several hundred names in one line).
 	const dirty = changedFiles(toplevel).filter((f) => !isRoundPaperwork(f, state.folder ?? null));
-	if (dirty.length) return `commit the implementation before handoff: ${dirty.join(', ')}`;
+	if (dirty.length) return `commit the implementation before handoff: ${someNames(dirty, 10)}`;
 	// The handoff itself is mechanical: a committed tree and named proof. The project's protected-oracle
 	// rule is enforced at delivery (deliver.ts), where it reads the base the shipping branch carries.
 	const proof = proofHandoffGap(toplevel, state);

@@ -219,6 +219,13 @@ paths as before.
   `Round-Record: <repo>@<sha>:<slug>` and the PR body a `Round record:` link.
 - T2's approval stays one `tree:` hash: the product without the rounds folder, with the round's own
   record grafted back at its folder, which is the hash the same bytes made in the repository.
+- A plain rounds folder already in the checkout is taken in; what the records repository already has
+  is kept aside in `.<rounds>-wf-aside-*`, which git ignores and no handoff counts as the round's change.
+  A checkout of the records repository that wf did not make is left in place and refused with its cause:
+  a session host makes one in each new thread when the project folder holds its own clone of the records
+  repository (T3 treats it as a nested repository, and refuses a shared child's turn once wf moves it;
+  live smoke of #275, 2026-12-08). Keep such a clone out of the host (T3: `"ignoreRepositories":
+  ["bug-reports"]` in the project folder's `t3.json`), or make the project folder's copy a wf mount.
 - `wf reap` refuses while the mount holds an unpublished record commit, keeps the mount's uncommitted
   files in `~/.cache/wf-reaped`, and removes the mount.
 - `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a

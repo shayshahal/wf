@@ -5,7 +5,7 @@
 // contacts GitHub. The fixture project names its records repository with recordsForCheck; the real
 // project's stays null, and the in-repository checks elsewhere run with it null.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,7 +13,8 @@ import { approvalIdentity, trackerNotePath } from '../gates/content-identity.ts'
 import { foreignApprovalGap } from '../gates/foreign-paperwork.ts';
 import { findExistingRounds } from '../worktrees/new.ts';
 import { keepRoundPaperwork, recordsUnpublishedGap } from '../worktrees/reap.ts';
-import { earlierFolders, foreignMountChanges, graftRecord, isMounted, mountDir, mountRecords, publishRecord, recordsClonePath, recordsForCheck, recordTree, refreshRecords, showEarlier, slugOf, tracksRounds, unmountRecords, unpublishedRecords } from './records.ts';
+import { changedFiles } from '../gates/check.ts';
+import { earlierFolders, foreignRecordsCheckout, isRecordsAside, repositoryKey, someNames, foreignMountChanges, graftRecord, isMounted, mountDir, mountRecords, publishRecord, recordsClonePath, recordsForCheck, recordTree, refreshRecords, showEarlier, slugOf, tracksRounds, unmountRecords, unpublishedRecords } from './records.ts';
 
 const ROOT = mkdtempSync(join(tmpdir(), 'wf-records-'));
 for (const key of Object.keys(process.env)) if (key.startsWith('GIT_') || key.startsWith('T3_') || key.startsWith('T3CODE_')) delete process.env[key];
@@ -188,6 +189,25 @@ try {
 	write(join(wt4, 'bug-reports', 'fix-old', 'stray.txt'), 'stray\n');
 	const adopted = mountRecords(wt4);
 	check('a plain rounds folder is taken into the mount; what the records repository already has is kept aside and said', adopted.kind === 'mounted' && isMounted(wt4) && readFileSync(join(wt4, 'bug-reports', 'fix-p', 'TICKET.md'), 'utf8') === '# p\n' && adopted.lines.some((l) => l.includes('kept aside') && l.includes('fix-old')), JSON.stringify(adopted));
+	// Live smoke of #275 (2026-12-08): the folder set aside is never the round's change, and the line is short.
+	check('git ignores the folder set aside, so the handoff does not ask to commit it', !git(wt4, 'status', '--porcelain', '--untracked-files=all').includes('wf-aside'), git(wt4, 'status', '--porcelain', '--untracked-files=all'));
+	check('changedFiles leaves out a folder set aside, even one git would show', isRecordsAside('.bug-reports-wf-aside-abc/fix-old/stray.txt') && !isRecordsAside('src/bug-reports-wf-aside.ts') && !changedFiles(wt4).some((f) => f.includes('wf-aside')), JSON.stringify(changedFiles(wt4)));
+	check('a long list of names is cut to the first few and a count', someNames(Array.from({ length: 300 }, (_, i) => `r${i}`)) === 'r0, r1, r2, r3, r4 and 295 more' && someNames(['a', 'b']) === 'a, b');
+	check('the kept-aside line says how many, not every name', adopted.kind === 'mounted' && adopted.lines.some((l) => /kept aside in .* \(git ignores it\): 1 entry the records repository already has, fix-old$/.test(l)), JSON.stringify(adopted));
+	check('repository keys compare https, ssh and scp forms', repositoryKey('https://github.com/O/Memory.git') === 'github.com/o/memory' && repositoryKey('git@github.com:o/memory.git') === 'github.com/o/memory' && repositoryKey('ssh://git@github.com/o/memory') === 'github.com/o/memory' && repositoryKey('github.com/o/memory') === 'github.com/o/memory' && repositoryKey('https://github.com/o/other.git') !== 'github.com/o/memory');
+
+	// A checkout of the records repository a host made (T3 makes one per thread when the project folder holds
+	// its own clone of it): left in place and refused with the cause, never set aside.
+	const projectClone = join(ROOT, 'project-clone');
+	git(ROOT, 'clone', '-q', URL_, projectClone);
+	const wt6 = join(ROOT, 'wt6');
+	git(product, 'worktree', 'add', '-q', '-b', 'fix/host', wt6);
+	git(projectClone, 'worktree', 'add', '-q', '-b', 't3/thread', join(wt6, 'bug-reports'));
+	const foreign = mountRecords(wt6);
+	check('a host\'s checkout of the records repository is refused, with the cause and the fix', foreign.kind === 'refused' && foreign.why.includes('a checkout of github.com/o/memory that wf did not make') && foreign.why.includes('"ignoreRepositories": ["bug-reports"]') && foreign.why.includes('start the round in a new thread'), JSON.stringify(foreign));
+	check('…and left where it is', !isMounted(wt6) && git(join(wt6, 'bug-reports'), 'branch', '--show-current') === 't3/thread' && !readdirSync(wt6).some((n) => n.includes('wf-aside')), readdirSync(wt6).join(','));
+	check('a clone of another repository there is set aside as before', foreignRecordsCheckout(join(wt4, 'bug-reports'), { repo: 'github.com/o/other', branch: 'main' }) === null);
+	check('wf\'s own mount is not foreign', foreignRecordsCheckout(mountDir(wt4), { repo: 'github.com/o/memory', branch: 'main' }) === null || isMounted(wt4));
 	const legacy = join(ROOT, 'legacy');
 	git(ROOT, 'init', '-q', '-b', 'dev', legacy);
 	write(join(legacy, 'bug-reports', 'fix-a', 'TICKET.md'), 'a\n');

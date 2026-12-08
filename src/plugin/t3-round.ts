@@ -38,6 +38,9 @@ const DELEGATE = 'delegate_task with role "review", isolation "shared" (it works
 
 /** The one line a turn of the round ends with while it waits: T3 reports every turn's end to the parent (#275 review, 6). */
 export const finalLine = (branch: string, what: string) => `round ${branch}: ${what} — nothing for you`;
+/** A started agent whose completion is a failure, not a report: stuck, not a reason to start another (live smoke of #275). */
+const FAILED = (who: string, wf: string) => `If its completion says it failed (an error from the host or the agent, and no ${who}), do not start another one: answer the parent with that error and \`${wf} next\`, then end your turn.`;
+
 const endWith = (branch: string, what: string, lead = 'End') => `${lead} your turn with exactly this line and nothing else: \`${finalLine(branch, what)}\`.`;
 
 /** What the round does at a wait, by what the wait asks of it (next.ts roundWait). */
@@ -59,14 +62,14 @@ export function subagentNextLines(o: Parameters<SubagentRound['next']>[0]): stri
 		`${WHO} you run this round to its open PR yourself; the parent that started you is not in the loop.`,
 		`- Start the assessor yourself, unless one you started for this HEAD is still running: call orchestrator_capabilities once in this thread before your first delegate_task, then ${DELEGATE}. Its task, whole: "You are the independent assessor of the wf round ${branch} in ${worktree}${head ? `, at HEAD ${head}` : ''}. You built none of this work. Run \`${wf} brief assess\` in that worktree and do exactly what it prints. Fix nothing." Add what to check hardest.`,
 		'- Each assessment gets a new assessor: never this session, and never an assessor that already reported. After a repair, start a new one the same way.',
-		`- Then do not report to the parent. ${endWith(branch, 'assessor running')} The assessor's completion wakes you: run \`${wf} next\`.`,
+		`- Then do not report to the parent. ${endWith(branch, 'assessor running')} The assessor's completion wakes you: run \`${wf} next\`. ${FAILED('assessment written', wf)}`,
 	].join('\n');
 	if (first.startsWith('review: T2')) {
 		if (agentT2) return [
 			`${WHO} T2 on ${base} may be done by an independent agent (project rule agentT2Bases: ${agentT2}).`,
 			`- Start it yourself, unless one you started is still running: ${DELEGATE}. Its task, whole: "You are T2 for the wf round ${branch} in ${worktree}, under the project rule that an independent agent may do T2 on ${base}. You built none of this round and wrote none of its assessments. Run \`WF_NO_OPEN=1 ${wf} review ${branch}\` in that worktree and do what it prints."`,
 			'- Never this session, an assessor, or a T2 agent that already reported.',
-			`- Then do not report to the parent. ${endWith(branch, 'T2 agent running')} Its completion wakes you: run \`${wf} next\` (approved: deliver; changes requested: build again, then a new assessor).`,
+			`- Then do not report to the parent. ${endWith(branch, 'T2 agent running')} Its completion wakes you: run \`${wf} next\` (approved: deliver; changes requested: build again, then a new assessor). ${FAILED('verdict recorded', wf)}`,
 		].join('\n');
 		if (reviewInbox) return `${WHO} T2 is the person's. Run \`${wf} review ${branch}\` yourself: it sends T2 to their Inbox (the first run asks for a guide, the next one sends it). Then do not report to the parent. ${endWith(branch, "T2 waiting on the person's Inbox")} Their verdict wakes this thread: run the \`${wf} review ${branch} --done\` it printed, then \`${wf} next\`.`;
 		return `${WHO} T2 is the person's, and this wf has no Inbox to send it to. Answer the parent: what was built, what the assessments found, and that T2 waits on the person (\`${wf} review ${branch}\`).`;

@@ -31,6 +31,8 @@ assert.match(why(verdict({ kind: 'bound', path: tmpdir(), branch: 'x' })), /proj
 assert.match(why(verdict(t3(WF_ROOT))), /the shell is in .*but this session is bound to/);
 assert.match(why(verdict(t3(tmpdir()), facts({ main: tmpdir() }))), /main checkout/);
 assert.match(why(verdict(t3(tmpdir()), facts({ current: null }))), /detached/);
+assert.match(why(verdict(t3(tmpdir(), 't3/abc'), facts({ current: null }))), /HEAD is detached; adoption needs the branch the host created, t3\/abc: run git switch t3\/abc, then wf new again/, 'the refusal names the host\'s branch (#275 smoke)');
+assert.match(why(verdict(t3(tmpdir(), null), facts({ current: null }))), /the session host names no branch/);
 assert.match(why(verdict(t3(tmpdir()), facts({ current: 'dev' }))), /base or deploy branch; it is never renamed/);
 assert.match(why(verdict(t3(tmpdir(), 'main'), facts({ current: 'main' }))), /base or deploy branch/, 'main is a deploy branch, not adoptable');
 assert.match(why(verdict(t3(tmpdir(), 'trunk'), facts({ current: 'trunk', defaultBranch: 'trunk' }))), /base or deploy branch/, 'the remote default branch too');

@@ -67,6 +67,37 @@ const norm = (p: string) => resolve(p).replace(/\\/g, '/').replace(/\/$/, '').to
 
 /** `owner/name` of a `github.com/owner/name` repository. */
 export const repoName = (repo: string): string => repo.replace(/^https?:\/\//, '').replace(/^github\.com\//, '').replace(/\.git$/, '');
+/** Pure: the host/owner/name a git remote URL names (https, ssh or scp form), lowercased, for comparing two of them. */
+export const repositoryKey = (url: string): string => url.trim().replace(/^[a-z+]+:\/\//i, '').replace(/^[^@/]+@/, '').replace(':', '/').replace(/\.git$/i, '').replace(/\/+$/, '').toLowerCase();
+
+/** Pure: the folder name wf sets a plain rounds folder aside under, beside it (mountRecords). */
+export const asidePrefix = (rounds: string = roundsDir): string => `.${rounds.split('/').at(-1)}-wf-aside-`;
+
+/** Pure: whether a repo-relative path is inside a rounds folder wf set aside (never the round's change). */
+export const isRecordsAside = (path: string): boolean => path.replace(/\\/g, '/').split('/').some((part) => part.startsWith(asidePrefix()));
+
+/** Pure: a list of names said in one line: the first few, then how many more (#275 smoke: hundreds in one line). */
+export const someNames = (names: readonly string[], shown = 5): string => names.length <= shown ? names.join(', ') : `${names.slice(0, shown).join(', ')} and ${names.length - shown} more`;
+
+/**
+ * Why the rounds folder at `dir` must not be set aside, or null: it is a checkout of the records repository
+ * that wf did not make. A session host makes one in each new thread when the project folder holds its own
+ * clone of the records repository: T3 treats a folder with its own `.git` directory as a nested repository
+ * and gives every thread a worktree of it at the same path (live smoke of #275, 2026-12-08: someone cloned
+ * jeweleryx-memory into the T3 project folder, wf set T3's worktree aside, and T3 refused the next shared
+ * child's turn: "The bug-reports folder holds a separate checkout instead of the thread's worktree").
+ */
+export function foreignRecordsCheckout(dir: string, records: RecordsRepo): string | null {
+	if (!existsSync(join(dir, '.git'))) return null;
+	const top = git(dir, ['rev-parse', '--show-toplevel']);
+	if (top.status !== 0 || norm(top.stdout.trim()) !== norm(dir)) return null;
+	// The configured URL, not get-url's: an insteadOf rewrite (a mirror, a local path) is not another repository.
+	const origin = git(dir, ['config', '--get', 'remote.origin.url']);
+	if (origin.status !== 0 || repositoryKey(origin.stdout) !== repositoryKey(records.repo)) return null;
+	const owner = git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim();
+	return `${dir} is a checkout of ${records.repo} that wf did not make (its repository: ${owner || 'unknown'}), so wf leaves it in place: a session host made it, and moving it aside breaks the host's next turn. A host makes one in each new thread when the project folder holds its own clone of ${records.repo} at ${roundsDir}/ (T3 treats it as a nested repository). Fix the project folder: make its ${roundsDir}/ a wf mount (wf records there) instead of a clone, or tell the host to leave it out (T3: "ignoreRepositories": ["${roundsDir}"] in the project folder's t3.json). Then start the round in a new thread`;
+}
+
 export const cloneUrl = (records: RecordsRepo): string => `https://${records.repo.replace(/^https?:\/\//, '').replace(/\.git$/, '')}.git`;
 /** Where a record folder is on GitHub, at a commit. */
 export const recordUrl = (records: RecordsRepo, sha: string, slug: string): string => `https://${records.repo.replace(/^https?:\/\//, '').replace(/\.git$/, '')}/tree/${sha}/${slug.split('/').map(encodeURIComponent).join('/')}`;
@@ -187,12 +218,16 @@ export function mountRecords(worktree: string, o: { forceFetch?: boolean } = {})
 	if (git(clone.path, ['rev-parse', '--verify', '--quiet', `${remoteRef(records)}^{commit}`]).status !== 0) return { kind: 'refused', why: `the records repository ${records.repo} has no branch ${records.branch}` };
 	git(clone.path, ['worktree', 'prune']);
 	const dir = mountDir(worktree);
+	const foreign = foreignRecordsCheckout(dir, records);
+	if (foreign) return { kind: 'refused', why: foreign };
 	// A plain folder is set aside and taken back in after the mount: git adds a worktree only where nothing is.
 	let aside: string | null = null;
 	if (existsSync(dir)) {
 		if (readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true });
 		else {
-			aside = mkdtempSync(join(dirname(dir), `.${roundsDir.split('/').at(-1)}-wf-aside-`));
+			aside = mkdtempSync(join(dirname(dir), asidePrefix()));
+			// Never the round's change: git ignores it, so a handoff does not ask to commit it (#275 smoke).
+			excludeFromGit(worktree, `/${[...roundsDir.split('/').slice(0, -1), `${asidePrefix()}*`].join('/')}/`);
 			rmSync(aside, { recursive: true, force: true });
 			renameSync(dir, aside);
 		}
@@ -211,7 +246,7 @@ export function mountRecords(worktree: string, o: { forceFetch?: boolean } = {})
 			if (existsSync(join(dir, entry))) kept.push(entry);
 			else renameSync(join(aside, entry), join(dir, entry));
 		}
-		if (kept.length) lines.push(`records: kept aside in ${aside}, because the records repository already has them: ${kept.join(', ')}`);
+		if (kept.length) lines.push(`records: kept aside in ${aside} (git ignores it): ${kept.length} entr${kept.length === 1 ? 'y' : 'ies'} the records repository already has, ${someNames(kept)}`);
 		else rmSync(aside, { recursive: true, force: true });
 	}
 	lines.unshift(`records: ${records.repo} at ${must(dir, ['rev-parse', '--short', 'HEAD'])} mounted at ${roundsDir}/`);
