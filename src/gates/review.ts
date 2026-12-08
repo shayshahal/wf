@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule } from './agent-t2.ts';
+import { agentT2Rule, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -181,6 +181,18 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   }
   const target = reviewTarget(state.base ?? baseBranch, checkpoint, bi !== -1 ? argv[bi + 1] ?? null : null);
   if (argv.includes('--done')) return runReviewDone(worktree, round, target);
+  // A final review in the chat (WF_NO_OPEN=1) from a host's subagent is an agent's T2: refused, before it
+  // moves the round or writes a header, where the base keeps the person's T2 or the caller runs the round
+  // itself (#275 review, 4 and 5). A checkpoint is the person's: --done takes only their Inbox reply there.
+  const subagentT2 = !checkpoint && process.env.WF_NO_OPEN === '1' ? seams.subagentRound : null;
+  const agentT2 = agentT2Rule(state.base);
+  if (subagentT2) {
+    const own = Boolean(state.round_thread) && state.round_thread === subagentT2.thread;
+    if (!agentT2 || own) {
+      console.error(`wf review: ${subagentT2.t2Refusal({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), agentT2, own })}`);
+      process.exit(2);
+    }
+  }
   const base = target.base;
   // The stored class is the asserted one (B/C never downgrade); the measurement is only a fallback.
   const klass = state.class ?? classify(worktree, base);
@@ -251,12 +263,10 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
     appendDatedSection(file, renderSkeleton({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual }));
   }
   console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)`);
-  // A subagent round's final review in the chat: an agent's T2 where the project allows one (its steps take
-  // the place of the person's presentation), else the line that T2 here is the person's (plugin/t3-round.ts).
-  if (!checkpoint && process.env.WF_NO_OPEN === '1' && seams.subagentRound) {
-    const agentT2 = agentT2Rule(state.base);
-    console.log(seams.subagentRound.review({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), file, agentT2 }));
-    if (agentT2) return;
+  // The T2 agent's steps take the place of the person's presentation (plugin/t3-round.ts).
+  if (subagentT2 && agentT2) {
+    console.log(subagentT2.t2AgentSteps({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), file, agentT2 }));
+    return;
   }
   if (inbox) {
     const rerun = `wf review ${round}${checkpoint ? ` --checkpoint${bi !== -1 ? ` --base ${base}` : ''}` : ''}`;
@@ -411,6 +421,14 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
   // binding, but advancing on a stale approval is the #106 hole (2026-10-09). A checkpoint's review is
   // bound to its own `scope:` — an approval of a chunk is not the final review, or the reverse.
   if (verdict === 'approved') {
+    // Who may approve: an agent only on the project's agentT2Bases, and in a host's subagent only the
+    // person's Inbox reply elsewhere (agent-t2.ts; #275 review, 1: an agent approved T2 on main).
+    const sub = seams.subagentRound;
+    const who = t2ApprovalGap({ text, base: currentState.base, branch: round, checkpoint: target.kind === 'checkpoint', subagent: sub ? { thread: sub.thread, roundThread: currentState.round_thread ?? null } : null });
+    if (who) {
+      console.error(`wf review --done: ${who}`);
+      process.exit(2);
+    }
     const current = currentIdentity(worktree);
     const gap = target.scope ? scopedApprovalGap(text, current, target.scope) : approvalContentGap(text, current);
     if (gap) {

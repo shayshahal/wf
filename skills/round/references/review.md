@@ -164,5 +164,13 @@ The T2 agent:
   `REVIEW.md`, then runs `wf review <branch> --done`
 - does not deliver, post or merge
 
-wf cannot tell who wrote a verdict. The independence of the T2 agent is the responsibility of the
-session that starts it.
+`wf review --done` refuses these approvals:
+- an approval with a `t2-by: agent` line on a base that the project does not name
+- an agent's approval of a checkpoint
+- in a host's subagent, an approval that is not the person's Inbox reply, on a base that the project
+  does not name, and for every checkpoint
+- in a host's subagent, on a named base, an approval without the `t2-by:` line, or one from the
+  session that runs the round
+
+wf cannot tell which context wrote a verdict. That the T2 agent built none of the round is the
+responsibility of the session that starts it.

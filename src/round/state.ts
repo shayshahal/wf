@@ -79,6 +79,10 @@ export type State = {
 	made_by?: string;
 	// Who opened the worktree (seams.opener, at `wf new`), so a tool beside wf can show which agent it belongs to.
 	opened_by?: Record<string, string>;
+	// The host thread that runs the round as a subagent (T3: its T3CODE_THREAD_ID), recorded by `wf new` when it
+	// adopts that thread's own checkout. Only this thread is told to run the round itself; the assessor and T2
+	// agent it starts are subagents too, and get only their own text (plugin/t3-round.ts, #275 review 5).
+	round_thread?: string;
 	// The phase worker's harness session, as a reference (round/session.ts): recorded when its brief
 	// runs (pi's PI_SESSION_ID/PI_SESSION_FILE) or its own Claude hook fires (the subagent's agent_id /
 	// agent_transcript_path, never the main session's fields), so the round names the worker rather than

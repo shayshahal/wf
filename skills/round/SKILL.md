@@ -77,15 +77,19 @@ It does not start an agent. After each action, run it again.
 | `post:` | Follow `wf notes`. Run the post command of the project. Before the merge, notify that the linked PR awaits the human merge. `(posted)` records that notification. After confirmed delivery, use the same command to reconcile the remaining tracker obligations, also the sections that were already notified. Done when the project confirms completion and `wf next` advances. A notification mark alone is not tracker completion. |
 | `done:` | If it says the merged base is RED or NOT CHECKED, tell the user first. Leave the bound session of the round. Run the named `wf reap` from a surviving checkout or session. Then report the delivered PR and the cleanup result. Clean up with the wf that wrote the state of this round. An older copy does not check the version of the target round when it reaps from another checkout. It can delete unfinished tracker work. |
 
-**A round in a subagent.** A host can run a round as a subagent of another session, the parent. When
-the host lines that `wf next` prints say so, run the round to its open PR yourself. The parent is not
-in the loop.
-- At `work assess:`, start a fresh assessor yourself, as the lines say. After each repair, start a
-  new one. Never assess in this session. Never give the work to an assessor again.
+**A round in a subagent.** A host can run a round as a subagent of another session, the parent.
+Then `wf next` prints extra lines for this host under its instruction, in the session that runs the
+round only. When it does, run the round to its open PR yourself. The parent is not in the loop.
+- At `work assess:`, start a fresh assessor yourself, as the lines say. Each assessment gets a new
+  assessor, also after a repair. Never assess in this session. Never reuse an assessor that already
+  reported.
 - At `review: T2`, start a fresh T2 agent only where the project lets an agent do T2
   ([agent T2](references/review.md#agent-t2)). Otherwise T2 is the person's: send it with `wf review`.
-- At a wait for the person, make sure that it is in their Inbox. Then end your turn. Do not report
-  the wait to the parent.
+  A checkpoint review is always the person's.
+- At a wait, do what the lines say. They name the command that sends it to the person's Inbox, or
+  tell you that wf has no route to the person.
+- Each time you end your turn while you wait, end it with only the fixed line that the lines give,
+  for example `round <branch>: waiting on the person's Inbox (q3) — nothing for you`.
 - Answer the parent only when the PR is open, when you are stuck on something that the rules do not
   let you solve, and one more time after the merge is reconciled.
 
@@ -152,8 +156,9 @@ Keep these guarantees on every harness:
   the mount gets it from `wf records`.
 
 Only the final T2 authorizes `wf deliver`. The person gives it. An independent agent can give it
-only on a base where the project allows it ([agent T2](references/review.md#agent-t2)). Change only the worktree of this round. Respect
-the protected project files and hooks. Never bypass them with `--no-verify`.
+only on a base where the project allows it ([agent T2](references/review.md#agent-t2)). Change only
+the worktree of this round. Respect the protected project files and hooks. Never bypass them with
+`--no-verify`.
 
 If the harness fails, you can need a separate authorized worktree or a repair. Then:
 1. Isolate the failing command.

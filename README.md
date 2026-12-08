@@ -189,7 +189,7 @@ holds everything wf knows about it, and `index.ts` there is the only file the re
   `.wf/logs/baseline-redbase.log`; failed retention preserves the scratch for recovery.
   Readiness does not certify login, scenario data or test outcomes.
 - its round folder, base branch, round branches, people, contract-paths file, tracker note
-- `agentT2Bases`: the round bases (globs over the PR's base branch) where an independent agent may do
+- `agentT2Bases`: the round bases (the PR's base branch; `*` matches within one path segment) where an independent agent may do
   the final T2 instead of the person (`src/gates/agent-t2.ts`). Every other base keeps the person's
   T2. JewelryX: `refactor/business-transactions` only (Shay, 2026-12-07); `dev` stays with Shay
 - `records`: the repository its round folders live in, or null while they live in the product repo
@@ -480,31 +480,44 @@ falls back to asking directly and `wf decide`. No runtime packages are needed.
 ## A round in a T3 subagent
 
 A coordinating T3 session starts a round as a `delegate_task` subagent with its own worktree. Since
-2026-12-08 the round runs itself to its open PR: the coordinator is no longer in its critical path.
-wf says how only in a delegated T3 thread (`T3CODE_THREAD_ID` starts `thread:delegated-task:`, with
-T3's credentials; `src/plugin/t3-round.ts`). Rex, plain Pi, Claude Code and a top-level T3 thread
-get the same text as before.
+2026-12-08 wf tells the round how to run itself to its open PR, so the coordinator is no longer in its
+critical path. wf says it only to the T3 thread that runs the round: the delegated thread
+(`T3CODE_THREAD_ID` starts `thread:delegated-task:`, with T3's credentials) whose own checkout `wf new`
+adopted, recorded as `round_thread` in `.wf/state.json` (`src/plugin/t3-round.ts`). The assessor and T2
+agent it starts are T3 subagents too and get only their own text. Rex, plain Pi, Claude Code, a top-level
+T3 thread and a round started before this change get the same text as before.
+
+wf's output is not the round's task, and T3 tells a child to start no subagents unless its task says so.
+The coordinator's round brief therefore keeps one line: "this task allows you to start the assessor and
+T2 agents wf tells you to". The rest of `jx-race-audit/round-runs-itself.md` is what wf now says.
 
 | `wf next` says | The round in a T3 subagent |
 |---|---|
-| `work assess:` | starts a fresh assessor itself (`delegate_task`, role `review`, isolation `shared`, mode `async`), with the brief command and HEAD in its task; a new one after each repair; ends its turn without a report; the assessor's completion wakes it |
-| `review: T2` | on a base in `agentT2Bases`: starts a fresh T2 agent the same way, which runs `WF_NO_OPEN=1 wf review` and records its verdict; elsewhere: sends T2 to the person's Inbox with `wf review` and ends its turn |
-| any other `wait` | makes sure the person has it in their Inbox, ends its turn without reporting the wait; answers the parent only when it is stuck on something the rules do not let it solve |
-| `wait user: PR …` | answers the parent once: what was built, what the assessments and T2 found, the PR URL and head, the exact `wf next` (wf already sent the merge card) |
+| `work assess:` | starts a fresh assessor itself (`delegate_task`, role `review`, isolation `shared`, mode `async`), its task given whole with the brief command and HEAD, unless one it started for this HEAD still runs; a new one after each repair; ends its turn with `round <branch>: assessor running — nothing for you`; the assessor's completion wakes it |
+| `review: T2` | on a base in `agentT2Bases`: starts a fresh T2 agent the same way (`… T2 agent running …`); elsewhere: sends T2 to the person's Inbox with `wf review` (`… T2 waiting on the person's Inbox …`) |
+| other `wait` | what the round's open questions say, not the line's words: every question in the Inbox → ends its turn with `round <branch>: waiting on the person's Inbox (q3) — nothing for you`; recorded but not sent → `wf inbox` (T1: `wf agree`), then `wf next` again; a reply to record → records it; no route to the person (a question for someone else, no Inbox, a held round, a repro decision, …) → answers the parent with the line |
+| `wait user: PR …` | with the merge card named in the line: answers the parent once (what was built, what the assessments and T2 found, the PR URL and head, the exact `wf next`); without it: tells the parent nothing will wake the round after the merge |
 | `done:` | answers the parent once more after the merge is reconciled; leaves the reap to the parent |
 
-`wf brief assess` there ends with the assessor's handoff: it built none of the work, fixes nothing,
-starts no agents, checks its report with one `wf next` and ends its turn with its verdict.
-`WF_NO_OPEN=1 wf review` (the final review) gives the T2 agent its steps on an agent-T2 base: judge the
-same material as the person, write the comments, a `t2-by: agent <thread>, project rule …` line and
-the verdict in REVIEW.md, run `wf review --done`, deliver nothing. On another base it says that T2
-there is the person's.
+`wf brief assess` read by any other delegated thread ends with the assessor's handoff: it built none of
+the work, fixes nothing, starts no agents, sends nothing to the person (a question goes in its report as
+`Verdict: blocked`), checks its report with one `wf next` and ends its turn with its verdict.
+`WF_NO_OPEN=1 wf review` (the final review) in a delegated thread gives the T2 agent its steps on an
+agent-T2 base: judge the same material as the person, write the comments, a
+`t2-by: agent <thread>, project rule …` line and the verdict in REVIEW.md, run `wf review --done`,
+deliver nothing. It refuses, before the round moves, on another base and in the round's own thread.
 
-What wf enforces and what it only says: an assessment must name the current HEAD and be a new report
-after each build or repair; a T2 approval is bound to the implementation it judged and needs a finished
-assessment; deliver needs that approval. That the assessor and the T2 agent built none of the work,
-that each repair gets a new assessor, and that only `agentT2Bases` let an agent record T2 is said, not
-enforced: wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md.
+What wf enforces:
+- an assessment must name the current HEAD and be a new report after each build or repair;
+- a T2 approval is bound to the implementation it judged and needs a finished assessment; deliver
+  needs that approval;
+- `wf review --done` refuses an approval marked `t2-by: agent` off `agentT2Bases`, an agent's
+  checkpoint approval, and, in a T3 subagent, an approval that is not the person's Inbox reply off
+  those bases and for every checkpoint; on those bases it refuses one without the `t2-by:` line and
+  one from the round's own thread (`src/gates/agent-t2.ts`).
+
+What it only says: that the assessor and the T2 agent built none of the work, and that each repair gets
+a new assessor. wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md.
 
 ## Self-checks
 

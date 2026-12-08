@@ -1,77 +1,127 @@
 // t3-round.selfcheck.ts — node src/plugin/t3-round.selfcheck.ts → exit 0 when green.
-// A round in a T3 subagent runs itself to its open PR (2026-12-08): what `wf next`, `wf brief assess` and
-// `WF_NO_OPEN=1 wf review` tell it, only in a delegated T3 thread, and the same commands outside one
-// printing exactly what they printed before.
+// A round in a T3 subagent runs itself to its open PR (2026-12-08; #275 review): what `wf next`, `wf brief
+// assess` and `WF_NO_OPEN=1 wf review` tell the thread that runs the round, what its assessor and T2 agent
+// get instead, what `wf review --done` refuses, and the same commands outside a subagent printing exactly
+// what they printed before.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fixtureRepo } from '../fixture-template.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { plug, seams } from '../seams.ts';
+import type { RoundWait } from '../seams.ts';
+import type { Question } from '../round/state.ts';
 import { handoffText, runBrief } from '../round/brief.ts';
-import { runNext, subagentRoundLines } from '../round/next.ts';
+import { roundWait, runNext, subagentRoundLines } from '../round/next.ts';
 import { runReview } from '../gates/review.ts';
-import { isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentReviewLines, t3SubagentRound } from './t3-round.ts';
+import { finalLine, isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentT2AgentSteps, subagentT2Refusal, t3SubagentRound } from './t3-round.ts';
 import { t3SessionSeams } from './t3code.ts';
 
 // ── where it applies: a delegated T3 thread with T3's credentials, nowhere else
-const DELEGATED = 'thread:delegated-task:command%3Amcp%3A11000cdb%3Adelegate-task%3Around-jx-1';
+const ROUND = 'thread:delegated-task:command%3Amcp%3A11000cdb%3Adelegate-task%3Around-jx-1';
+const ASSESSOR = 'thread:delegated-task:command%3Amcp%3A22000cdb%3Adelegate-task%3Aassess-jx-1-1';
 const MCP = { T3_MCP_URL: 'http://127.0.0.1:3773/mcp', T3_MCP_BEARER_TOKEN: 'secret-not-for-output' };
 const ACP = { T3_ACP_MCP_ENDPOINT: 'http://127.0.0.1/acp', T3_ACP_MCP_AUTHORIZATION: 'Bearer secret-not-for-output' };
-assert.equal(isT3Subagent({ T3CODE_THREAD_ID: ` ${DELEGATED} ` }), true);
+assert.equal(isT3Subagent({ T3CODE_THREAD_ID: ` ${ROUND} ` }), true);
 assert.equal(isT3Subagent({ T3CODE_THREAD_ID: 'mcp:d792bc7e-dd88' }), false);
+assert.equal(isT3Subagent({ T3CODE_THREAD_ID: `mcp:x/${ROUND}` }), false, 'the shape is anchored at the start (L1)');
 assert.equal(isT3Subagent({}), false);
 assert.equal(t3SessionSeams({}).subagentRound, null, 'no host: the kit\'s text');
 assert.equal(t3SessionSeams({ PI_SESSION_ID: 'p', REX_SESSION: 'r' }).subagentRound, null, 'Rex or plain Pi: the kit\'s text');
 assert.equal(t3SessionSeams({ ...MCP, T3CODE_THREAD_ID: 'mcp:d792bc7e-dd88' }).subagentRound, null, 'a top-level T3 thread keeps its text');
 assert.equal(t3SessionSeams({ ...MCP }).subagentRound, null, 'T3 without a thread id keeps its text');
-assert.equal(t3SessionSeams({ T3CODE_THREAD_ID: DELEGATED }).subagentRound, null, 'a thread id without T3\'s credentials is not a T3 session');
-assert.ok(t3SessionSeams({ ...MCP, T3CODE_THREAD_ID: DELEGATED }).subagentRound);
-assert.ok(t3SessionSeams({ ...ACP, T3CODE_THREAD_ID: DELEGATED }).subagentRound);
+assert.equal(t3SessionSeams({ T3CODE_THREAD_ID: ROUND }).subagentRound, null, 'a thread id without T3\'s credentials is not a T3 session');
+assert.equal(t3SessionSeams({ ...MCP, T3CODE_THREAD_ID: ROUND }).subagentRound?.thread, ROUND);
+assert.equal(t3SessionSeams({ ...ACP, T3CODE_THREAD_ID: ` ${ROUND} ` }).subagentRound?.thread, ROUND);
 
-// ── the lines under each `wf next` instruction (pure)
+// ── what a wait asks of the round, from its state (#275 review, 2)
 const wf = 'node "C:/wf/env/wf.mjs"';
-const at: { worktree: string; branch: string; head: string | null; wf: string; base: string; agentT2: string | null; reviewInbox: boolean } = { worktree: 'C:/wt/jeweleryx/t3-1', branch: 'feat/jx-1', head: 'abc123', wf, base: 'dev', agentT2: null, reviewInbox: true };
-const lines = (say: string, patch: Partial<typeof at> = {}) => subagentNextLines({ ...at, say, ...patch });
-const assess = lines(`work assess: run \`${wf} brief assess\` in this worktree and do exactly what it prints — a fresh independent reviewer context is required`) ?? '';
-assert.match(assess, /^round in a T3 subagent \(for the session that runs this round; an assessor or T2 agent it started ignores this\): you run this round to its open PR yourself/);
-assert.match(assess, /call orchestrator_capabilities once in this thread before your first delegate_task, then delegate_task with role "review", isolation "shared" \(it works in this worktree\) and mode "async"/);
+const q = (n: number, patch: Partial<Question> = {}): Question => ({ n, to: 'user', text: `question ${n}`, asked: '2026-12-08T00:00:00.000Z', ...patch });
+const t1 = (patch: Partial<Question> = {}) => q(4, { text: 'T1: approve the agreed material (agreement-sha s1)', source: 'AGREEMENT-REVIEW.md#agreement-sha:s1', ...patch });
+const sent = { ref: 'msg_1', url: 'http://inbox/#msg_1' };
+const waitOf = (say: string, questions: Question[] = [], inbox = true) => roundWait(say, { questions, t1Sha: 's1', inbox, wf, branch: 'feat/jx-1' });
+const stuck: RoundWait = { kind: 'stuck' };
+for (const say of [
+	`wait user: the repro result is in the agreement — the person decides. Go on: \`${wf} step build\``,
+	`wait user: T2 was closed without a verdict — \`${wf} review feat/jx-1\` again when they are ready`,
+	'wait user: BLOCKED.md has no Question: line — read it',
+	'wait user: confirmed delivery receipt missing; restore original delivery evidence before tracker completion',
+	'wait user: step "x" has no next action',
+	'wait user: the round is held (wf step <name> resumes it)',
+	'wait remote: gh is down; retry wf next when the remote can settle the published candidate',
+]) assert.deepEqual(waitOf(say), stuck, say);
+assert.deepEqual(waitOf('wait user: q3 the reviewer explicitly blocked the round. Read ASSESSMENT.md and rule', [q(3, { source: 'ASSESSMENT.md#h#report:x' })]), { kind: 'send', commands: [`${wf} inbox`] }, 'a question wf next recorded itself is sent with wf inbox');
+assert.deepEqual(waitOf('wait user: q3 x', [q(3, { inbox_message: { key: 'k', subject: 's', body: 'b' }, inbox_send: { at: 't', outcome: 'not-sent' } })]), { kind: 'send', commands: [`${wf} inbox`] });
+assert.deepEqual(waitOf('wait user: q3 x\nwait user: q5 y', [q(3, { inbox: sent }), q(5, { inbox: sent })]), { kind: 'inbox', questions: 'q3, q5' });
+assert.deepEqual(waitOf('wait user: q3 x', [q(3, { inbox: { ...sent, reply: { ref: 'msg_2', text: 'yes', sequence: 1 } } })]), { kind: 'act' }, 'a reply waits to be saved and ruled on');
+assert.deepEqual(waitOf('wait saar: q3 x', [q(3, { to: 'saar' })]), stuck, 'a question for someone wf cannot reach');
+assert.deepEqual(waitOf('wait user: q3 x', [q(3)], false), stuck, 'no Inbox here (or WF_NO_OPEN=1)');
+assert.deepEqual(waitOf('wait user: T1 on the agreement is recorded (q4) but not sent', [t1()]), { kind: 'send', commands: [`${wf} agree feat/jx-1`] });
+assert.deepEqual(waitOf('wait user: T1 (q4): in doubt', [t1({ inbox_send: { at: 't', outcome: 'unknown' } })]), { kind: 'send', commands: [`${wf} inbox`] });
+assert.deepEqual(waitOf('wait user: T1 on the agreement is in the person\'s Inbox (q4)', [t1({ inbox: sent })]), { kind: 'inbox', questions: 'q4' });
+assert.deepEqual(waitOf('wait user: T1 (q4) was sent for agreement-sha s0', [t1({ source: 'AGREEMENT-REVIEW.md#agreement-sha:s0', inbox: sent })]), { kind: 'send', commands: [`${wf} agree feat/jx-1`] });
+assert.deepEqual(waitOf('wait user: the person\'s reply to T1 (q4) is approved', [t1({ inbox: { ...sent, reply: { ref: 'm', text: 'ok', sequence: 1, answers: [{ prompt: 'p', selected: ['Approve'] }] } } })]), { kind: 'send', commands: [`${wf} inbox`] });
+assert.deepEqual(waitOf('wait user: the person replied to T1 (q4) without picking', [t1({ inbox: { ...sent, reply: { ref: 'm', text: 'why?', sequence: 1 } } })]), { kind: 'act' });
+assert.deepEqual(waitOf(`wait user: T1 on AGREEMENT.md is not sent to the person yet — \`${wf} agree feat/jx-1\` sends it to their Inbox`), { kind: 'send', commands: [`${wf} agree feat/jx-1`] });
+assert.deepEqual(waitOf(`wait user: T1 on AGREEMENT.md — \`${wf} agree feat/jx-1\``, [], false), stuck);
+assert.deepEqual(waitOf('wait user: blocked — which label?'), { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] });
+assert.equal(waitOf('wait user: PR https://x/pull/9 remains open'), null, 'the open PR has its own line');
+assert.equal(waitOf('work build: x'), null);
+
+// ── the lines under each instruction (pure)
+const at = { worktree: 'C:/wt/jeweleryx/t3-1', branch: 'feat/jx-1', head: 'abc123' as string | null, wf, base: 'dev', agentT2: null as string | null, reviewInbox: true, wait: null as RoundWait | null };
+const lines = (say: string, patch: Partial<typeof at> = {}) => subagentNextLines({ ...at, say, ...patch }) ?? '';
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const assess = lines(`work assess: run \`${wf} brief assess\` in this worktree and do exactly what it prints — a fresh independent reviewer context is required`);
+assert.match(assess, /^round in a T3 subagent: you run this round to its open PR yourself/);
+assert.match(assess, /Start the assessor yourself, unless one you started for this HEAD is still running: call orchestrator_capabilities once in this thread before your first delegate_task, then delegate_task with role "review", isolation "shared" \(it works in this worktree\) and mode "async"/);
 assert.ok(assess.includes(`"You are the independent assessor of the wf round feat/jx-1 in C:/wt/jeweleryx/t3-1, at HEAD abc123. You built none of this work. Run \`${wf} brief assess\` in that worktree and do exactly what it prints. Fix nothing."`), assess);
-assert.match(assess, /never this session, never one you started before\. After a repair, start a new one the same way\./);
-assert.match(assess, new RegExp(`end your turn without a report to the parent\\. The assessor's completion wakes you: run \`${wf.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} next\``));
+assert.match(assess, /never this session, and never an assessor that already reported\. After a repair, start a new one the same way\./);
+assert.ok(assess.includes(`End your turn with exactly this line and nothing else: \`${finalLine('feat/jx-1', 'assessor running')}\`.`), assess);
+assert.equal(finalLine('feat/jx-1', 'assessor running'), 'round feat/jx-1: assessor running — nothing for you');
 
-const agentT2 = lines('review: T2 — see the fix first', { base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions' }) ?? '';
+const agentT2 = lines('review: T2 — see the fix first', { base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions' });
 assert.match(agentT2, /T2 on refactor\/business-transactions may be done by an independent agent \(project rule agentT2Bases: refactor\/business-transactions\)/);
+assert.match(agentT2, /Start it yourself, unless one you started is still running/);
 assert.ok(agentT2.includes(`You built none of this round and wrote none of its assessments. Run \`WF_NO_OPEN=1 ${wf} review feat/jx-1\` in that worktree and do what it prints.`), agentT2);
-assert.match(agentT2, /Never this session, an assessor or an earlier T2 agent\./);
-assert.match(agentT2, /end your turn without a report to the parent/);
-const personT2 = lines('review: T2 — see the fix first') ?? '';
+assert.match(agentT2, /Never this session, an assessor, or a T2 agent that already reported\./);
+assert.ok(agentT2.includes(finalLine('feat/jx-1', 'T2 agent running')), agentT2);
+const personT2 = lines('review: T2 — see the fix first');
 assert.ok(personT2.includes(`T2 is the person's. Run \`${wf} review feat/jx-1\` yourself: it sends T2 to their Inbox`), personT2);
+assert.ok(personT2.includes(finalLine('feat/jx-1', "T2 waiting on the person's Inbox")), personT2);
 assert.doesNotMatch(personT2, /delegate_task|WF_NO_OPEN/);
-const noInbox = lines('review: T2 — see the fix first', { reviewInbox: false }) ?? '';
-assert.match(noInbox, /no Inbox to send it to\. Answer the parent/);
+assert.match(lines('review: T2 — see the fix first', { reviewInbox: false }), /no Inbox to send it to\. Answer the parent/);
 
-for (const wait of ['wait user: q2 which label?', 'wait user: q2 a\nwait user: q3 b', `wait user: T1 on AGREEMENT.md is not sent to the person yet — \`${wf} agree feat/jx-1\` sends it to their Inbox`, 'wait user: harness — no browser', 'wait remote: gh is down']) {
-	const said = lines(wait) ?? '';
-	assert.match(said, /a wait for the person goes to their Inbox, never to the parent\..*end your turn without a report: their reply wakes this thread\. Answer the parent only when you are stuck/, wait);
-}
-const pr = lines('wait user: PR https://github.com/o/r/pull/9 remains open for human merge (merge card: u; the person\'s "done" wakes this session); after it merges run `wf deliver` to reconcile, then `wf next`') ?? '';
-assert.match(pr, /If you have not yet, answer the parent now, once: what was built, what the assessments and T2 found, the PR URL and head, and the exact `.* next`\. Then end your turn\./);
-assert.match(pr, /"done" on the merge card wakes this thread: run `.* deliver`, then `.* next`/);
-assert.doesNotMatch(pr, /never to the parent/);
-const done = lines(`done: \`${wf} reap feat/jx-1\``) ?? '';
-assert.match(done, /Answer the parent once more: the merge, the merged-base result, and this `done:` line\. Leave the reap to the parent\./);
+const inboxWait = lines('wait user: q2 a\nwait user: q3 b', { wait: { kind: 'inbox', questions: 'q2, q3' } });
+assert.ok(inboxWait.includes(`Do not report it to the parent. End your turn with exactly this line and nothing else: \`round feat/jx-1: waiting on the person's Inbox (q2, q3) — nothing for you\`.`), inboxWait);
+assert.ok(lines('wait user: q3 x', { wait: { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] } }).includes(`Run \`${wf} ask --blocked\`, then \`${wf} inbox\`, then \`${wf} next\` again; do not end your turn before it is sent.`));
+assert.match(lines('wait user: q3 x', { wait: { kind: 'act' } }), /this wait needs you first: do what the line says/);
+assert.match(lines('wait user: step "x" has no next action', { wait: stuck }), new RegExp(`no route to the person for this wait.*Answer the parent: this line, what you tried, and \`${esc(wf)} next\`\\. Then end your turn\\.`));
+assert.equal(subagentNextLines({ ...at, say: 'wait user: q3 x', wait: null }), null);
+
+// #275 review, 3: the line promises the card's wake only when the instruction names the card.
+const prWithCard = lines('wait user: PR https://github.com/o/r/pull/9 remains open for human merge (merge card: http://inbox/#c; the person\'s "done" wakes this session); after it merges run `wf deliver` to reconcile, then `wf next`');
+assert.match(prWithCard, /wf sent the merge card\. If you have not yet, answer the parent now, once: what was built, what the assessments and T2 found, the PR URL and head, and the exact `.* next`\. Otherwise end your turn with exactly this line and nothing else: `round feat\/jx-1: PR open, waiting on the person's merge — nothing for you`\./);
+assert.match(prWithCard, /"done" on the merge card wakes this thread: run `.* deliver`, then `.* next`/);
+const prNoCard = lines('wait user: PR https://github.com/o/r/pull/9 remains open for human merge; after it merges run `wf deliver` to reconcile, then `wf next`');
+assert.match(prNoCard, /wf has not sent the merge card, so nothing will wake this thread after the merge\..*the parent must resume this round after the merge/);
+assert.doesNotMatch(prNoCard, /wakes this thread: run/);
+assert.match(lines(`done: \`${wf} reap feat/jx-1\``), /Answer the parent once more: the merge, the merged-base result, and this `done:` line\. Leave the reap to the parent\./);
 for (const quiet of ['work build: run `wf brief build`', 'work agree: run `wf brief agree`', 'deliver: T2 approved — `wf deliver`', 'post: JX-1 — fill', 'classify: the round measures class B', 'follow-up: x'])
-	assert.equal(lines(quiet), null, quiet);
+	assert.equal(subagentNextLines({ ...at, say: quiet }), null, quiet);
 
-// the agent T2 decision comes from the round's base, and the Inbox is asked only at T2
+// Only the thread that runs the round gets them (#275 review, 5); the agent T2 decision comes from its base,
+// and the Inbox is asked only at the person's T2.
 {
 	let asked = 0;
 	const reviewInbox = () => { asked++; return true; };
-	const round = t3SubagentRound({ T3CODE_THREAD_ID: DELEGATED });
-	const o = { worktree: 'C:\\wt\\x', branch: 'feat/jx-1', head: 'h', entry: 'C:/wf/env/wf.mjs', reviewInbox };
+	const round = t3SubagentRound({ T3CODE_THREAD_ID: ROUND });
+	const assessor = t3SubagentRound({ T3CODE_THREAD_ID: ASSESSOR });
+	const o = { worktree: 'C:\\wt\\x', branch: 'feat/jx-1', head: 'h', entry: 'C:/wf/env/wf.mjs', roundThread: ROUND, wait: null, reviewInbox };
 	assert.equal(subagentRoundLines('review: T2 — x', { ...o, base: 'origin/dev' }, null), null, 'no subagent seam: nothing');
+	assert.equal(subagentRoundLines('review: T2 — x', { ...o, base: 'origin/refactor/business-transactions' }, assessor), null, 'an assessor or T2 agent is never told to start one');
+	assert.equal(subagentRoundLines('work assess: x', { ...o, base: 'origin/dev', roundThread: undefined }, round), null, 'a round that recorded no thread keeps its text');
 	assert.match(subagentRoundLines('review: T2 — x', { ...o, base: 'origin/refactor/business-transactions' }, round) ?? '', /independent agent \(project rule agentT2Bases: refactor\/business-transactions\)/);
 	assert.match(subagentRoundLines('review: T2 — x', { ...o, base: 'origin/dev' }, round) ?? '', /T2 is the person's/);
 	assert.match(subagentRoundLines('review: T2 — x', { ...o, base: null }, round) ?? '', /T2 is the person's/);
@@ -80,23 +130,24 @@ for (const quiet of ['work build: run `wf brief build`', 'work agree: run `wf br
 	assert.equal(asked, 2, 'not asked away from T2');
 }
 
-// ── the assessor's handoff and the T2 agent's steps (pure)
-const assessor = subagentAssessHandoff({ folder: 'bug-reports/r', assessmentFile: 'ASSESSMENT.md' });
-assert.match(assessor, /^\n## Handoff\n\nYou are the assessor a wf round started as a T3 subagent\. You built none of this work; if you did, stop and say so\. Fix nothing, start no agents, and send nothing to the person\./);
-assert.match(assessor, /After writing `bug-reports\/r\/ASSESSMENT\.md` as specified above, run `wf next` once to check that wf takes it/);
-assert.match(assessor, /end your turn with your verdict and the first line `wf next` printed\. Your completion wakes the round/);
-const t2 = subagentReviewLines({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', file: 'C:/wt/x/bug-reports/r/REVIEW.md', agentT2: 'refactor/business-transactions', thread: DELEGATED });
+// ── the assessor's handoff, the T2 agent's steps and the refusals (pure)
+const assessorHandoff = subagentAssessHandoff({ folder: 'bug-reports/r', assessmentFile: 'ASSESSMENT.md' });
+assert.match(assessorHandoff, /^\n## Handoff\n\nYou are the assessor a wf round started as a T3 subagent\. You built none of this work; if you did, stop and say so\. Fix nothing, start no agents, and send nothing to the person: no `wf ask`, `wf agree` or `wf review`/);
+assert.match(assessorHandoff, /A question or a blocker for the person goes in your report as `Verdict: blocked`, with the question in it; the round asks it\./, '#275 review, 7');
+assert.match(assessorHandoff, /After writing `bug-reports\/r\/ASSESSMENT\.md` as specified above, run `wf next` once to check that wf takes it/);
+assert.match(assessorHandoff, /end your turn with your verdict and the first line `wf next` printed\. Your completion wakes the round/);
+const t2 = subagentT2AgentSteps({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', file: 'C:/wt/x/bug-reports/r/REVIEW.md', agentT2: 'refactor/business-transactions', thread: ASSESSOR });
 assert.match(t2, /^T2 by an independent agent \(project rule agentT2Bases: refactor\/business-transactions; round base refactor\/business-transactions\)\. This T2 is yours only if you built none of this round and wrote none of its assessments; otherwise stop, and say so\./);
-assert.ok(t2.includes(`\`t2-by: agent ${DELEGATED}, project rule agentT2Bases refactor/business-transactions\``), t2);
+assert.ok(t2.includes(`\`t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions\``), t2);
 assert.match(t2, /replace `verdict: pending …` with `verdict: approved` or `verdict: changes-requested`/);
 assert.ok(t2.includes(`Run \`${wf} review feat/jx-1 --done\`, then end your turn`), t2);
 assert.match(t2, /Do not deliver, post, merge or start agents/);
-const against = subagentReviewLines({ wf, branch: 'feat/jx-1', base: 'dev', file: 'f', agentT2: null, thread: DELEGATED });
-assert.match(against, /^T2 on dev is the person's: no project rule lets an agent record it \(agentT2Bases\)\. If you are an agent asked to do this T2, stop and say so\./);
+assert.match(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'dev', agentT2: null, own: false }), /^T2 on dev is the person's: no project rule lets an agent record it \(agentT2Bases\)\. If you are an agent asked to do this T2, stop and say so\./);
+assert.match(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions', own: true }), /^this thread runs the round, so it cannot be its own T2: start a fresh T2 agent/);
 
-// ── the commands, in a real round: unchanged without the seam, with the lines in a subagent
+// ── the commands, in a real round
 const folder = 'bug-reports/r';
-const roundAt = (base: string) => {
+const roundAt = (base: string, step = 'assess', roundThread: string | null = null) => {
 	const repo = fixtureRepo('wf-t3-round-', { 'a.txt': 'base\n', '.gitignore': '.wf/\n' }, 'main');
 	const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' });
 	if (base !== 'main') git('branch', base);
@@ -106,93 +157,173 @@ const roundAt = (base: string) => {
 	writeFileSync(join(repo, 'a.txt'), 'changed\n');
 	git('add', '-A'); git('commit', '-qm', 'work');
 	mkdirSync(join(repo, '.wf'));
-	writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ wf_version: 3, made_by: 'kit', round: 'fix/r', id: 'r', folder, class: 'A', base, step: 'assess' }));
+	writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ wf_version: 3, made_by: 'kit', round: 'fix/r', id: 'r', folder, class: 'A', base, step, ...(roundThread ? { round_thread: roundThread } : {}) }));
 	return repo;
 };
-// Each command runs here, in this process, with the seams set as a T3 subagent's (or not) entry would set them.
-const captured = async (cwd: string, f: () => Promise<unknown>) => {
-	const previous = process.cwd();
-	const log = console.log, error = console.error, write = process.stdout.write;
-	let out = '';
-	console.log = (...a: unknown[]) => { out += `${a.join(' ')}\n`; };
-	console.error = () => {};
-	process.stdout.write = ((s: string) => { out += s; return true; }) as typeof process.stdout.write;
-	process.chdir(cwd);
-	try { await f(); } finally {
-		process.chdir(previous);
-		console.log = log; console.error = error; process.stdout.write = write;
-	}
-	return out;
+// A clean assessment of HEAD: `wf next` takes the round to T2.
+const assessed = (base: string, roundThread: string | null = ROUND) => {
+	const repo = roundAt(base, 'assess', roundThread);
+	const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+	writeFileSync(join(repo, folder, 'ASSESSMENT.md'), `# r — assessment\nVerdict: clean\nhead: ${head}\nassessed-at: 2026-12-08T00:00:00.000Z\n## Intent\n- keep the scroll: met\n`);
+	return repo;
 };
+// Each command runs here, in this process, with the seams set as a T3 subagent's (or not) entry would set
+// them. A refusal's process.exit is caught as its code.
+class Exited extends Error {
+	code: number;
+	constructor(code: number) { super(`exit ${code}`); this.code = code; }
+}
+const run = async (cwd: string, f: () => Promise<unknown>) => {
+	const previous = process.cwd();
+	const log = console.log, error = console.error, write = process.stdout.write, exit = process.exit;
+	let out = '', err = '', code = 0;
+	console.log = (...a: unknown[]) => { out += `${a.join(' ')}\n`; };
+	console.error = (...a: unknown[]) => { err += `${a.join(' ')}\n`; };
+	process.stdout.write = ((s: string) => { out += s; return true; }) as typeof process.stdout.write;
+	process.exit = ((c?: number) => { throw new Exited(c ?? 0); }) as typeof process.exit;
+	process.chdir(cwd);
+	try { await f(); } catch (e) { if (e instanceof Exited) code = e.code; else throw e; } finally {
+		process.chdir(previous);
+		console.log = log; console.error = error; process.stdout.write = write; process.exit = exit;
+	}
+	return { out, err, code };
+};
+const captured = async (cwd: string, f: () => Promise<unknown>) => (await run(cwd, f)).out;
 const stack = async () => 'stack: none in this fixture';
 const kit = { subagentRound: null, reviewerHandoff: null, presentation: null, sessionWorkspace: null, reviewInbox: null, inbox: null };
+const asThread = (thread: string) => plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: thread }) });
 for (const key of ['T3CODE_THREAD_ID', 'PI_SESSION_ID', 'PI_SESSION_FILE', 'WF_NO_OPEN']) delete process.env[key];
+const entry = wfEntryCommand(seams.entry);
 
 {
-	const repo = roundAt('main');
+	const repo = roundAt('main', 'assess', ROUND);
 	plug(kit);
-	const entry = wfEntryCommand(seams.entry);
 	const plain = await captured(repo, runNext);
 	assert.equal(plain, `work assess: run \`${entry} brief assess\` in this worktree and do exactly what it prints — a fresh independent reviewer context is required: another session, harness or subagent, never the session that built the work (again: no ASSESSMENT.md)\n`, 'outside a T3 subagent, wf next prints the instruction alone, as before');
+	const kitHandoff = handoffText('assess', folder, 'A').replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: repo })} `);
 	const brief = await captured(repo, () => runBrief(['assess'], { stack }));
-	assert.ok(brief.endsWith(handoffText('assess', folder, 'A').replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: repo })} `)), brief.slice(-400));
+	assert.ok(brief.endsWith(kitHandoff), brief.slice(-400));
 	assert.doesNotMatch(brief, /T3 subagent/);
 
-	// Rex: its reviewer line is unchanged, and a subagent round's lines take its place.
+	// Rex: its reviewer line is unchanged, and the round's lines take its place in the round's thread.
 	plug({ reviewerHandoff: ({ brief: b }) => `reviewer in Rex: ${b}` });
 	assert.equal(await captured(repo, runNext), `${plain}reviewer in Rex: ${entry} brief assess\n`);
-	plug({ subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: DELEGATED }) });
+	plug({ subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }) });
 	const subagent = await captured(repo, runNext);
 	assert.ok(subagent.startsWith(plain), subagent);
 	assert.doesNotMatch(subagent, /reviewer in Rex/);
-	assert.match(subagent, /round in a T3 subagent .*: you run this round to its open PR yourself/);
+	assert.match(subagent, /round in a T3 subagent: you run this round to its open PR yourself/);
 	assert.ok(subagent.includes(`Run \`${entry} brief assess\` in that worktree`), subagent);
+	// The round's own thread reading the assessment brief gets the kit's text (it says to hand it on).
+	assert.ok((await captured(repo, () => runBrief(['assess'], { stack }))).endsWith(kitHandoff));
+
+	// The assessor: its `wf next` prints no line for the round, and its brief ends with its own handoff.
+	asThread(ASSESSOR);
+	assert.equal(await captured(repo, runNext), plain, 'the assessor\'s wf next is the instruction alone');
 	const assessorBrief = await captured(repo, () => runBrief(['assess'], { stack }));
 	assert.match(assessorBrief, /## Handoff\n\nYou are the assessor a wf round started as a T3 subagent\./);
 	assert.ok(assessorBrief.includes(`run \`${wfEntryCommand(seams.entry, { cwd: repo })} next\` once`), assessorBrief.slice(-600));
-	assert.ok(!assessorBrief.includes(handoffText('assess', folder, 'A').trim().split('\n').at(-1)!.replace(/`wf /g, '`')), 'the kit\'s handoff gives way to the assessor\'s');
+	assert.ok(!assessorBrief.endsWith(kitHandoff), 'the kit\'s handoff gives way to the assessor\'s');
+}
+// L1: a build brief is the round's, in any thread: never the assessor's handoff.
+{
+	const repo = roundAt('main', 'build', ROUND);
+	for (const thread of [ROUND, ASSESSOR]) {
+		asThread(thread);
+		const build = await captured(repo, () => runBrief(['build'], { stack }));
+		assert.match(build, /run `[^`]* step assess`/, build.slice(-400));
+		assert.doesNotMatch(build, /You are the assessor/);
+	}
 }
 
-// `WF_NO_OPEN=1 wf review`: the T2 agent's steps on an agent-T2 base, the person's T2 elsewhere, nothing new outside a subagent.
+// T2: `wf next`, `WF_NO_OPEN=1 wf review` and `wf review --done`.
 {
-	// A clean assessment of HEAD: `wf next` takes the round to T2.
-	const assessed = (base: string) => {
-		const repo = roundAt(base);
-		const head = execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-		writeFileSync(join(repo, folder, 'ASSESSMENT.md'), `# r — assessment\nVerdict: clean\nhead: ${head}\nassessed-at: 2026-12-08T00:00:00.000Z\n## Intent\n- keep the scroll: met\n`);
-		return repo;
-	};
-	const agentRepo = assessed('refactor/business-transactions');
+	plug(kit);
 	const personRepo = assessed('main');
-	plug({ ...kit });
 	const t2Plain = await captured(personRepo, runNext);
 	assert.match(t2Plain, /^review: T2 — [^\n]*\n$/, 'outside a T3 subagent, T2 is the instruction alone, as before');
-	plug({ subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: DELEGATED }) });
+	asThread(ROUND);
+	assert.match(await captured(personRepo, runNext), /^review: T2 — [^\n]*\nround in a T3 subagent: T2 is the person's, and this wf has no Inbox to send it to/);
+	asThread(ASSESSOR);
+	assert.equal(await captured(personRepo, runNext), t2Plain, 'an assessor that runs wf next at T2 is not told to start a T2 agent');
+	const agentRepo = assessed('refactor/business-transactions');
+	asThread(ROUND);
 	const t2Agent = await captured(agentRepo, runNext);
-	assert.match(t2Agent, /^review: T2 — [^\n]*\nround in a T3 subagent .*T2 on refactor\/business-transactions may be done by an independent agent/);
-	assert.ok(t2Agent.includes(`Run \`WF_NO_OPEN=1 ${wfEntryCommand(seams.entry)} review fix/r\``), t2Agent);
-	const t2Person = await captured(personRepo, runNext);
-	assert.match(t2Person, /^review: T2 — [^\n]*\nround in a T3 subagent .*T2 is the person's, and this wf has no Inbox to send it to/);
+	assert.match(t2Agent, /^review: T2 — [^\n]*\nround in a T3 subagent: T2 on refactor\/business-transactions may be done by an independent agent/);
+	assert.ok(t2Agent.includes(`Run \`WF_NO_OPEN=1 ${entry} review fix/r\``), t2Agent);
+
+	const review = (repo: string, ...argv: string[]) => run(repo, () => runReview(['fix/r', ...argv], { stack }));
+	const reviewFile = (repo: string) => join(repo, folder, 'REVIEW.md');
 	process.env.WF_NO_OPEN = '1';
 	try {
-		plug({ ...kit });
-		const before = await captured(personRepo, () => runReview(['fix/r'], { stack }));
-		assert.doesNotMatch(before, /T2 by an independent agent|is the person's: no project rule/);
-		assert.match(before, /review file: .*REVIEW\.md\n {2}The proof is above\. The person gives the comments and the verdict in the chat/);
-		plug({ subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: DELEGATED }) });
-		const agent = await captured(agentRepo, () => runReview(['fix/r'], { stack }));
-		assert.match(agent, /T2 by an independent agent \(project rule agentT2Bases: refactor\/business-transactions; round base refactor\/business-transactions\)/);
-		assert.ok(agent.includes(`t2-by: agent ${DELEGATED}`), agent);
-		assert.ok(agent.replaceAll('\\', '/').includes(`${agentRepo.replaceAll('\\', '/')}/${folder}/REVIEW.md`), agent);
-		assert.doesNotMatch(agent, /The person gives the comments and the verdict in the chat/);
-		const person = await captured(personRepo, () => runReview(['fix/r'], { stack }));
-		assert.match(person, /T2 on main is the person's: no project rule lets an agent record it/);
-		assert.match(person, /The person gives the comments and the verdict in the chat/);
-		// A checkpoint is the person's review of a chunk: the subagent lines stay out of it.
-		const checkpoint = await captured(agentRepo, () => runReview(['fix/r', '--checkpoint'], { stack }));
-		assert.doesNotMatch(checkpoint, /T2 by an independent agent|is the person's: no project rule/);
+		// Outside a subagent: the chat review as before.
+		plug(kit);
+		const before = await review(personRepo);
+		assert.match(before.out, /review file: .*REVIEW\.md\n {2}The proof is above\. The person gives the comments and the verdict in the chat/);
+		assert.doesNotMatch(before.out + before.err, /T2 by an independent agent|is the person's: no project rule/);
+
+		// #275 review, 4: in a subagent, a base that keeps the person's T2 is refused before anything moves.
+		const personFresh = assessed('main');
+		asThread(ASSESSOR);
+		const refused = await review(personFresh);
+		assert.equal(refused.code, 2, refused.out + refused.err);
+		assert.match(refused.err, /T2 on main is the person's: no project rule lets an agent record it/);
+		assert.doesNotMatch(refused.out, /The person gives the comments and the verdict in the chat|review comparison/);
+		assert.equal(existsSync(reviewFile(personFresh)), false, 'no review header written');
+		assert.equal(JSON.parse(readFileSync(join(personFresh, '.wf/state.json'), 'utf8')).step, 'assess', 'the round did not move to review');
+		// #275 review, 5: the round's own thread cannot be its T2, on an agent-T2 base either.
+		asThread(ROUND);
+		const own = await review(agentRepo);
+		assert.equal(own.code, 2, own.out + own.err);
+		assert.match(own.err, /this thread runs the round, so it cannot be its own T2/);
+		// The T2 agent gets its steps, and nothing for a person.
+		asThread(ASSESSOR);
+		const agent = await review(agentRepo);
+		assert.equal(agent.code, 0, agent.err);
+		assert.match(agent.out, /T2 by an independent agent \(project rule agentT2Bases: refactor\/business-transactions; round base refactor\/business-transactions\)/);
+		assert.ok(agent.out.includes(`t2-by: agent ${ASSESSOR}`), agent.out);
+		assert.ok(agent.out.replaceAll('\\', '/').includes(`${agentRepo.replaceAll('\\', '/')}/${folder}/REVIEW.md`), agent.out);
+		assert.doesNotMatch(agent.out, /The person gives the comments and the verdict in the chat/);
 	} finally {
 		delete process.env.WF_NO_OPEN;
 	}
+	// L1: without WF_NO_OPEN the T2 agent's steps do not appear (the review goes the person's way).
+	asThread(ASSESSOR);
+	const opened = await review(assessed('refactor/business-transactions'));
+	assert.doesNotMatch(opened.out + opened.err, /T2 by an independent agent|t2-by/);
+
+	// #275 review, 1: who may approve, at --done.
+	const approve = (repo: string, t2By: string | null) => {
+		const file = reviewFile(repo);
+		writeFileSync(file, readFileSync(file, 'utf8').replace(/^verdict: pending.*$/m, `${t2By ? `${t2By}\n` : ''}verdict: approved`));
+	};
+	const step = (repo: string) => JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8')).step;
+	// The reviewer's repro: an agent's approval on main, recorded through the kit (no subagent at --done).
+	approve(personRepo, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases x`);
+	plug(kit);
+	const onMain = await review(personRepo, '--done');
+	assert.equal(onMain.code, 2, onMain.out + onMain.err);
+	assert.match(onMain.err, /T2 on main is the person's: no agentT2Bases entry lets an agent approve it/);
+	assert.equal(step(personRepo), 'review', 'not moved to pr');
+	// In a subagent on main, a hand-written approval without the agent line is refused too: only the Inbox reply.
+	writeFileSync(reviewFile(personRepo), readFileSync(reviewFile(personRepo), 'utf8').replace(/^t2-by: .*\n/m, ''));
+	asThread(ASSESSOR);
+	const handOnMain = await review(personRepo, '--done');
+	assert.equal(handOnMain.code, 2);
+	assert.match(handOnMain.err, /in a T3 subagent, T2 on main comes only from the person's Inbox reply/);
+	// On an agent-T2 base: the agent line is required, and then the approval is recorded.
+	approve(agentRepo, null);
+	const unnamed = await review(agentRepo, '--done');
+	assert.equal(unnamed.code, 2);
+	assert.match(unnamed.err, /an agent's T2 approval names its agent: write the `t2-by: agent <thread>/);
+	asThread(ROUND);
+	const ownDone = await review(agentRepo, '--done');
+	assert.equal(ownDone.code, 2);
+	assert.match(ownDone.err, /this session runs the round, so it cannot approve its own T2/);
+	writeFileSync(reviewFile(agentRepo), readFileSync(reviewFile(agentRepo), 'utf8').replace(/^verdict: approved$/m, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions\nverdict: approved`));
+	asThread(ASSESSOR);
+	const accepted = await review(agentRepo, '--done');
+	assert.equal(accepted.code, 0, accepted.out + accepted.err);
+	assert.equal(step(agentRepo), 'pr', 'the agent\'s T2 on its base moves the round to delivery');
 }
-console.log('t3-round: green — the subagent round\'s lines at work assess, waits, T2, the open PR and done; the assessor\'s handoff; the T2 agent\'s steps; unchanged output outside a T3 subagent');
+console.log('t3-round: green — waits from state, the round\'s lines only in its thread, the assessor\'s handoff, the T2 agent\'s steps, the review refusals and --done approvals, unchanged output outside a T3 subagent');

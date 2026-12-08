@@ -98,18 +98,36 @@ export type NativePresentation = {
  */
 export type SessionWorkspace = { kind: 'bound'; path: string; branch: string | null; attached?: boolean } | { kind: 'unavailable'; why: string };
 /**
+ * What a wait asks of a round that runs itself (next.ts roundWait), from its state, not its wording:
+ * `inbox`: every question is in the person's Inbox (`questions`: q3, q4), so the round ends its turn;
+ * `send`: wf can send it, with `commands`, before the round ends its turn; `act`: the line asks the round
+ * to read a reply and record it first; `stuck`: wf has no route to the person for it (#275 review, 2).
+ */
+export type RoundWait =
+	| { kind: 'inbox'; questions: string }
+	| { kind: 'send'; commands: string[] }
+	| { kind: 'act' }
+	| { kind: 'stuck' };
+/**
  * What a round that runs as a host's subagent is told, so it runs itself to its open PR: it starts its own
  * fresh assessor and T2 agent and answers its parent only when the PR is open, when it is stuck, and after
- * the merge (T3: plugin/t3-round.ts). Text only: it starts nothing and records nothing.
+ * the merge (T3: plugin/t3-round.ts). `thread` is the calling session's host thread: `wf new` records it as
+ * the round's (state.round_thread) when it adopts the host's checkout, and only that thread gets the round's
+ * lines; an assessor or T2 agent the round started gets its own (#275 review, 5).
  */
 export type SubagentRound = {
+	thread: string;
 	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
-	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). */
-	next: (o: { say: string; worktree: string; branch: string; head: string | null; wf: string; base: string; agentT2: string | null; reviewInbox: boolean }) => string | null;
-	/** The handoff that ends `wf brief assess`, whose reader is the assessor the round started. */
+	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). `wait`:
+	 * what a `wait` line asks of the round, null for any other instruction. */
+	next: (o: { say: string; worktree: string; branch: string; head: string | null; wf: string; base: string; agentT2: string | null; reviewInbox: boolean; wait: RoundWait | null }) => string | null;
+	/** The handoff that ends `wf brief assess` for a reader that is not the round: the assessor it started. */
 	assessHandoff: (o: { folder: string | null; assessmentFile: string }) => string;
-	/** What `WF_NO_OPEN=1 wf review` says for the final review: the T2 agent's steps, or that T2 is the person's. */
-	review: (o: { wf: string; branch: string; base: string; file: string; agentT2: string | null }) => string;
+	/** The T2 agent's steps that `WF_NO_OPEN=1 wf review` prints for a final review on an agentT2Bases base. */
+	t2AgentSteps: (o: { wf: string; branch: string; base: string; file: string; agentT2: string }) => string;
+	/** Why `WF_NO_OPEN=1 wf review` (the final review) is refused here: the base keeps the person's T2
+	 * (`agentT2` null), or the caller runs the round itself (`own`). */
+	t2Refusal: (o: { wf: string; branch: string; base: string; agentT2: string | null; own: boolean }) => string;
 };
 export type Command = (argv: string[]) => unknown;
 // One `gh` call for the remote wf delivers to: argv, the folder to run it in, and what it printed.

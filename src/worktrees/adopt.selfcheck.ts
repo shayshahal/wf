@@ -204,13 +204,15 @@ const hostCheckout = (name: string, branch: string, from = 'dev') => {
 	git(clone, 'worktree', 'add', '-q', '-b', branch, path, from);
 	return path;
 };
-type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean };
+// `thread`: the session is a T3 subagent with this thread id (its round's lines key on it, #275 review 5).
+type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean; thread?: string };
 // T3 credentials are stripped: the binding is the fixture's, never this session's real one.
 const hermetic = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('T3_')));
-function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false }: Options = {}) {
+function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false, thread }: Options = {}) {
 	rmSync(record, { force: true });
 	const source = `import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
 import { run } from ${url('src/run.ts')};
+import { t3SubagentRound } from ${url('src/plugin/t3-round.ts')};
 const record = (line) => appendFileSync(${JSON.stringify(record)}, JSON.stringify(line) + '\\n');
 await run(${JSON.stringify(argv)}, {
  sessionWorkspace: () => Promise.resolve(${JSON.stringify(binding)}),
@@ -222,6 +224,7 @@ await run(${JSON.stringify(argv)}, {
   ...(${ignoresKeep} ? [{ label: 'rm -rf worktree', rm: o.path }] : []),
  ],
  commands: { probe: () => console.log('COMMAND_REACHED') },
+ ...(${JSON.stringify(thread ?? null)} ? { subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ${JSON.stringify(thread ?? '')} }) } : {}),
 });`;
 	const env = { ...hermetic, HOME: home, USERPROFILE: home, WF_FORCE_REAP: force ? '1' : '0' };
 	const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], { cwd, env, encoding: 'utf8', timeout: 120_000 });
@@ -291,13 +294,16 @@ try {
 	// Plain wf new from the session's own fresh host checkout adopts it, as --here does (2026-12-06:
 	// it was refused, asking for --here), and says so once.
 	const plainHost = hostCheckout('t3-plain', 'chore/plain-thing');
-	const plain = cli(plainHost, ['new', 'fix/x-2-plain', '--class', 'A'], t3(plainHost, 'chore/plain-thing'));
+	const subagentThread = 'thread:delegated-task:command%3Amcp%3Afixture%3Adelegate-task%3Around';
+	const plain = cli(plainHost, ['new', 'fix/x-2-plain', '--class', 'A'], t3(plainHost, 'chore/plain-thing'), { thread: subagentThread });
 	assert.equal(plain.status, 0, plain.out);
 	assert.equal(plain.stdout.match(/adopting this checkout, as with --here/g)?.length, 1, plain.out);
 	assert.match(plain.stdout, /renamed branch chore\/plain-thing → fix\/x-2-plain/);
 	assert.match(plain.stdout, /checkout adopted/);
 	assert.equal(branchOf(plainHost), 'fix/x-2-plain');
 	assert.equal(state(plainHost).adopted.from, 'chore/plain-thing');
+	// A T3 subagent that adopts its own checkout is the thread that runs the round (#275 review, 5).
+	assert.equal(state(plainHost).round_thread, subagentThread);
 	assert.ok(!plain.lines.some((l) => l.create), 'no worktree cut');
 	assert.equal(existsSync(join(clone, '.claude', 'worktrees')), false, 'no worktree cut');
 	// A checkout with uncommitted changes is work of its own (it may orchestrate rounds elsewhere): plain
@@ -377,6 +383,7 @@ try {
 	assert.match(adopted.stdout, /already bound here: run wf next/);
 	assert.doesNotMatch(adopted.stdout, /existing_worktree|BIND_EXISTING/);
 	assert.equal(branchOf(fresh), round);
+	assert.equal(state(fresh).round_thread, undefined, 'a session that is not a T3 subagent records no round thread');
 	assert.equal(git(fresh, 'rev-parse', 'HEAD'), git(clone, 'rev-parse', 'origin/dev'));
 	const saved = state(fresh);
 	assert.equal(saved.round, round);

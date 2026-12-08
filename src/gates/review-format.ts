@@ -217,6 +217,8 @@ function reviewSections(text: string): string[] {
   for (let i = 0; i < starts.length; i++) out.push(body.slice(starts[i], starts[i + 1] ?? body.length));
   return out;
 }
+/** Pure: the section of a review file that holds its last real verdict (the one --done records), or ''. */
+export const verdictReviewSection = (text: string): string => reviewSections(text).reverse().find((section) => [...section.matchAll(/^verdict:\s*(\S+)\s*$/gm)].some((m) => (VERDICTS as string[]).includes(m[1]))) ?? '';
 function verdictSection(text: string): { verdict: string; field: (key: string) => string | null } | null {
   for (const section of reviewSections(text).reverse()) {
     const verdicts = [...section.matchAll(/^verdict:\s*(\S+)\s*$/gm)].map((m) => m[1]).filter((v) => (VERDICTS as string[]).includes(v));
