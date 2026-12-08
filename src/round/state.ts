@@ -83,6 +83,9 @@ export type State = {
 	// adopts that thread's own checkout. Only this thread is told to run the round itself; the assessor and T2
 	// agent it starts are subagents too, and get only their own text (plugin/t3-round.ts, #275 review 5).
 	round_thread?: string;
+	/** Made by `wf new` in a T3 subagent, adopted or not: its T2 and checkpoint approvals follow the T3 rules
+	 * whatever a later caller's environment says (gates/review.ts isT3Round; #275 re-review 2, M3). */
+	t3?: true;
 	/** The threads that ran this round before `wf claim` gave it to another: none of them may approve its T2 (#275 re-review M2). */
 	former_round_threads?: string[];
 	// The phase worker's harness session, as a reference (round/session.ts): recorded when its brief

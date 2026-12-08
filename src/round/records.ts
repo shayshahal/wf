@@ -95,6 +95,8 @@ export function foreignRecordsCheckout(dir: string, records: RecordsRepo): strin
 	const origin = git(dir, ['config', '--get', 'remote.origin.url']);
 	if (origin.status !== 0 || repositoryKey(origin.stdout) !== repositoryKey(records.repo)) return null;
 	const owner = git(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout.trim();
+	// wf's own mount: a worktree of the records clone wf keeps beside the product's (recordsClonePath).
+	if (/[\\/]wf-records\.git[\\/]?$/i.test(owner)) return null;
 	return `${dir} is a checkout of ${records.repo} that wf did not make (its repository: ${owner || 'unknown'}), so wf leaves it in place: a session host made it, and moving it aside breaks the host's next turn. A host makes one in each new thread when the project folder holds its own clone of ${records.repo} at ${roundsDir}/ (T3 treats it as a nested repository). Fix the project folder: make its ${roundsDir}/ a wf mount (wf records there) instead of a clone, or tell the host to leave it out (T3: "ignoreRepositories": ["${roundsDir}"] in the project folder's t3.json). Then start the round in a new thread`;
 }
 

@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule, inboxReplyGap, t2ApprovalGap } from './agent-t2.ts';
+import { agentT2Rule, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -29,7 +29,7 @@ import type { InboxReviewVerdict } from '../seams.ts';
 import { stepHistory } from '../round/friction.ts';
 import { runStep } from '../round/step.ts';
 import { nextAction, snapshotOf } from '../round/next.ts';
-import { isRecordsAside } from '../round/records.ts';
+import { isMounted, isRecordsAside } from '../round/records.ts';
 
 const usage: () => never = () => {
   console.error('usage: wf review <round> [--checkpoint [--base <ref>]] | wf review <round> --done');
@@ -102,6 +102,13 @@ function dirtyProduct(worktree: string, folder: string | null, notePath: string 
 // diff; a diff git cannot take already stopped T2 above.
 export function reviewFiles(diff: string[], assessment: string, onDisk: boolean) {
   return onDisk && !diff.includes(assessment) ? [assessment, ...diff] : diff;
+}
+
+// Pure: the files T2 is shown as changed. With the records mounted (records.ts) the round folder is the
+// records repository's, not the product's, so its assessment is no changed file: the header names it
+// apart (#275 live smoke 2, note 5: bug-reports/<round>/ASSESSMENT.md was listed among the product's files).
+export function t2FileList(diff: string[], assessments: { rel: string; onDisk: boolean }[], recordsMounted: boolean): string[] {
+  return recordsMounted ? diff : assessments.reduce((files, a) => reviewFiles(files, a.rel, a.onDisk), diff);
 }
 
 // The round's before/after pictures for T2: the header lines that name each pair's files and caption, and
@@ -187,27 +194,43 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   // writes a header, where --done would refuse its approval anyway (agent-t2.ts t2ApprovalGap): a
   // checkpoint (the person's Inbox reply only: #275 re-review L1), a base that keeps the person's T2, a
   // round that records no thread of its own (re-review M2), or a caller that runs or ran the round (review 5).
+  // The caller is the thread T3 says its credentials belong to, not the environment's (re-review 2, M2).
   const chatInSubagent = process.env.WF_NO_OPEN === '1' ? seams.subagentRound : null;
   const agentT2 = agentT2Rule(state.base);
+  const t3 = isT3Round(state);
   if (chatInSubagent) {
-    const caller = chatInSubagent.thread;
+    const caller = checkpoint || !agentT2 || !state.round_thread ? null : await chatInSubagent.confirmedThread();
     const why = checkpoint ? 'checkpoint'
       : !agentT2 ? 'person-base'
       : !state.round_thread ? 'no-round-thread'
+      : caller === null ? 'unconfirmed'
       : caller === state.round_thread || (state.former_round_threads ?? []).includes(caller) ? 'own'
       : null;
     if (why) {
       console.error(`wf review: ${chatInSubagent.t2Refusal({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), agentT2, why })}`);
       process.exit(2);
     }
+  } else if (t3 && process.env.WF_NO_OPEN === '1') {
+    // A T3 round reviewed in the chat from outside a T3 subagent: --done records no such verdict (M1).
+    console.error(`wf review: this round runs in T3 (${state.round_thread ? `its thread ${state.round_thread}` : 'made from a T3 subagent'}), so wf records its ${checkpoint ? 'checkpoint' : 'T2'} verdict only from the person's Inbox reply${checkpoint ? '' : ', or from a T2 agent in its own T3 thread where the project allows one'}: run \`wf review ${round}${checkpoint ? ' --checkpoint' : ''}\` without WF_NO_OPEN`);
+    process.exit(2);
+  }
+  // A T3 round's verdict is recorded only from the person's Inbox reply (or a T2 agent above): with the
+  // Inbox's code review off or unreachable there is no route, and nothing is opened that --done would
+  // refuse (#275 re-review 2, M1). No environment switch bypasses it.
+  if (t3 && process.env.WF_NO_OPEN !== '1' && !inboxOn()) {
+    console.error(`wf review: ${INBOX_NEEDED} Turn it on, then run wf review ${round}${checkpoint ? ' --checkpoint' : ''} again.`);
+    process.exit(2);
   }
   const base = target.base;
   // The stored class is the asserted one (B/C never downgrade); the measurement is only a fallback.
   const klass = state.class ?? classify(worktree, base);
-  const files = target.assessmentFiles.reduce((files, name) => {
+  // With the records mounted (records.ts), the round folder is the records repository's, not the product's:
+  // its assessment is not a changed file, and the header names it apart (#275 live smoke 2, note 5).
+  const files = t2FileList(changedFiles(worktree, base), target.assessmentFiles.map((name) => {
     const rel = [state.folder, name].filter(Boolean).join('/');
-    return reviewFiles(files, rel, existsSync(join(worktree, rel)));
-  }, changedFiles(worktree, base));
+    return { rel, onDisk: existsSync(join(worktree, rel)) };
+  }), isMounted(worktree));
   // T2 sees the committed diff, so uncommitted product cannot be approved: it was never shown. Refuse
   // before the stack is started, so a dirty tree does not wait on servers it will not use (#106 review).
   const folder = state.folder ?? null;
@@ -266,7 +289,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   // A review the person is asked for in the chat instead (WF_NO_OPEN=1) gets its own section: the inbox
   // review's section waits on the inbox reply and takes no hand-written verdict.
   const pendingInbox = previous !== null && inboxReviewSection(previous) !== null;
-  const inbox = seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && seams.reviewInbox.available() ? seams.reviewInbox : null;
+  const inbox = seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && inboxOn() ? seams.reviewInbox : null;
   if (previous === null || readVerdict(previous) !== null || (needsFreshReviewHeader(previousBinding, contentSha, headSha) || lastField(previous, 'base') !== base) || (pendingInbox && !inbox)) {
     appendDatedSection(file, renderSkeleton({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual }));
   }
@@ -365,6 +388,22 @@ async function sendInboxReview(o: { inbox: NonNullable<typeof seams.reviewInbox>
   if (result.notice) console.error(result.notice);
 }
 
+// A T3 round: run from a T3 subagent, or one that records it runs in T3 (its round thread, or `t3: true`
+// from wf new in a T3 subagent), whatever this environment says (#275 re-review M1, re-review 2 M3).
+const isT3Round = (state: State): boolean => Boolean(seams.subagentRound) || Boolean(state.round_thread) || state.t3 === true;
+
+// Whether the person's Inbox takes code reviews here; asked once per command.
+let inboxOnMemo: boolean | null = null;
+const inboxOn = (): boolean => (inboxOnMemo ??= Boolean(seams.reviewInbox?.available()));
+
+// The hash the Inbox stores for review `ref` if it was sent with the guide wf kept for it and the diff
+// now (agent-t2.ts inboxReviewInput), or null when wf kept no guide for it.
+function sentInputOf(worktree: string, ref: string, base: string): string | null {
+  const file = join(worktree, '.wf', 'review', `guide.${ref}.json`);
+  if (!existsSync(file)) return null;
+  try { return inboxReviewInput(JSON.parse(readFileSync(file, 'utf8')), reviewPatch(worktree, base)); } catch { /* an unreadable guide is no guide: the caller says wf kept none */ return null; }
+}
+
 // --done on an inbox review: the verdict is the person's reply to the sent review, written into its own
 // section. A hand-written verdict there is refused; an approval of a diff that has since changed too.
 // Returns the reply it recorded now, or null when it recorded none.
@@ -394,6 +433,12 @@ async function importInboxVerdict(worktree: string, round: string, target: Revie
     console.error(`wf review --done: the person approved the diff that was sent, but \`git diff ${target.base}...HEAD\` is different now (new commits, or the base moved); re-run wf review ${round}${target.kind === 'checkpoint' ? ' --checkpoint' : ''}`);
     process.exit(2);
   }
+  // Bound to what the Inbox stores with the review, not to REVIEW.md's lines (re-review 2, H1).
+  const bound = inboxReviewGap({ ref: sent.ref, round, reviewed: found.reviewed, sentInput: sentInputOf(worktree, sent.ref, target.base), approved: found.verdict === 'approved' });
+  if (bound) {
+    console.error(`wf review --done: ${bound}; re-run wf review ${round}${target.kind === 'checkpoint' ? ' --checkpoint' : ''}`);
+    process.exit(2);
+  }
   appendFileSync(file, `\ninbox-verdict: ${found.reply}\n\n${quoted(found.text)}\n\nverdict: ${found.verdict}\n`);
   console.log(`The person's reply to the Inbox review (${found.verdict}):\n${found.text}`);
   return found;
@@ -419,7 +464,7 @@ async function personsInboxApproval(worktree: string, round: string, target: Rev
       process.exit(2);
     }
   }
-  const gap = inboxReplyGap(section, reread, sha256(reviewPatch(worktree, target.base)));
+  const gap = inboxReplyGap(section, reread, { round, sentInput: sentInputOf(worktree, ref, target.base) });
   if (gap) {
     console.error(`wf review --done: the recorded Inbox verdict is not the person's reply: ${gap}. Re-run wf review ${round}${target.kind === 'checkpoint' ? ' --checkpoint' : ''}`);
     process.exit(2);
@@ -462,8 +507,11 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
     // Who may approve: an agent only on the project's agentT2Bases, and in a T3 round only the person's
     // Inbox reply elsewhere, checked against the Inbox (agent-t2.ts; #275 review 1, re-review H1). A round
     // that records its thread is a T3 round whatever this environment says (re-review M1).
-    const fromPerson = await personsInboxApproval(worktree, round, target, verdictReviewSection(text), imported);
-    const who = t2ApprovalGap({ text, base: currentState.base, branch: round, checkpoint: target.kind === 'checkpoint', fromPerson, caller: seams.subagentRound?.thread ?? null, roundThread: currentState.round_thread ?? null, formerRoundThreads: currentState.former_round_threads ?? [] });
+    // Outside a T3 round no rule asks whether it is the person's, so the Inbox is not read again (re-review 2, L1).
+    const t3 = isT3Round(currentState);
+    const fromPerson = t3 && await personsInboxApproval(worktree, round, target, verdictReviewSection(text), imported);
+    const caller = t3 && seams.subagentRound ? await seams.subagentRound.confirmedThread() : null;
+    const who = t2ApprovalGap({ text, base: currentState.base, branch: round, checkpoint: target.kind === 'checkpoint', fromPerson, t3, caller, roundThread: currentState.round_thread ?? null, formerRoundThreads: currentState.former_round_threads ?? [] });
     if (who) {
       console.error(`wf review --done: ${who}`);
       process.exit(2);

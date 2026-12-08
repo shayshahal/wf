@@ -18,6 +18,8 @@ import { roundWait, runNext, subagentRoundLines } from '../round/next.ts';
 import { runReview } from '../gates/review.ts';
 import { finalLine, isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentT2AgentSteps, subagentT2Refusal, subagentUnclaimed, t3SubagentRound } from './t3-round.ts';
 import { runClaim } from '../round/claim.ts';
+import { INBOX_NEEDED, inboxReviewInput } from '../gates/agent-t2.ts';
+import { changedFiles } from '../gates/check.ts';
 import { t3SessionSeams } from './t3code.ts';
 
 // ── where it applies: a delegated T3 thread with T3's credentials, nowhere else
@@ -58,7 +60,7 @@ assert.deepEqual(waitOf('wait user: q3 x', [q(3, { inbox_message: { key: 'k', su
 assert.deepEqual(waitOf('wait user: q3 x\nwait user: q5 y', [q(3, { inbox: sent }), q(5, { inbox: sent })]), { kind: 'inbox', questions: 'q3, q5' });
 assert.deepEqual(waitOf('wait user: q3 x', [q(3, { inbox: { ...sent, reply: { ref: 'msg_2', text: 'yes', sequence: 1 } } })]), { kind: 'act' }, 'a reply waits to be saved and ruled on');
 assert.deepEqual(waitOf('wait saar: q3 x', [q(3, { to: 'saar' })]), stuck, 'a question for someone wf cannot reach');
-assert.deepEqual(waitOf('wait user: q3 x', [q(3)], false), stuck, 'no Inbox here (or WF_NO_OPEN=1)');
+assert.deepEqual(waitOf('wait user: q3 x', [q(3)], false), { kind: 'stuck', needsInbox: true }, 'no Inbox here (or WF_NO_OPEN=1): the Inbox is what is needed (#275 re-review 2, M1)');
 assert.deepEqual(waitOf('wait user: T1 on the agreement is recorded (q4) but not sent', [t1()]), { kind: 'send', commands: [`${wf} agree feat/jx-1`] });
 assert.deepEqual(waitOf('wait user: T1 (q4): in doubt', [t1({ inbox_send: { at: 't', outcome: 'unknown' } })]), { kind: 'send', commands: [`${wf} inbox`] });
 assert.deepEqual(waitOf('wait user: T1 on the agreement is in the person\'s Inbox (q4)', [t1({ inbox: sent })]), { kind: 'inbox', questions: 'q4' });
@@ -66,7 +68,8 @@ assert.deepEqual(waitOf('wait user: T1 (q4) was sent for agreement-sha s0', [t1(
 assert.deepEqual(waitOf('wait user: the person\'s reply to T1 (q4) is approved', [t1({ inbox: { ...sent, reply: { ref: 'm', text: 'ok', sequence: 1, answers: [{ prompt: 'p', selected: ['Approve'] }] } } })]), { kind: 'send', commands: [`${wf} inbox`] });
 assert.deepEqual(waitOf('wait user: the person replied to T1 (q4) without picking', [t1({ inbox: { ...sent, reply: { ref: 'm', text: 'why?', sequence: 1 } } })]), { kind: 'act' });
 assert.deepEqual(waitOf(`wait user: T1 on AGREEMENT.md is not sent to the person yet — \`${wf} agree feat/jx-1\` sends it to their Inbox`), { kind: 'send', commands: [`${wf} agree feat/jx-1`] });
-assert.deepEqual(waitOf(`wait user: T1 on AGREEMENT.md — \`${wf} agree feat/jx-1\``, [], false), stuck);
+assert.deepEqual(waitOf(`wait user: T1 on AGREEMENT.md — \`${wf} agree feat/jx-1\``, [], false), { kind: 'stuck', needsInbox: true });
+assert.match(subagentNextLines({ ...{ worktree: 'C:/wt', branch: 'feat/jx-1', head: null, wf, base: 'dev', agentT2: null, reviewInbox: false }, say: 'wait user: q3 x', wait: { kind: 'stuck', needsInbox: true } }) ?? '', /this wait goes to the person's Inbox, and the Inbox is not reachable here \(Plannotator not installed, or not answering\)\. Answer the parent: this line, that the person's Inbox is needed/);
 assert.deepEqual(waitOf('wait user: blocked — which label?'), { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] });
 assert.equal(waitOf('wait user: PR https://x/pull/9 remains open'), null, 'the open PR has its own line');
 assert.equal(waitOf('work build: x'), null);
@@ -96,7 +99,7 @@ const personT2 = lines('review: T2 — see the fix first');
 assert.ok(personT2.includes(`T2 is the person's. Run \`${wf} review feat/jx-1\` yourself: it sends T2 to their Inbox`), personT2);
 assert.ok(personT2.includes(finalLine('feat/jx-1', "T2 waiting on the person's Inbox")), personT2);
 assert.doesNotMatch(personT2, /delegate_task|WF_NO_OPEN/);
-assert.match(lines('review: T2 — see the fix first', { reviewInbox: false }), /no Inbox to send it to\. Answer the parent/);
+assert.ok(lines('review: T2 — see the fix first', { reviewInbox: false }).includes(`${INBOX_NEEDED} Answer the parent: what was built, what the assessments found, and that the person's Inbox with code review is needed: turn it on, then \`${wf} review feat/jx-1\`.`), 're-review 2, M1: what is needed, not a T2 the parent would be refused');
 
 const inboxWait = lines('wait user: q2 a\nwait user: q3 b', { wait: { kind: 'inbox', questions: 'q2, q3' } });
 assert.ok(inboxWait.includes(`Do not report it to the parent. End your turn with exactly this line and nothing else: \`round feat/jx-1: waiting on the person's Inbox (q2, q3) — nothing for you\`.`), inboxWait);
@@ -199,7 +202,9 @@ const run = async (cwd: string, f: () => Promise<unknown>) => {
 const captured = async (cwd: string, f: () => Promise<unknown>) => (await run(cwd, f)).out;
 const stack = async () => 'stack: none in this fixture';
 const kit = { subagentRound: null, reviewerHandoff: null, presentation: null, sessionWorkspace: null, reviewInbox: null, inbox: null };
-const asThread = (thread: string) => plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: thread }) });
+// `confirms`: the thread T3 says the session's credentials belong to (the fixture's, never a live read).
+const sub = (thread: string, confirms: string | null = thread) => t3SubagentRound({ T3CODE_THREAD_ID: thread }, async () => confirms);
+const asThread = (thread: string, confirms: string | null = thread) => plug({ ...kit, subagentRound: sub(thread, confirms) });
 for (const key of ['T3CODE_THREAD_ID', 'PI_SESSION_ID', 'PI_SESSION_FILE', 'WF_NO_OPEN']) delete process.env[key];
 const entry = wfEntryCommand(seams.entry);
 
@@ -207,7 +212,7 @@ const entry = wfEntryCommand(seams.entry);
 	const repo = roundAt('main', 'assess', ROUND);
 	plug(kit);
 	const plain = await captured(repo, runNext);
-	assert.equal(plain, `work assess: run \`${entry} brief assess\` in this worktree and do exactly what it prints — a fresh independent reviewer context is required: another session, harness or subagent, never the session that built the work (again: no ASSESSMENT.md)\n`, 'outside a T3 subagent, wf next prints the instruction alone, as before');
+	assert.equal(plain, `work assess: run \`${entry} brief assess\` in this worktree and do exactly what it prints — a fresh independent reviewer context is required: another session, harness or subagent, never the session that built the work (no ASSESSMENT.md)\n`, 'outside a T3 subagent, wf next prints the instruction alone, as before');
 	const kitHandoff = handoffText('assess', folder, 'A').replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: repo })} `);
 	const brief = await captured(repo, () => runBrief(['assess'], { stack }));
 	assert.ok(brief.endsWith(kitHandoff), brief.slice(-400));
@@ -216,7 +221,7 @@ const entry = wfEntryCommand(seams.entry);
 	// Rex: its reviewer line is unchanged, and the round's lines take its place in the round's thread.
 	plug({ reviewerHandoff: ({ brief: b }) => `reviewer in Rex: ${b}` });
 	assert.equal(await captured(repo, runNext), `${plain}reviewer in Rex: ${entry} brief assess\n`);
-	plug({ subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }) });
+	plug({ subagentRound: sub(ROUND) });
 	const subagent = await captured(repo, runNext);
 	assert.ok(subagent.startsWith(plain), subagent);
 	assert.doesNotMatch(subagent, /reviewer in Rex/);
@@ -228,7 +233,11 @@ const entry = wfEntryCommand(seams.entry);
 	// The assessor: its `wf next` prints no line for the round, and its brief ends with its own handoff.
 	asThread(ASSESSOR);
 	assert.equal(await captured(repo, runNext), plain, 'the assessor\'s wf next is the instruction alone');
+	// #275 live smoke 2, note 6: the assessor's brief does not record its session as the round's.
+	process.env.PI_SESSION_ID = 'pi-assessor';
 	const assessorBrief = await captured(repo, () => runBrief(['assess'], { stack }));
+	assert.equal(JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8')).session, undefined, 'the round\'s session is not the assessor\'s');
+	delete process.env.PI_SESSION_ID;
 	assert.match(assessorBrief, /## Handoff\n\nYou are the assessor a wf round started as a T3 subagent\./);
 	assert.ok(assessorBrief.includes(`run \`${wfEntryCommand(seams.entry, { cwd: repo })} next\` once`), assessorBrief.slice(-600));
 	assert.ok(!assessorBrief.endsWith(kitHandoff), 'the kit\'s handoff gives way to the assessor\'s');
@@ -247,13 +256,13 @@ const entry = wfEntryCommand(seams.entry);
 // T2: `wf next`, `WF_NO_OPEN=1 wf review` and `wf review --done`.
 {
 	plug(kit);
-	const personRepo = assessed('main');
+	const personRepo = assessed('main', null);
 	const t2Plain = await captured(personRepo, runNext);
 	assert.match(t2Plain, /^review: T2 — [^\n]*\n$/, 'outside a T3 subagent, T2 is the instruction alone, as before');
 	asThread(ROUND);
-	assert.match(await captured(personRepo, runNext), /^review: T2 — [^\n]*\nround in a T3 subagent: T2 is the person's, and this wf has no Inbox to send it to/);
+	assert.match(await captured(assessed('main'), runNext), /^review: T2 — [^\n]*\nround in a T3 subagent: T2 is the person's, and in a T3 round wf records only their reply in the Inbox, whose code review is off or not reachable here\. The person's Plannotator Inbox, with its code review on/);
 	asThread(ASSESSOR);
-	assert.equal(await captured(personRepo, runNext), t2Plain, 'an assessor that runs wf next at T2 is not told to start a T2 agent');
+	assert.equal(await captured(assessed('main'), runNext), t2Plain, 'an assessor that runs wf next at T2 is not told to start a T2 agent');
 	const agentRepo = assessed('refactor/business-transactions');
 	asThread(ROUND);
 	const t2Agent = await captured(agentRepo, runNext);
@@ -341,15 +350,29 @@ const entry = wfEntryCommand(seams.entry);
 	const reviewFile = (repo: string) => join(repo, folder, 'REVIEW.md');
 	const stateOf = (repo: string) => JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8'));
 	// A review header as `wf review` writes it, then the given lines and the verdict.
+	// The header is written as for a round outside T3; the round's T3 fields are put back after.
 	const withVerdict = async (repo: string, ...lines: string[]) => {
+		const stateFile = join(repo, '.wf/state.json');
+		const saved = JSON.parse(readFileSync(stateFile, 'utf8'));
+		const { round_thread: _thread, t3: _t3, ...outside } = saved;
+		writeFileSync(stateFile, JSON.stringify(outside));
 		process.env.WF_NO_OPEN = '1';
 		plug(kit);
-		try { assert.equal((await review(repo)).code, 0); } finally { delete process.env.WF_NO_OPEN; }
+		try { const r = await review(repo); assert.equal(r.code, 0, r.err); } finally { delete process.env.WF_NO_OPEN; }
+		writeFileSync(stateFile, JSON.stringify({ ...JSON.parse(readFileSync(stateFile, 'utf8')), ...(_thread ? { round_thread: _thread } : {}), ...(_t3 ? { t3: _t3 } : {}) }));
 		const file = reviewFile(repo);
 		writeFileSync(file, readFileSync(file, 'utf8').replace(/^verdict: pending.*$/m, `${lines.join('\n')}\nverdict: approved`));
 	};
 	const patchSha = (repo: string) => createHash('sha256').update(execFileSync('git', ['-C', repo, 'diff', 'main...HEAD'], { encoding: 'utf8' })).digest('hex');
-	const inboxReply = (reply: { reply: string; verdict: 'approved' | 'changes-requested' } | null) => ({ available: () => true, guideHandoff: () => '', send: async () => ({ ref: 'msg_1', url: 'u' }), verdict: async () => (reply ? { ...reply, text: 'Approve' } : null) });
+	const diffNow = (repo: string) => execFileSync('git', ['-C', repo, 'diff', 'main...HEAD'], { encoding: 'utf8' });
+	// The guide wf kept for a sent review (.wf/review/guide.<ref>.json), and what the Inbox stores for it.
+	const guide = { title: 'g' };
+	const keepGuide = (repo: string, ref: string) => { mkdirSync(join(repo, '.wf/review'), { recursive: true }); writeFileSync(join(repo, '.wf/review', `guide.${ref}.json`), JSON.stringify(guide)); };
+	type Reviewed = { threadName: string | null; inputSha256: string | null };
+	const inboxReply = (reply: { reply: string; verdict: 'approved' | 'changes-requested'; reviewed?: Reviewed } | null, repo?: string) => ({
+		available: () => true, guideHandoff: () => '', send: async () => ({ ref: 'msg_1', url: 'u' }),
+		verdict: async () => (reply ? { text: 'Approve', reviewed: { threadName: 'wf review fix/r', inputSha256: repo ? inboxReviewInput(guide, diffNow(repo)) : null }, ...reply } : null),
+	});
 
 	// H1: an `inbox-verdict:` line the round wrote itself, on main, from the round's thread.
 	const forgedMain = assessed('main');
@@ -367,16 +390,23 @@ const entry = wfEntryCommand(seams.entry);
 	// Under an `inbox-review:` line too, wf reads the reply again: one the Inbox does not bear out is refused.
 	const forgedUnder = assessed('main');
 	await withVerdict(forgedUnder, 'inbox-review: msg_1', `patch-sha: ${patchSha(forgedUnder)}`, 'inbox-verdict: msg_9', '> Approve');
-	plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }), reviewInbox: inboxReply({ reply: 'msg_2', verdict: 'approved' }) });
+	keepGuide(forgedUnder, 'msg_1');
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_2', verdict: 'approved' }) });
 	const notBorneOut = await review(forgedUnder, '--done');
 	assert.equal(notBorneOut.code, 2, notBorneOut.out + notBorneOut.err);
 	assert.match(notBorneOut.err, /the recorded Inbox verdict is not the person's reply: the Inbox's reply to review msg_1 is msg_2, not the recorded msg_9/);
-	plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'changes-requested' }) });
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'changes-requested' }) });
 	assert.match((await review(forgedUnder, '--done')).err, /says changes-requested, not the recorded approved/);
-	plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }), reviewInbox: null });
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: null });
 	assert.match((await review(forgedUnder, '--done')).err, /this wf entry cannot read the Inbox to check it/);
 	// The person's real reply stands, in the round's own thread.
-	plug({ ...kit, subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ROUND }), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'approved' }) });
+	// Re-review 2, H1: the Inbox, not REVIEW.md, binds the reply to this round and its diff now. msg_1
+	// approved an earlier diff of the round (before a repair), or is filed under another round's thread.
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'approved', reviewed: { threadName: 'wf review fix/r', inputSha256: inboxReviewInput(guide, 'diff before the repair\n') } }) });
+	assert.match((await review(forgedUnder, '--done')).err, /the person approved review msg_1, which is of another diff than this round's now/, 'an approval of an earlier diff');
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'approved', reviewed: { threadName: 'wf review fix/other', inputSha256: inboxReviewInput(guide, diffNow(forgedUnder)) } }) });
+	assert.match((await review(forgedUnder, '--done')).err, /not "wf review fix\/r": it is not this round's review/, 'another round\'s review');
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'approved' }, forgedUnder) });
 	const person = await review(forgedUnder, '--done');
 	assert.equal(person.code, 0, person.out + person.err);
 	assert.equal(stateOf(forgedUnder).step, 'pr', 'the person\'s checked Inbox reply moves the round to delivery');
@@ -391,7 +421,66 @@ const entry = wfEntryCommand(seams.entry);
 	const strippedAgent = assessed('refactor/business-transactions');
 	await withVerdict(strippedAgent, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions`);
 	plug(kit);
-	assert.match((await review(strippedAgent, '--done')).err, /no T3 thread in this environment \(T3CODE_THREAD_ID\), so wf cannot tell who approves/);
+	assert.match((await review(strippedAgent, '--done')).err, /T3 did not confirm which thread runs this command/);
+	// Re-review 2, M2: the environment names the T2 agent's thread, and T3 says the credentials are the round's.
+	asThread(ASSESSOR, ROUND);
+	assert.match((await review(strippedAgent, '--done')).err, /this session runs the round, so it cannot approve its own T2/, 'a forged T3CODE_THREAD_ID');
+	asThread(ASSESSOR, null);
+	assert.match((await review(strippedAgent, '--done')).err, /T3 did not confirm which thread runs this command/, 'T3 does not answer');
+	asThread(ASSESSOR);
+	assert.equal((await review(strippedAgent, '--done')).code, 0, 'the T2 agent T3 confirms');
+
+	// Re-review 2, H1 at import: a review still pending in REVIEW.md, whose patch-sha line names the diff now,
+	// while the Inbox stores msg_OLD as the review of an earlier diff: the reply is not recorded.
+	const pendingOld = assessed('main');
+	await withVerdict(pendingOld);
+	writeFileSync(reviewFile(pendingOld), readFileSync(reviewFile(pendingOld), 'utf8').replace(/^verdict: approved$/m, `inbox-review: msg_OLD\npatch-sha: ${patchSha(pendingOld)}\n\nverdict: pending (from the person's reply to the Inbox review; run wf review fix/r --done)`));
+	keepGuide(pendingOld, 'msg_OLD');
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: inboxReply({ reply: 'msg_9', verdict: 'approved', reviewed: { threadName: 'wf review fix/r', inputSha256: inboxReviewInput(guide, 'diff before the repair\n') } }) });
+	const oldImport = await review(pendingOld, '--done');
+	assert.equal(oldImport.code, 2, oldImport.out + oldImport.err);
+	assert.match(oldImport.err, /the person approved review msg_OLD, which is of another diff than this round's now/);
+	assert.doesNotMatch(readFileSync(reviewFile(pendingOld), 'utf8'), /inbox-verdict:/, 'nothing recorded');
+
+	// Re-review 2, M3: a round wf new made in a T3 subagent (`t3: true`), no thread recorded, none in the environment.
+	const marked = assessed('main', null);
+	await withVerdict(marked);
+	writeFileSync(join(marked, '.wf/state.json'), JSON.stringify({ ...stateOf(marked), t3: true }));
+	plug(kit);
+	assert.match((await review(marked, '--done')).err, /in a T3 round, T2 on main comes only from the person's Inbox reply/);
+	// L1: outside T3, an honest re-run of --done on the person's recorded Inbox reply does not need the Inbox.
+	const outside = assessed('main', null);
+	await withVerdict(outside, 'inbox-review: msg_1', `patch-sha: ${patchSha(outside)}`, 'inbox-verdict: msg_9', '> Approve');
+	plug(kit);
+	const honest = await review(outside, '--done');
+	assert.equal(honest.code, 0, honest.out + honest.err);
+
+	// Re-review 2, L3: a records folder wf set aside before it excluded them from git (no exclude entry here)
+	// is no uncommitted product (review.ts dirtyProduct) and no changed file (check.ts changedFiles).
+	const aside = assessed('main', null);
+	mkdirSync(join(aside, '.bug-reports-wf-aside-old', 'fix-old'), { recursive: true });
+	writeFileSync(join(aside, '.bug-reports-wf-aside-old', 'fix-old', 'TICKET.md'), '# old\n');
+	assert.match(execFileSync('git', ['-C', aside, 'status', '--porcelain', '--untracked-files=all'], { encoding: 'utf8' }), /\.bug-reports-wf-aside-old\/fix-old\/TICKET\.md/, 'git sees it: no exclude entry');
+	assert.deepEqual(changedFiles(aside, 'main'), ['a.txt', `${folder}/ASSESSMENT.md`, `${folder}/TICKET.md`], 'changedFiles leaves it out');
+	process.env.WF_NO_OPEN = '1';
+	plug(kit);
+	try {
+		const asideReview = await review(aside);
+		assert.equal(asideReview.code, 0, asideReview.out + asideReview.err);
+		assert.doesNotMatch(readFileSync(reviewFile(aside), 'utf8'), /wf-aside/, 'not in the files T2 is shown');
+	} finally { delete process.env.WF_NO_OPEN; }
+
+	// Re-review 2, M1: a T3 round where the Inbox's code review is off: wf review says what is needed, opens nothing.
+	const noInbox = assessed('main');
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: { ...inboxReply(null), available: () => false } });
+	const off = await review(noInbox);
+	assert.equal(off.code, 2, off.out + off.err);
+	assert.ok(off.err.includes(INBOX_NEEDED), off.err);
+	assert.equal(existsSync(reviewFile(noInbox)), false);
+	assert.equal(stateOf(noInbox).step, 'assess');
+	plug(kit);
+	process.env.WF_NO_OPEN = '1';
+	try { assert.match((await review(noInbox)).err, /this round runs in T3 \(its thread .*\), so wf records its T2 verdict only from the person's Inbox reply/, 'the chat review from outside T3'); } finally { delete process.env.WF_NO_OPEN; }
 
 	// M2: a round that records no thread. Its `wf next` says how to claim it, its assessment brief is the
 	// kit's in any thread, and no agent may do its T2.

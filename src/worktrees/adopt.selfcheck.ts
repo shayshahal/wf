@@ -308,6 +308,7 @@ try {
 	assert.equal(state(plainHost).adopted.from, 'chore/plain-thing');
 	// A T3 subagent that adopts its own checkout is the thread that runs the round (#275 review, 5).
 	assert.equal(state(plainHost).round_thread, subagentThread);
+	assert.equal(state(plainHost).t3, true);
 	assert.ok(!plain.lines.some((l) => l.create), 'no worktree cut');
 	assert.equal(existsSync(join(clone, '.claude', 'worktrees')), false, 'no worktree cut');
 	// A checkout with uncommitted changes is work of its own (it may orchestrate rounds elsewhere): plain
@@ -322,6 +323,7 @@ try {
 	const cutPath = git(fresh, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((p) => existsSync(join(p, '.wf/state.json')) && JSON.parse(readFileSync(join(p, '.wf/state.json'), 'utf8')).round === 'fix/x-2-subcut');
 	assert.ok(cutPath, cutBy.out);
 	assert.equal(state(cutPath).round_thread, undefined, 'no round thread for a worktree the subagent cut');
+	assert.equal(state(cutPath).t3, true, 'but it is a T3 round: its approvals follow the T3 rules whatever a later environment says (#275 re-review 2, M3)');
 	assert.equal(existsSync(join(fresh, '.wf/state.json')), false, 'nor in the subagent\'s own checkout');
 	git(fresh, 'worktree', 'remove', '--force', cutPath);
 	git(fresh, 'branch', '-D', 'fix/x-2-subcut');
@@ -400,6 +402,7 @@ try {
 	assert.doesNotMatch(adopted.stdout, /existing_worktree|BIND_EXISTING/);
 	assert.equal(branchOf(fresh), round);
 	assert.equal(state(fresh).round_thread, undefined, 'a session that is not a T3 subagent records no round thread');
+	assert.equal(state(fresh).t3, undefined, 'nor a T3 marker');
 	assert.equal(git(fresh, 'rev-parse', 'HEAD'), git(clone, 'rev-parse', 'origin/dev'));
 	const saved = state(fresh);
 	assert.equal(saved.round, round);
@@ -503,7 +506,10 @@ try {
 	assert.equal(branchOf(fresh), round, 'the branch stays');
 	assert.match(reaped.stdout, /checkout .* kept — the session host created it/);
 	assert.match(reaped.stdout, /kept copy: .* archived by an earlier reap of this round/, 'a retried reap names the earlier archive, not "none"');
-	assert.match(reaped.stdout, /local branch fix\/x-1-adopt: kept/);
+	// #275 live smoke 2, note 4: why the branch stays, and the one command that deletes it.
+	const branchLine = reaped.stdout.split(/\r?\n/).find((l) => l.startsWith('local branch fix/x-1-adopt:')) ?? '';
+	assert.match(branchLine, /^local branch fix\/x-1-adopt: not deleted — wf new renamed the session host's branch to it, and git will not delete a branch checked out in the host's checkout .*\. To delete it now \(the PR is merged, the checkout is done\): git -C ".*" switch --detach && git -C ".*" branch -D fix\/x-1-adopt$/, reaped.stdout);
+	assert.equal(spawnSync('git', ['-C', clone, 'branch', '-D', round], { encoding: 'utf8' }).status !== 0, true, 'git refuses it while the host has it checked out');
 	const archive = join(home, '.cache', 'wf-reaped', slugForBranch(round));
 	assert.equal(JSON.parse(readFileSync(join(archive, '.wf/state.json'), 'utf8')).adopted.from, 'chore/probe-thing');
 	const ledger = readFileSync(join(home, '.cache', 'wf-reaped', 'ROUNDS.md'), 'utf8').split('\n').filter((l) => l.startsWith('- '));

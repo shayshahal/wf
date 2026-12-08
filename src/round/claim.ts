@@ -15,7 +15,7 @@ export function claimedThreads(state: Pick<State, 'round_thread' | 'former_round
 	return { round_thread: thread, ...(former.length ? { former_round_threads: former } : {}) };
 }
 
-export function runClaim(argv: string[]): void {
+export async function runClaim(argv: string[]): Promise<void> {
 	if (argv.length) {
 		console.error('usage: wf claim    (in the round\'s worktree, from the host thread that runs the round)');
 		refuseCaller();
@@ -31,11 +31,17 @@ export function runClaim(argv: string[]): void {
 		console.error('wf claim: this session is not a host\'s subagent (T3: a delegated thread with T3\'s credentials), so it has no thread to record; a round outside one needs no claim');
 		refuseCaller();
 	}
-	const next = claimedThreads(state, round.thread);
+	// The thread T3 confirms from this session's credentials, never the environment's (#275 re-review 2, M2).
+	const thread = await round.confirmedThread();
+	if (!thread) {
+		console.error('wf claim: T3 did not confirm which thread this is (it reads it from this session\'s T3 credentials); nothing was claimed. Run wf claim again once T3 answers');
+		process.exit(1);
+	}
+	const next = claimedThreads(state, thread);
 	if (!next) {
-		console.log(`wf claim: this thread already runs the round (${round.thread})`);
+		console.log(`wf claim: this thread already runs the round (${thread})`);
 		return;
 	}
-	writeState(toplevel, (current) => ({ ...current, ...claimedThreads(current, round.thread) }));
-	console.log(`wf claim: this thread runs the round now (${round.thread})${state.round_thread ? `; it was ${state.round_thread}, which may no longer approve its T2` : ''}. Run wf next.`);
+	writeState(toplevel, (current) => ({ ...current, ...claimedThreads(current, thread), t3: true }));
+	console.log(`wf claim: this thread runs the round now (${thread})${state.round_thread ? `; it was ${state.round_thread}, which may no longer approve its T2` : ''}. Run wf next.`);
 }

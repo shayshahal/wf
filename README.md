@@ -521,24 +521,43 @@ deliver nothing. It refuses before the round moves: on another base, in a round 
 in a thread that runs or ran the round, and for any checkpoint (`wf review --checkpoint` without
 `WF_NO_OPEN` sends a checkpoint to the person's Inbox).
 
-What wf enforces:
+What wf enforces, and against whom. wf guards against an agent that cooperates but makes mistakes or
+takes a shortcut: it reuses a stale reply, approves its own work, points at the wrong round, or acts on
+a line meant for another session. wf does not promise to stop a hostile agent that forges files or
+environment variables in its own worktree: `.wf/state.json`, REVIEW.md, `.wf/review/` and the
+environment are all the agent's to write.
+
+Enforced, against that threat:
 - an assessment must name the current HEAD and be a new report after each build or repair;
 - a T2 approval is bound to the implementation it judged and needs a finished assessment; deliver
   needs that approval;
-- an approval counts as the person's Inbox reply only when wf recorded it under the review it sent
-  (`inbox-review: <ref>`) and the Inbox, read again at `wf review --done`, still gives that reply, with
-  that verdict, on the same diff; a hand-written `inbox-verdict:` line is not the person's;
+- an approval is the person's Inbox reply only when wf recorded it under the review it sent
+  (`inbox-review: <ref>`), and the Inbox, read again at `wf review --done`, still gives that reply with
+  that verdict. What the Inbox stores with the review binds it, not REVIEW.md's lines: its thread must
+  be `wf review <round>`, and its `guide.input_sha256` must equal the hash of the guide wf kept for
+  that review (`.wf/review/guide.<ref>.json`) and the round's diff now. A reply to an earlier diff of the
+  round (before a repair) or to another round's review is refused, at its import and at every `--done`
+  in a T3 round. A hand-written `inbox-verdict:` line is not the person's;
 - `wf review --done` refuses an approval marked `t2-by: agent` off `agentT2Bases`, and an agent's
   checkpoint approval;
-- in a T3 round (the caller is a T3 subagent, or the round records a `round_thread`, whatever the
-  caller's environment says), it refuses every approval that is not the person's Inbox reply, except an
-  agent's T2 on an `agentT2Bases` base. That one needs a recorded `round_thread`, a caller whose T3
-  thread is named and has never run the round, and the `t2-by:` line (`src/gates/agent-t2.ts`).
+- in a T3 round it refuses every approval that is not the person's Inbox reply, except an agent's T2
+  on an `agentT2Bases` base (`src/gates/agent-t2.ts`). A T3 round is one run from a T3 subagent, or one
+  whose state says it runs in T3 (`round_thread`, or `t3: true`, which `wf new` writes for any round it
+  makes in a T3 subagent, adopted or not), whatever a later caller's environment says. The agent's T2
+  needs a recorded `round_thread`, the `t2-by:` line, and a caller whose thread T3 itself confirms
+  (`orchestrator_capabilities` answers with the thread the session's T3 credentials belong to) and that
+  has never run the round;
+- a T3 round with no Inbox, or with its code review off or unreachable, has no other route: `wf review`
+  says the person's Inbox with code review is needed, and nothing in the environment bypasses it.
 
-What it only says: that the assessor and the T2 agent built none of the work, and that each repair gets
-a new assessor. wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md, and `.wf/state.json`
-is in the worktree: what wf enforces holds against a session that follows wf's commands, not against
-one that rewrites the round's state by hand.
+Said, not enforced:
+- that the assessor and the T2 agent built none of the work, and that each repair gets a new assessor:
+  wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md;
+- anything a hostile agent forges: a fake `T3_MCP_URL` server or another thread's T3 credentials, a
+  rewritten `.wf/state.json` (its `round_thread`, `former_round_threads` or `t3`), or a guide file and
+  REVIEW.md section matched to a reply;
+- rounds made before `t3: true` existed (2026-12-08) that record no `round_thread`: with the T3
+  environment cleared, wf takes them for rounds outside T3.
 
 ## Self-checks
 

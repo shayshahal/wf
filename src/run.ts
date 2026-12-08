@@ -158,7 +158,7 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 		await runReap(rest);
 	} else if (cmd === 'claim') {
 		const { runClaim } = await import('./round/claim.ts');
-		runClaim(rest);
+		await runClaim(rest);
 	} else if (cmd === 'records') {
 		const { runRecords } = await import('./round/records-command.ts');
 		await runRecords(rest);

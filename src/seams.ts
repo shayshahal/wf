@@ -41,8 +41,14 @@ export type ReviewUI = {
 	/** Open the committed merge-base diff; unbound UI decisions remain feedback, not gate approval. */
 	reviewDiff?: (o: { worktree: string; base: string }) => DiffReviewResult;
 };
-/** The person's verdict on an inbox review, read from their reply that names the sent review message. */
-export type InboxReviewVerdict = { readonly reply: string; readonly verdict: 'approved' | 'changes-requested'; readonly text: string };
+/**
+ * The person's verdict on an inbox review, read from their reply that names the sent review message.
+ * `reviewed`: what the Inbox stores with the review message itself, so wf can bind the verdict to this
+ * round and this diff without trusting REVIEW.md (#275 re-review 2, H1): the Inbox thread's name, and the
+ * hash of what was sent (Plannotator: guide.input_sha256 = sha256 of "guide", the guide's JSON and the
+ * patch, joined by NUL; measured 2026-12-08). null where the Inbox gave none.
+ */
+export type InboxReviewVerdict = { readonly reply: string; readonly verdict: 'approved' | 'changes-requested'; readonly text: string; readonly reviewed: { readonly threadName: string | null; readonly inputSha256: string | null } };
 /**
  * T2 and checkpoint reviews in the person's inbox. wf sends the diff it computed itself, with a guide
  * the agent wrote, and reads the verdict back only from the person's reply to that exact message: the
@@ -101,13 +107,14 @@ export type SessionWorkspace = { kind: 'bound'; path: string; branch: string | n
  * What a wait asks of a round that runs itself (next.ts roundWait), from its state, not its wording:
  * `inbox`: every question is in the person's Inbox (`questions`: q3, q4), so the round ends its turn;
  * `send`: wf can send it, with `commands`, before the round ends its turn; `act`: the line asks the round
- * to read a reply and record it first; `stuck`: wf has no route to the person for it (#275 review, 2).
+ * to read a reply and record it first; `stuck`: wf has no route to the person for it (#275 review, 2),
+ * `needsInbox` when the person's Inbox would be the route and is not reachable here (re-review 2, M1).
  */
 export type RoundWait =
 	| { kind: 'inbox'; questions: string }
 	| { kind: 'send'; commands: string[] }
 	| { kind: 'act' }
-	| { kind: 'stuck' };
+	| { kind: 'stuck'; needsInbox?: true };
 /**
  * What a round that runs as a host's subagent is told, so it runs itself to its open PR: it starts its own
  * fresh assessor and T2 agent and answers its parent only when the PR is open, when it is stuck, and after
@@ -116,9 +123,13 @@ export type RoundWait =
  * lines; an assessor or T2 agent the round started gets its own (#275 review, 5).
  */
 /** Why a review in the chat is refused in a host's subagent (review.ts; #275 re-review L1, M2). */
-export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'own';
+export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'unconfirmed' | 'own';
 export type SubagentRound = {
+	/** The thread the environment names (T3CODE_THREAD_ID): which lines to print. */
 	thread: string;
+	/** The thread the host says this session's credentials belong to, or null when it cannot say: who
+	 * approves a T2 and who claims a round (T3: plugin/t3-workspace.ts readT3CallerThread; #275 re-review 2, M2). */
+	confirmedThread: () => Promise<string | null>;
 	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
 	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). `wait`:
 	 * what a `wait` line asks of the round, null for any other instruction. */

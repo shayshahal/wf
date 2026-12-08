@@ -207,7 +207,9 @@ try {
 	check('a host\'s checkout of the records repository is refused, with the cause and the fix', foreign.kind === 'refused' && foreign.why.includes('a checkout of github.com/o/memory that wf did not make') && foreign.why.includes('"ignoreRepositories": ["bug-reports"]') && foreign.why.includes('start the round in a new thread'), JSON.stringify(foreign));
 	check('…and left where it is', !isMounted(wt6) && git(join(wt6, 'bug-reports'), 'branch', '--show-current') === 't3/thread' && !readdirSync(wt6).some((n) => n.includes('wf-aside')), readdirSync(wt6).join(','));
 	check('a clone of another repository there is set aside as before', foreignRecordsCheckout(join(wt4, 'bug-reports'), { repo: 'github.com/o/other', branch: 'main' }) === null);
-	check('wf\'s own mount is not foreign', foreignRecordsCheckout(mountDir(wt4), { repo: 'github.com/o/memory', branch: 'main' }) === null || isMounted(wt4));
+	// #275 re-review 2, L2: wf's own mount, a worktree of its wf-records.git clone, is never foreign.
+	check('wf\'s own mount is mounted here', isMounted(wt4));
+	check('wf\'s own mount is not foreign', foreignRecordsCheckout(mountDir(wt4), { repo: 'github.com/o/memory', branch: 'main' }) === null, String(foreignRecordsCheckout(mountDir(wt4), { repo: 'github.com/o/memory', branch: 'main' })));
 	const legacy = join(ROOT, 'legacy');
 	git(ROOT, 'init', '-q', '-b', 'dev', legacy);
 	write(join(legacy, 'bug-reports', 'fix-a', 'TICKET.md'), 'a\n');

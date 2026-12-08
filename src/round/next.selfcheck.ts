@@ -71,7 +71,7 @@ for (const step of [null, 'classify', 'agree']) {
 		check(`class A at ${step}: a ticket with intent builds without T1`, steps(snapshot).join() === 'build' && say(snapshot).startsWith('work build:'), say(snapshot));
 	}
 }
-check('class A build: one phase, resumed in place (no per-commit dispatch)', say(base({ step: 'build' })) === 'work build: run `node "C:/wf/wf.mjs" brief build` in this worktree and do exactly what it prints (again: implement and verify the current agreement)', say(base({ step: 'build' })));
+check('class A build: one phase, resumed in place (no per-commit dispatch)', say(base({ step: 'build' })) === 'work build: run `node "C:/wf/wf.mjs" brief build` in this worktree and do exactly what it prints (implement and verify the current agreement)', say(base({ step: 'build' })));
 
 // ── portability: the packet is model-free; the current session may work agree/build, and only the
 // assessment requires a fresh independent reviewer context (no fixed model, no forced delegation).
@@ -229,7 +229,7 @@ const liveB = (patch: Partial<Snapshot>) => base({ klass: 'B', files: { agreemen
 check('B/C build: a changed ## Agreed sends back to T1, not build', say(liveB({ step: 'build', t1: { sha: 's2', reviewed: 's1', verdict: 'approved' } })).startsWith('wait user: T1') && steps(liveB({ step: 'build', t1: { sha: 's2', reviewed: 's1', verdict: 'approved' } })).join() === 'agree --waiting-on user');
 check('B/C assess: a changed ## Agreed sends back to T1 too', say(liveB({ step: 'assess', t1: { sha: 's2', reviewed: 's1', verdict: 'approved' } })).startsWith('wait user: T1'));
 check('B/C review: a changed ## Agreed sends back to T1 too', say(liveB({ step: 'review', t1: { sha: 's2', reviewed: 's1', verdict: 'approved' } })).startsWith('wait user: T1'));
-check('B/C build: an approved agreement at the same sha builds (progress does not renew T1)', say(liveB({ step: 'build', t1: { sha: 's1', reviewed: 's1', verdict: 'approved' } })) === 'work build: run `node "C:/wf/wf.mjs" brief build` in this worktree and do exactly what it prints (again: implement and verify the current agreement)');
+check('B/C build: an approved agreement at the same sha builds (progress does not renew T1)', say(liveB({ step: 'build', t1: { sha: 's1', reviewed: 's1', verdict: 'approved' } })) === 'work build: run `node "C:/wf/wf.mjs" brief build` in this worktree and do exactly what it prints (implement and verify the current agreement)');
 
 // ── a recorded revision (`wf decide --revise`) reaches a fresh agreement before any build, and an
 // unchanged agreement cannot leave the old T1 approval in force

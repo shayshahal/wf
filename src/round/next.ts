@@ -135,7 +135,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 		}
 		if (phase === 'assess' && s.step === 'review') effects.push({ step: ['assess'] });
 		const fresh = phase === 'assess' ? ' — a fresh independent reviewer context is required: another session, harness or subagent, never the session that built the work' : '';
-		return act(`work ${phase}: run \`${wf} brief ${phase}\` in this worktree and do exactly what it prints${fresh}${again ? ` (again: ${again})` : ''}`);
+		return act(`work ${phase}: run \`${wf} brief ${phase}\` in this worktree and do exactly what it prints${fresh}${again ? ` (${again})` : ''}`);
 	};
 	const open = s.questions ?? [];
 
@@ -295,7 +295,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 				// touching an old report must not make it a new assessment.
 				if (s.step !== 'review') effects.push({ step: ['assess'] });
 			}
-			return work('assess', s.files.assessment ? 'the assessment has not changed since handoff; judge the new evidence even at the same HEAD' : `write ${assessmentFile} for this handoff`);
+			return work('assess', s.files.assessment ? `a new assessment of this handoff: ${assessmentFile} is still the report from before it — replace it with your own, even at the same HEAD` : `write ${assessmentFile} for this handoff`);
 		}
 		const gap = assessmentGap(s.files.assessment);
 		if (gap) return work('assess', gap);
@@ -441,9 +441,11 @@ export function roundWait(say: string, o: { questions: Question[]; t1Sha: string
 		// No question is open: only an unsent T1 and an unregistered BLOCKED.md question have a route to the person.
 		if (o.inbox && say.startsWith('wait user: T1 ')) return { kind: 'send', commands: [`${wf} agree ${branch}`] };
 		if (o.inbox && say.startsWith('wait user: blocked — ')) return { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] };
+		if (!o.inbox && /^wait user: (T1 |blocked — )/.test(say)) return { kind: 'stuck', needsInbox: true };
 		return { kind: 'stuck' };
 	}
-	if (!o.inbox || questions.some((q) => q.to !== 'user')) return { kind: 'stuck' };
+	if (questions.some((q) => q.to !== 'user')) return { kind: 'stuck' };
+	if (!o.inbox) return { kind: 'stuck', needsInbox: true };
 	const commands = new Set<string>();
 	let act = false;
 	for (const q of questions) {

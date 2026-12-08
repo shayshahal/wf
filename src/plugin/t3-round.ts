@@ -9,16 +9,23 @@
 // (t3SessionSeams plugs nothing for them). The coordinator's brief still grants the round leave to start
 // these agents: T3 tells a child to start none unless its task says so, and wf's output is not the task.
 //
-// What wf enforces, and what it only says (#275 review):
+// What wf enforces, and what it only says (#275 reviews). The threat is an agent that cooperates but makes
+// mistakes or takes a shortcut (a stale reply, its own approval, the wrong round), not one that forges
+// the round's files or environment in its own worktree (README, "What wf enforces").
 // - enforced: an assessment covers the current HEAD and is a new report after each build or repair
 //   (assessment_baseline, next.ts); a T2 approval is bound to the implementation it judged (content and
 //   HEAD identity, review.ts) and needs a finished assessment; deliver needs that approval. Off the
-//   project's agentT2Bases an approval marked `t2-by: agent` is refused, and in a T3 subagent so is any
-//   approval that is not the person's Inbox reply; on those bases the round's own thread cannot approve
-//   its T2, and a checkpoint approval is only ever the person's (gates/agent-t2.ts t2ApprovalGap).
+//   project's agentT2Bases an approval marked `t2-by: agent` is refused, and in a T3 round (review.ts
+//   isT3Round) so is any approval that is not the person's Inbox reply, bound to this round's review of
+//   its diff now by what the Inbox stores; on those bases the thread that runs or ran the round cannot
+//   approve its T2, the caller's thread is the one T3 confirms from its credentials (t3-workspace.ts
+//   readT3CallerThread), and a checkpoint approval is only ever the person's (gates/agent-t2.ts).
 // - said, not enforced: that the assessor and the T2 agent built none of the work, and that each repair
-//   gets a new assessor. wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md.
+//   gets a new assessor; anything a hostile agent forges (a fake T3 MCP server, another thread's
+//   credentials, a rewritten .wf/state.json). wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md.
 import type { RoundWait, SubagentRound } from '../seams.ts';
+import { readT3CallerThread } from './t3-workspace.ts';
+import { INBOX_NEEDED } from '../gates/agent-t2.ts';
 
 /**
  * T3 gives a delegated child a thread id of this shape (T3CODE_THREAD_ID, measured 2026-11-29 and again on
@@ -41,6 +48,7 @@ export const finalLine = (branch: string, what: string) => `round ${branch}: ${w
 /** A started agent whose completion is a failure, not a report: stuck, not a reason to start another (live smoke of #275). */
 const FAILED = (who: string, wf: string) => `If its completion says it failed (an error from the host or the agent, and no ${who}), do not start another one: answer the parent with that error and \`${wf} next\`, then end your turn.`;
 
+
 const endWith = (branch: string, what: string, lead = 'End') => `${lead} your turn with exactly this line and nothing else: \`${finalLine(branch, what)}\`.`;
 
 /** What the round does at a wait, by what the wait asks of it (next.ts roundWait). */
@@ -50,7 +58,9 @@ function waitLines(wait: RoundWait, o: { branch: string; wf: string }): string {
 		case 'inbox': return `${WHO} this wait is in the person's Inbox (${wait.questions}); their reply wakes this thread. Do not report it to the parent. ${endWith(branch, `waiting on the person's Inbox (${wait.questions})`)}`;
 		case 'send': return `${WHO} this wait is not in the person's Inbox yet. Run ${wait.commands.map((c) => `\`${c}\``).join(', then ')}, then \`${wf} next\` again; do not end your turn before it is sent.`;
 		case 'act': return `${WHO} this wait needs you first: do what the line says (a reply to read and record), then run \`${wf} next\` again.`;
-		case 'stuck': return `${WHO} wf has no route to the person for this wait, and the rules do not let you settle it yourself. Answer the parent: this line, what you tried, and \`${wf} next\`. Then end your turn.`;
+		case 'stuck': return wait.needsInbox
+			? `${WHO} this wait goes to the person's Inbox, and the Inbox is not reachable here (Plannotator not installed, or not answering). Answer the parent: this line, that the person's Inbox is needed, and \`${wf} next\`. Then end your turn.`
+			: `${WHO} wf has no route to the person for this wait, and the rules do not let you settle it yourself. Answer the parent: this line, what you tried, and \`${wf} next\`. Then end your turn.`;
 	}
 }
 
@@ -72,7 +82,7 @@ export function subagentNextLines(o: Parameters<SubagentRound['next']>[0]): stri
 			`- Then do not report to the parent. ${endWith(branch, 'T2 agent running')} Its completion wakes you: run \`${wf} next\` (approved: deliver; changes requested: build again, then a new assessor). ${FAILED('verdict recorded', wf)}`,
 		].join('\n');
 		if (reviewInbox) return `${WHO} T2 is the person's. Run \`${wf} review ${branch}\` yourself: it sends T2 to their Inbox (the first run asks for a guide, the next one sends it). Then do not report to the parent. ${endWith(branch, "T2 waiting on the person's Inbox")} Their verdict wakes this thread: run the \`${wf} review ${branch} --done\` it printed, then \`${wf} next\`.`;
-		return `${WHO} T2 is the person's, and this wf has no Inbox to send it to. Answer the parent: what was built, what the assessments found, and that T2 waits on the person (\`${wf} review ${branch}\`).`;
+		return `${WHO} T2 is the person's, and in a T3 round wf records only their reply in the Inbox, whose code review is off or not reachable here. ${INBOX_NEEDED} Answer the parent: what was built, what the assessments found, and that the person's Inbox with code review is needed: turn it on, then \`${wf} review ${branch}\`. Then end your turn.`;
 	}
 	if (first.startsWith('wait user: PR ')) {
 		// #275 review, 3: the card is in the line only when wf sent it (next.ts), and only the card wakes the round.
@@ -108,6 +118,7 @@ export function subagentT2Refusal({ wf, branch, base, agentT2, why }: Parameters
 		case 'checkpoint': return `a checkpoint review is the person's, and in a T3 subagent only their Inbox reply is recorded: ${person}.`;
 		case 'person-base': return `T2 on ${base} is the person's: no project rule lets an agent record it (agentT2Bases). If you are an agent asked to do this T2, stop and say so. The round should ${person}.`;
 		case 'no-round-thread': return `this round records no thread that runs it, so wf cannot tell a T2 agent from the round itself and an agent may not do its T2. If you are an agent asked to do this T2, stop and say so. The round should claim itself with \`${wf} claim\` in its own session, or ${person}.`;
+		case 'unconfirmed': return `T3 did not confirm which thread this is (it reads the thread from this session's T3 credentials), so wf cannot tell a T2 agent from the round itself and an agent may not do this T2 now. If you are an agent asked to do this T2, stop and say so. The round can ${person}.`;
 		case 'own': return `this thread runs or ran the round, so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or ${person}.`;
 	}
 }
@@ -118,11 +129,13 @@ export function subagentUnclaimed({ wf }: Parameters<SubagentRound['unclaimed']>
 }
 
 /** The pieces a T3 subagent gets; null outside a delegated T3 thread (the caller checks the credentials). */
-export function t3SubagentRound(env: NodeJS.ProcessEnv): SubagentRound | null {
+export function t3SubagentRound(env: NodeJS.ProcessEnv, readThread: (env: NodeJS.ProcessEnv) => Promise<string | null> = readT3CallerThread): SubagentRound | null {
 	if (!isT3Subagent(env)) return null;
 	const thread = env.T3CODE_THREAD_ID!.trim();
+	let confirmed: Promise<string | null> | null = null;
 	return {
 		thread,
+		confirmedThread: () => (confirmed ??= readThread(env)),
 		next: subagentNextLines,
 		assessHandoff: subagentAssessHandoff,
 		t2AgentSteps: (o) => subagentT2AgentSteps({ ...o, thread }),

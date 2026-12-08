@@ -2,7 +2,7 @@
 // Fixture JSONL lines (one review with a range, one annotate with a blockId-only
 // comment) → folded lines + verdict mapping; resolveWorktree throws helpfully.
 import assert from 'node:assert/strict';
-import { reviewFiles, reviewTarget } from './review.ts';
+import { reviewFiles, reviewTarget, t2FileList } from './review.ts';
 import { beforeAfterLines, captionFor, proofPairs } from './review-format.ts';
 import { commentLine, foldFeedbackLine, lastField, pageLine, renderHeader, renderSkeleton, readVerdict } from './review-format.ts';
 import { appendDecision, STEPS, t1Gap } from '../round/step.ts';
@@ -82,6 +82,7 @@ check('the assessment file counts uncommitted: the assessment phase does not com
 // file list is that committed diff plus the round's ASSESSMENT.md, so the check.ts signature change
 // does not touch it. The list is the public composition, tested here.
 check('N-4: the T2 file list is the committed diff plus the round assessment', JSON.stringify(reviewFiles(['src/Page.svelte', 'src/Other.svelte'], 'bug-reports/r/ASSESSMENT.md', true)) === JSON.stringify(['bug-reports/r/ASSESSMENT.md', 'src/Page.svelte', 'src/Other.svelte']) && JSON.stringify(reviewFiles([], 'bug-reports/r/ASSESSMENT.md', false)) === JSON.stringify([]));
+check('#275 live smoke 2: with the records mounted, the assessment is the records repository\'s, not a changed file', JSON.stringify(t2FileList(['src/a.ts'], [{ rel: 'bug-reports/r/ASSESSMENT.md', onDisk: true }], true)) === JSON.stringify(['src/a.ts']) && JSON.stringify(t2FileList(['src/a.ts'], [{ rel: 'bug-reports/r/ASSESSMENT.md', onDisk: true }], false)) === JSON.stringify(['bug-reports/r/ASSESSMENT.md', 'src/a.ts']));
 check('t1Gap null when AGREEMENT-REVIEW approves the current material sha', t1GapFor('agreement-sha: <real>\nverdict: approved\n') === null);
 check('t1Gap names a re-agreement', /is of 0ld, the agreement is now [0-9a-f]/.test(t1GapFor('agreement-sha: 0ld\nverdict: approved\n')!));
 check('t1Gap names a changes-requested verdict', /verdict is changes-requested/.test(t1GapFor('agreement-sha: <real>\nverdict: changes-requested\n')!));

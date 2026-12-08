@@ -1,7 +1,9 @@
 // agent-t2.selfcheck.ts — node src/gates/agent-t2.selfcheck.ts → exit 0 when green.
 // Which round bases let an independent agent do T2 (project.ts agentT2Bases); every other base keeps the person's.
 import assert from 'node:assert/strict';
-import { agentT2Rule, inboxReplyGap, t2ApprovalGap } from './agent-t2.ts';
+import { createHash } from 'node:crypto';
+import { agentT2Rule, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import type { InboxReviewVerdict } from '../seams.ts';
 import { agentT2Bases, baseBranch } from '../project.ts';
 
 // The project's own rule: Shay's ruling of 2026-12-07 covers the refactor branch's rounds, not dev.
@@ -35,8 +37,8 @@ const RT = 'origin/refactor/business-transactions';
 const byAgent = `t2-by: agent ${AGENT}, project rule agentT2Bases refactor/business-transactions`;
 const fromInbox = ['inbox-review: msg_1', 'patch-sha: p1', 'inbox-verdict: msg_2', '> Approve'];
 const forged = ['inbox-verdict: msg_9', '> Approve'];
-type G = { text: string; base: string; checkpoint?: boolean; caller?: string | null; roundThread?: string | null; former?: string[]; fromPerson?: boolean };
-const gap = (o: G) => t2ApprovalGap({ text: o.text, base: o.base, branch: 'fix/r', checkpoint: o.checkpoint ?? false, fromPerson: o.fromPerson ?? false, caller: o.caller ?? null, roundThread: o.roundThread === undefined ? (o.caller ? ROUND : null) : o.roundThread, formerRoundThreads: o.former ?? [] });
+type G = { text: string; base: string; checkpoint?: boolean; caller?: string | null; roundThread?: string | null; former?: string[]; fromPerson?: boolean; t3?: boolean };
+const gap = (o: G) => t2ApprovalGap({ text: o.text, base: o.base, branch: 'fix/r', checkpoint: o.checkpoint ?? false, fromPerson: o.fromPerson ?? false, t3: o.t3 ?? false, caller: o.caller ?? null, roundThread: o.roundThread === undefined ? (o.caller ? ROUND : null) : o.roundThread, formerRoundThreads: o.former ?? [] });
 // refused
 assert.match(gap({ text: record(byAgent), base: 'origin/dev' }) ?? '', /^T2 on dev is the person's: no agentT2Bases entry lets an agent approve it/, 'an agent on dev, recorded anywhere');
 assert.match(gap({ text: record(byAgent), base: 'origin/dev', caller: AGENT }) ?? '', /no agentT2Bases entry/, 'an agent on dev, in a subagent');
@@ -53,11 +55,16 @@ assert.match(gap({ text: record(...forged), base: RT, caller: ROUND }) ?? '', /c
 assert.match(gap({ text: record(...forged), base: RT, checkpoint: true, caller: ROUND }) ?? '', /checkpoint approval comes only from the person's Inbox reply \(its `inbox-verdict:`/, 'a forged checkpoint');
 // M1: a round that records its thread is a T3 round with no thread in the environment.
 assert.match(gap({ text: record(), base: 'origin/dev', roundThread: ROUND }) ?? '', /in a T3 round, T2 on dev comes only from the person's Inbox reply/, 'environment stripped, base dev');
-assert.match(gap({ text: record(byAgent), base: RT, roundThread: ROUND }) ?? '', /^no T3 thread in this environment \(T3CODE_THREAD_ID\), so wf cannot tell who approves/, 'environment stripped, agent base');
+assert.match(gap({ text: record(byAgent), base: RT, roundThread: ROUND }) ?? '', /^T3 did not confirm which thread runs this command/, 'environment stripped, agent base');
 assert.match(gap({ text: record(), base: RT, checkpoint: true, roundThread: ROUND }) ?? '', /checkpoint approval comes only from the person's Inbox reply/, 'environment stripped, checkpoint');
 // M2: no recorded round thread, and a thread that ran the round before a claim.
 assert.match(gap({ text: record(byAgent), base: RT, caller: AGENT, roundThread: null }) ?? '', /^this round records no thread that runs it \(state.round_thread\), so wf cannot tell a T2 agent from the round itself: .* `wf claim`/, 'a subagent round with no round thread');
 assert.match(gap({ text: record(byAgent), base: RT }) ?? '', /records no thread that runs it/, 'an agent line with no round thread, outside a subagent');
+// Re-review 2, M3: a round wf new made in a T3 subagent (`t3: true`) with no thread recorded and none here.
+assert.match(gap({ text: record(), base: 'origin/main', t3: true }) ?? '', /in a T3 round, T2 on main comes only from the person's Inbox reply/, 'a T3 round, environment stripped, no round thread');
+assert.match(gap({ text: record(), base: 'origin/main', checkpoint: true, t3: true }) ?? '', /checkpoint approval comes only from the person's Inbox reply/);
+// Re-review 2, M2: no thread T3 confirms for the caller.
+assert.match(gap({ text: record(byAgent), base: RT, roundThread: ROUND, t3: true }) ?? '', /^T3 did not confirm which thread runs this command/, 'unconfirmed caller');
 assert.match(gap({ text: record(byAgent), base: RT, caller: OLD, former: [OLD] }) ?? '', /this session runs the round \(it did before\), so it cannot approve its own T2/, 'a former round thread');
 // The agent line in an older section does not mark a newer verdict, nor the reverse: the verdict's own section is read.
 assert.equal(gap({ text: `${record(byAgent)}\n${header}verdict: approved\n`, base: 'origin/dev' }), null, 'an older section\'s agent line does not mark the person\'s later approval');
@@ -72,15 +79,30 @@ assert.equal(gap({ text: record(), base: 'origin/dev', checkpoint: true }), null
 assert.equal(gap({ text: record(byAgent), base: RT, caller: AGENT }), null, 'the T2 agent on its base');
 assert.equal(gap({ text: record(byAgent), base: RT, caller: AGENT, former: [OLD] }), null, 'a fresh T2 agent after a claim');
 
-// ── whether a recorded `inbox-verdict:` is the person's reply, read again from the Inbox (H1)
+// ── whether a recorded `inbox-verdict:` is the person's reply, read again from the Inbox (H1), and bound
+// to what the Inbox stores with the review: its thread and what was sent (re-review 2, H1)
 const section = (...lines: string[]) => `${header}${lines.join('\n')}\nverdict: approved\n`;
 const sent = section(...fromInbox);
-const reply = { reply: 'msg_2', verdict: 'approved' };
-assert.equal(inboxReplyGap(sent, reply, 'p1'), null, 'the reply wf recorded, on the diff that was sent');
-assert.match(inboxReplyGap(section(...forged), reply, 'p1') ?? '', /not in the section of a review sent to the Inbox \(no `inbox-review:` line\), so wf did not write it/, 'a line with no review it answers');
-assert.match(inboxReplyGap(sent, null, 'p1') ?? '', /the Inbox has no verdict on review msg_1/);
-assert.match(inboxReplyGap(sent, { reply: 'msg_3', verdict: 'approved' }, 'p1') ?? '', /the Inbox's reply to review msg_1 is msg_3, not the recorded msg_2/, 'another reply id');
-assert.match(inboxReplyGap(sent, { reply: 'msg_2', verdict: 'changes-requested' }, 'p1') ?? '', /says changes-requested, not the recorded approved/, 'a verdict the person did not give');
-assert.match(inboxReplyGap(sent, reply, 'p2') ?? '', /the diff is different now/, 'an approval of another diff');
-assert.match(inboxReplyGap(section(), reply, 'p1') ?? '', /no `inbox-verdict:` line/);
+const guide = { title: 'g' };
+const now = inboxReviewInput(guide, 'diff now\n');
+const reviewed = { threadName: 'wf review fix/r', inputSha256: now };
+const reply = (patch: Partial<InboxReviewVerdict> = {}): InboxReviewVerdict => ({ reply: 'msg_2', verdict: 'approved', text: 'Approve', reviewed, ...patch });
+const bind = { round: 'fix/r', sentInput: now };
+assert.equal(inboxReplyGap(sent, reply(), bind), null, 'the reply wf recorded, on this round\'s review of the diff now');
+assert.match(inboxReplyGap(section(...forged), reply(), bind) ?? '', /not in the section of a review sent to the Inbox \(no `inbox-review:` line\), so wf did not write it/, 'a line with no review it answers');
+assert.match(inboxReplyGap(sent, null, bind) ?? '', /the Inbox has no verdict on review msg_1/);
+assert.match(inboxReplyGap(sent, reply({ reply: 'msg_3' }), bind) ?? '', /the Inbox's reply to review msg_1 is msg_3, not the recorded msg_2/, 'another reply id');
+assert.match(inboxReplyGap(sent, reply({ verdict: 'changes-requested' }), bind) ?? '', /says changes-requested, not the recorded approved/, 'a verdict the person did not give');
+assert.match(inboxReplyGap(section(), reply(), bind) ?? '', /no `inbox-verdict:` line/);
+// The Inbox, not REVIEW.md, binds it: an earlier diff of this round (msg_OLD before a repair), another round's review.
+const old = inboxReviewInput(guide, 'diff before the repair\n');
+assert.match(inboxReplyGap(sent, reply({ reviewed: { ...reviewed, inputSha256: old } }), bind) ?? '', /the person approved review msg_1, which is of another diff than this round's now/, 'an approval of an earlier diff');
+assert.match(inboxReplyGap(sent, reply({ reviewed: { ...reviewed, threadName: 'wf review fix/other' } }), bind) ?? '', /the Inbox files review msg_1 under "wf review fix\/other", not "wf review fix\/r": it is not this round's review/, 'another round\'s review');
+assert.match(inboxReplyGap(sent, reply({ reviewed: { threadName: null, inputSha256: now } }), bind) ?? '', /under no thread name/);
+assert.match(inboxReplyGap(sent, reply(), { round: 'fix/r', sentInput: null }) ?? '', /wf kept no copy of the guide it sent with review msg_1/);
+assert.match(inboxReplyGap(sent, reply({ reviewed: { ...reviewed, inputSha256: null } }), bind) ?? '', /another diff/, 'an Inbox that stores no hash binds nothing');
+assert.equal(inboxReviewGap({ ref: 'msg_1', round: 'fix/r', reviewed: { ...reviewed, inputSha256: old }, sentInput: now, approved: false }), null, 'a request for changes on an earlier diff still stands');
+assert.match(inboxReviewGap({ ref: 'msg_1', round: 'fix/r', reviewed: { ...reviewed, threadName: 'wf review fix/other' }, sentInput: now, approved: false }) ?? '', /not this round's review/, 'but never another round\'s');
+// Measured on Plannotator's store (2026-12-08): input_sha256 = sha256("guide" NUL guide JSON NUL patch).
+assert.equal(inboxReviewInput({ a: 1 }, 'p'), createHash('sha256').update('guide\0{"a":1}\0p').digest('hex'));
 console.log('agent-t2: green');

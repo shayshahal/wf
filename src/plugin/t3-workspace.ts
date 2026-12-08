@@ -130,6 +130,27 @@ export function readT3BoundWorkspace(env: NodeJS.ProcessEnv): Promise<T3BoundWor
 }
 
 async function readT3Workspace(credentials: NonNullable<ReturnType<typeof t3Credentials>>): Promise<T3BoundWorkspace | T3WorkspaceUnavailable> {
+	const reply = await callT3Tool(credentials, 't3_worktree_status');
+	return reply.kind === 'unavailable' ? reply : parseT3Workspace(reply.result);
+}
+
+/**
+ * The T3 thread these credentials belong to, as T3 says, or null when it cannot be read. T3's MCP
+ * credentials are thread-scoped, and orchestrator_capabilities answers with the calling thread as
+ * `parentThreadId` (measured 2026-12-08: a forged T3CODE_THREAD_ID beside the real token still read the
+ * token's thread). wf keys who may approve a round's T2 on it, not on the environment's thread id (#275
+ * re-review 2, M2). One read-only call; never writes tools or DELETEs.
+ */
+export async function readT3CallerThread(env: NodeJS.ProcessEnv): Promise<string | null> {
+	const credentials = t3Credentials(env);
+	if (!credentials) return null;
+	const reply = await callT3Tool(credentials, 'orchestrator_capabilities');
+	if (reply.kind === 'unavailable' || !isRecord(reply.result) || (reply.result.isError !== undefined && reply.result.isError !== false)) return null;
+	const status = reply.result.structuredContent;
+	return isRecord(status) && typeof status.parentThreadId === 'string' && status.parentThreadId.trim() ? status.parentThreadId.trim() : null;
+}
+
+async function callT3Tool(credentials: NonNullable<ReturnType<typeof t3Credentials>>, tool: string): Promise<RpcReply | T3WorkspaceUnavailable> {
 	const signal = AbortSignal.timeout(TIMEOUT_MS);
 	try {
 		let sessionId: string | null = null;
@@ -174,10 +195,9 @@ async function readT3Workspace(credentials: NonNullable<ReturnType<typeof t3Cred
 				reader.releaseLock();
 			}
 		}
-		const response = await post({ id: 2, method: 'tools/call', params: { name: 't3_worktree_status', arguments: {} } });
+		const response = await post({ id: 2, method: 'tools/call', params: { name: tool, arguments: {} } });
 		if (!(response instanceof Response)) return response;
-		const reply = await readMcpReply(response, 2);
-		return reply.kind === 'unavailable' ? reply : parseT3Workspace(reply.result);
+		return await readMcpReply(response, 2);
 	} catch {
 		// Fetch/body/header errors can echo endpoints and credentials. Never expose their causes.
 		return unavailable(signal.aborted ? 'read timed out' : 'transport failed');

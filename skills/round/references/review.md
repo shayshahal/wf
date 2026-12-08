@@ -165,8 +165,8 @@ The T2 agent:
 - does not deliver, post or merge
 
 An approval is the person's Inbox reply only when wf recorded it under the review it sent
-(`inbox-review:`) and the Inbox still gives that reply at `wf review --done`. Never write an
-`inbox-verdict:` line yourself.
+(`inbox-review:`), and the Inbox still gives that reply at `wf review --done`, for a review filed under
+`wf review <round>` of the round's diff now. Never write an `inbox-verdict:` line yourself.
 
 `wf review --done` refuses these approvals:
 - an approval with a `t2-by: agent` line on a base that the project does not name
@@ -174,8 +174,12 @@ An approval is the person's Inbox reply only when wf recorded it under the revie
 - in a T3 round (a host's subagent, or a round that records its thread), an approval that is not the
   person's Inbox reply, on a base that the project does not name, and for every checkpoint
 - in a T3 round, on a named base: an approval without the `t2-by:` line, one in a round that records
-  no thread (`wf claim` records one), one with no T3 thread in the environment, and one from a
-  session that runs or ran the round
+  no thread (`wf claim` records one), one whose thread T3 does not confirm, and one from a session
+  that runs or ran the round
 
-wf cannot tell which context wrote a verdict. That the T2 agent built none of the round is the
-responsibility of the session that starts it.
+A T3 round with the Inbox's code review off has no route for T2: the person turns it on, then the round
+runs `wf review`.
+
+wf guards against an agent that makes mistakes or takes a shortcut, not against one that forges the
+round's files or environment. wf cannot tell which context wrote a verdict. That the T2 agent built
+none of the round is the responsibility of the session that starts it.

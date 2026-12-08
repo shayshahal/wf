@@ -31,7 +31,7 @@ assert.deepEqual(inboxCapabilityArgs({ T3CODE_THREAD_ID: ' ' }), ['inbox', 'capa
 
 const inbox = createReviewInbox({ command: () => ({ file: process.execPath, args: [server] }), timeoutMs: 15_000, exitGraceMs: 1000, available: () => true, env: { ...process.env, T3CODE_THREAD_ID: '', FAKE_CALLS: calls, FAKE_ANSWER: answer } });
 const person = (id: string, of: string, verdict: string, body = 'words') => ({ id, author: { kind: 'person' }, reply_to: of, body, review_verdict: { of, verdict, comments: 0 } });
-const review = { id: 'msg_review', author: { kind: 'agent' }, reply_to: null, body: 'T2 review' };
+const review = { id: 'msg_review', author: { kind: 'agent' }, reply_to: null, body: 'T2 review', thread_name: 'wf review fix/r', guide: { sha256: 'blob', input_sha256: 'in1', source: { branch: 'dev', head_sha: 'h' } } };
 
 try {
   // submit_guide carries the review flag, the exact patch and guide, and the retry key.
@@ -44,7 +44,11 @@ try {
 
   // The verdict is read from a full read of the review's thread.
   writeFileSync(answer, JSON.stringify({ thread: { messages: [review, person('msg_a', 'msg_review', 'changes_requested', 'I am asking for changes.')] } }));
-  assert.deepEqual(await inbox.verdict({ worktree: dir, ref: 'msg_review' }), { reply: 'msg_a', verdict: 'changes-requested', text: 'I am asking for changes.' });
+  assert.deepEqual(await inbox.verdict({ worktree: dir, ref: 'msg_review' }), { reply: 'msg_a', verdict: 'changes-requested', text: 'I am asking for changes.', reviewed: { threadName: 'wf review fix/r', inputSha256: 'in1' } });
+  // #275 re-review 2, H1: what the Inbox stores with the review message is read from it, the thread's name as a fallback.
+  const bare = { id: 'msg_review', author: { kind: 'agent' }, reply_to: null, body: 'T2 review' };
+  assert.deepEqual(verdictOn({ thread: { thread_name: 'wf review fix/t', messages: [bare, person('msg_a', 'msg_review', 'approved')] } }, 'msg_review')?.reviewed, { threadName: 'wf review fix/t', inputSha256: null });
+  assert.deepEqual(verdictOn({ thread: { messages: [{ ...bare, guide: { input_sha256: 7 } }, person('msg_a', 'msg_review', 'approved')] } }, 'msg_review')?.reviewed, { threadName: null, inputSha256: null }, 'a field of another type is none');
   const read = JSON.parse(readFileSync(calls, 'utf8').trim().split('\n')[1]!);
   assert.equal(read.name, 'read_thread');
   assert.deepEqual(read.arguments, { message_id: 'msg_review', format: 'full', project_path: dir });
