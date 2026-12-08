@@ -97,6 +97,8 @@ export type Snapshot = {
 	mergedBaseCheck?: State['merged_base_check'];
 	id?: string;
 	ids?: string[];
+	/** `wf ticket none`: no tracker ticket, whatever the id or branch names (#276 review H1). */
+	ticketless?: true;
 	/** A merged round cannot post/reap on the old delivery while carrying new product work. */
 	mergedGap?: MergedImplementationGap | null;
 };
@@ -159,7 +161,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 		if (!s.delivery && s.prHandoff) return act(`deliver: reconcile the retained published candidate before tracker completion — \`${wf} deliver\``);
 		if (s.mergedGap) return act(`wait user: ${s.mergedGap.reason}`);
 		if (!s.delivery && s.note) return act('wait user: confirmed delivery receipt missing; restore original delivery evidence before tracker completion, or use WF_FORCE_REAP=1 only to intentionally discard unfinished work');
-		const completionGap = trackerCompletionGap({ step: s.step, delivery: s.delivery, id: s.id, ids: s.ids, round: s.branch, post_completion: s.postCompletion }, s.note?.text ?? null);
+		const completionGap = trackerCompletionGap({ step: s.step, delivery: s.delivery, id: s.id, ids: s.ids, round: s.branch, ticketless: s.ticketless, post_completion: s.postCompletion }, s.note?.text ?? null);
 		if (completionGap) return act(`post: ${completionGap}. Then \`${wf} next\``);
 		const baseNote = mergedBaseNextNote(s.mergedBaseCheck);
 		return act(`done: ${baseNote ? `${baseNote}; then ` : ''}\`${wf} reap ${s.branch}\``);
@@ -399,6 +401,7 @@ export function snapshotOf(toplevel: string): Snapshot {
 		mergedBaseCheck: state.merged_base_check,
 		id: state.id,
 		ids: state.ids,
+		ticketless: state.ticketless,
 		repairs: state.repairs ?? 0,
 		assessmentChangedSinceHandoff,
 		assessmentBaselineMissing,

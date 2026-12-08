@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule, t3StateRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import { agentT2Rule, approvalSectionSha, t3StateRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -276,7 +276,9 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   const identity = currentIdentity(worktree);
   const contentSha = identity.worktree;
   const headSha = identity.head;
-  const header = () => renderHeader({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual });
+  // `wf ticket` changes are in every header this run writes (#276 review M1).
+  const headerFields = { ticketChanges: readState(worktree).ticket_changes, round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual };
+  const header = () => renderHeader(headerFields);
   const file = roundFile(worktree, target.reviewFile);
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : null;
   // First review: the skeleton. Re-opened after the implementation moved (no review screen to append
@@ -291,7 +293,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   const pendingInbox = previous !== null && inboxReviewSection(previous) !== null;
   const inbox = seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && inboxOn() ? seams.reviewInbox : null;
   if (previous === null || readVerdict(previous) !== null || (needsFreshReviewHeader(previousBinding, contentSha, headSha) || lastField(previous, 'base') !== base) || (pendingInbox && !inbox)) {
-    appendDatedSection(file, renderSkeleton({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual }));
+    appendDatedSection(file, renderSkeleton(headerFields));
   }
   console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)`);
   // The T2 agent's steps take the place of the person's presentation (plugin/t3-round.ts).
@@ -487,7 +489,7 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
   const imported = await importInboxVerdict(worktree, round, target, file);
   const text = readFileSync(file, 'utf8');
   const lost = replacementCharWarning(file, text);
-  if (lost) console.error(`wf review --done: ${lost}`);
+  if (lost) console.error(`wf review --done: ${lost}; fix it, then run wf review ${round}${target.kind === 'checkpoint' ? ' --checkpoint' : ''} --done again`);
   // The review must be of the diff this target names: the header base and (with the adapter) the base
   // plannotator actually showed must equal it — a checkpoint's own range, or the round base for the
   // final review.
@@ -523,9 +525,10 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
       process.exit(2);
     }
     const content_sha = approvalBinding(text).contentSha;
-    t2Approval = !t3 ? { by: 'chat', content_sha }
-      : fromPerson ? { by: 'inbox', ref: lastField(section, 'inbox-review') ?? '', content_sha }
-      : { by: 'agent', thread: caller ?? '', content_sha };
+    const review_sha = approvalSectionSha(text);
+    t2Approval = !t3 ? { by: 'chat', content_sha, review_sha }
+      : fromPerson ? { by: 'inbox', ref: lastField(section, 'inbox-review') ?? '', content_sha, review_sha }
+      : { by: 'agent', thread: caller ?? '', content_sha, review_sha };
     const current = currentIdentity(worktree);
     const gap = target.scope ? scopedApprovalGap(text, current, target.scope) : approvalContentGap(text, current);
     if (gap) {

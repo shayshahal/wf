@@ -219,7 +219,8 @@ async function runTicketReread(): Promise<void> {
 async function runLockedPost(argv: string[]): Promise<void> {
 	const toplevel = toplevelOf();
 	let state = readState(toplevel);
-	if (isTicketless(state)) {
+	// A note that exists is posted even on a ticketless round (#276 review L3); trackerCompletionGap agrees.
+	if (!state?.note && isTicketless(state)) {
 		console.log('wf post: this round has no tracker ticket, so there is nothing to post');
 		return;
 	}

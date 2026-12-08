@@ -109,12 +109,26 @@ export function t2ApprovalGap(o: { text: string; base: string | null | undefined
 	if (!o.roundThread) return `this round records no thread that runs it (state.round_thread), so wf cannot tell a T2 agent from the round itself: ${send}. A session that resumes the round claims it first with \`wf claim\``;
 	if (!o.caller) return `T3 did not confirm which thread runs this command (no T3 credentials here, or T3 did not answer), so wf cannot tell who approves this round's T2: run \`wf review ${o.branch} --done\` in the T2 agent's own T3 session, or ${send}`;
 	if (o.caller === o.roundThread || (o.formerRoundThreads ?? []).includes(o.caller)) return `this session runs the round${o.caller === o.roundThread ? '' : ' (it did before)'}, so it cannot approve its own T2: start a fresh T2 agent (wf next says how), or ${send}`;
-	if ((o.builderThreads ?? []).includes(o.caller)) return `this session ran the round's build commands (wf brief agree, wf brief build or wf step assess), so it cannot approve its T2: start a fresh T2 agent (wf next says how), or ${send}`;
+	if ((o.builderThreads ?? []).includes(o.caller)) return `this session ran the round's build commands (wf brief agree, wf brief build or a wf step), so it cannot approve its T2: start a fresh T2 agent (wf next says how), or ${send}`;
 	if (!byAgent) return `an agent's T2 approval names its agent: write the \`t2-by: agent <thread>, project rule agentT2Bases ${rule}\` line above the verdict, as \`WF_NO_OPEN=1 wf review ${o.branch}\` printed${forged}`;
 	// #275 re-review 3, L4: the line names the session that approves, as T3 confirms it.
 	const named = agentT2Thread(section);
 	if (named !== o.caller) return `the \`t2-by:\` line names ${named ?? 'no thread'}, but T3 says this session is ${o.caller}: write this session's own thread in it, as \`WF_NO_OPEN=1 wf review ${o.branch}\` printed`;
 	return null;
+}
+
+/** Pure: the hash of REVIEW.md's approved section (verdictReviewSection reads it with LF line ends): what
+ * `wf review --done` recorded. */
+export const approvalSectionSha = (reviewText: string): string => createHash('sha256').update(verdictReviewSection(reviewText)).digest('hex');
+
+/**
+ * Pure: why REVIEW.md's approved section is not the one `wf review --done` recorded, or null (#275 live smoke 4:
+ * REVIEW.md edited after the approval was recorded). A record from before review_sha existed binds nothing here.
+ */
+export function approvalEditedGap(state: Pick<State, 'round' | 't2_approval'> | null, reviewText: string): string | null {
+	const recorded = state?.t2_approval?.review_sha;
+	if (!recorded || recorded === approvalSectionSha(reviewText)) return null;
+	return `REVIEW.md's approved section changed after \`wf review ${state?.round ?? '<round>'} --done\` recorded the approval: put it back, or run \`wf review ${state?.round ?? '<round>'} --done\` again on the section as it is now`;
 }
 
 /** Pure: whether the round's state says it runs in T3 (a recorded round thread, or `t3: true` from wf new). */

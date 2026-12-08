@@ -235,7 +235,9 @@ export async function runNew(argv: string[]) {
 	// The wf that was invoked (seams.entry: the env's or the kit's), not the round's copy: a round is
 	// cut from dev, which may not carry wf at all (BJEW-603, 2026-09-23: MODULE_NOT_FOUND after every
 	// hook had passed).
-	execFileSync('node', [seams.entry, 'step', 'classify', '--base', base, ...(klass ? ['--class', klass] : [])], { stdio: 'inherit', cwd: path });
+	// Its state line is not printed: wf new writes more below and prints the state it ends with (#275 live smoke 4:
+	// the printed state lacked round_thread and t3).
+	execFileSync('node', [seams.entry, 'step', 'classify', '--base', base, ...(klass ? ['--class', klass] : [])], { stdio: ['ignore', 'pipe', 'inherit'], cwd: path });
 	const folder = `${roundsDir}/${slugForBranch(branch)}`;
 	// The round's records mount, before its folder: in every checkout, however it was made (the kit's,
 	// a machine's createWorktree, a host's adopted checkout). A mount that fails leaves a plain folder,
@@ -254,7 +256,8 @@ export async function runNew(argv: string[]) {
 	const roundThread = adoption && seams.subagentRound ? (await seams.subagentRound.confirmedThread()) ?? seams.subagentRound.thread : null;
 	const t3 = Boolean(seams.subagentRound);
 	// An adopted round's `adopted` is already in the state (adoptCheckout's first write); the merge keeps it.
-	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(roundThread ? { round_thread: roundThread } : {}), ...(t3 ? { t3: true as const } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
+	const made = writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(roundThread ? { round_thread: roundThread } : {}), ...(t3 ? { t3: true as const } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
+	console.log(JSON.stringify(made));
 	if (reopen && dupes.length) {
 		const decisions = (folder: string) => ['AGREEMENT.md', 'TICKET.md', 'PLAN.md'].flatMap((file) => {
 			if (records) return decisionsOf(showEarlier(path, `${folder}/${file}`));

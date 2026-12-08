@@ -42,7 +42,7 @@ await run(JSON.parse(process.env.ARGS ?? '["deliver"]'), { gh(args, cwd) {
   if (args[1] === 'list') {
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim();
     const created = process.env.PR_OPENS && readFileSync('gh.jsonl', 'utf8').includes('"create"');
-    return { status: 0, stdout: process.env.ALREADY_MERGED ? pr('MERGED', head) : created ? pr('OPEN', head) : '[]', stderr: '' };
+    return { status: 0, stdout: process.env.ALREADY_MERGED ? pr('MERGED', head) : created || process.env.PR_OPEN ? pr('OPEN', head) : '[]', stderr: '' };
   }
   return { status: 1, stdout: '', stderr: 'fixture stops at PR mutation' };
 }});
@@ -103,9 +103,57 @@ try {
 		check('legacy published candidate still reconciles human merge', result.status === 0 && after.delivery?.head === head && after.step === 'merged', result.stdout + result.stderr);
 		check('reconciliation does not publish again', !readFileSync(join(f.work, 'gh.jsonl'), 'utf8').includes('"create"') && git(f.work, 'rev-parse', 'HEAD') === head);
 	}
+	// #276 check F1: the JX-1934 round — a ticket Jira answers 404 for, on docs/bz-0-cr-einat-answers, at step pr
+	// with its unposted note, open PR, round record and T2 approval. `wf ticket none` drops the ticket; the round
+	// then waits on the merge, reconciles it, and reaches reap, with no forced reap.
+	{
+		const BRANCH = 'docs/bz-0-cr-einat-answers';
+		const f = fixture('jx-1934', { id: 'JX-1934' }, BRANCH);
+		const head = git(f.work, 'rev-parse', 'HEAD');
+		const note = `${f.folder}/JIRA.md`;
+		writeFileSync(join(f.work, note), '## JX-1934\nהשינוי מוכן ב-PR וממתין למיזוג.\nPR: https://github.com/o/r/pull/1\n');
+		const state = JSON.parse(readFileSync(f.statePath, 'utf8'));
+		writeFileSync(f.statePath, JSON.stringify({ ...state, wf_version: 6, note, pr_handoff: { url: 'https://github.com/o/r/pull/1', head, contentSha: `tree:${'a'.repeat(40)}` }, records: { sha: 'b'.repeat(40), tree: 'c'.repeat(40) }, t2_approval: { by: 'chat', content_sha: null } }));
+		const wf = (args: string[], extra: Record<string, string> = {}) => { const r = spawnSync(process.execPath, [harness], { cwd: f.work, env: { ...env, BRANCH, ARGS: JSON.stringify(args), ...extra }, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+		const before = wf(['next'], { PR_OPEN: '1' });
+		check('F1: before, wf next asks for wf post on the 404 ticket', before.out.includes('post: JX-1934'), before.out);
+		const none = wf(['ticket', 'none']);
+		const after = JSON.parse(readFileSync(f.statePath, 'utf8'));
+		check('F1: wf ticket none at pr with the PR open is taken', none.code === 0 && after.ticketless === true && after.note === undefined && !existsSync(join(f.work, note)) && after.ticket_changes?.[0]?.from === 'JX-1934', none.out + JSON.stringify(after));
+		check('F1: TICKET.md\'s heading is said for the PR title, not for an edit', none.out.includes("TICKET.md's heading still names JX-1534 (# JX-1534): the PR's title came from it, so retitle PR https://github.com/o/r/pull/1 if it names the old ticket"), none.out);
+		check('F1: it gives the PR description line', none.out.includes('PR https://github.com/o/r/pull/1 does not say this yet — add this line to its description:\n  Ticket changed during the round: JX-1934 → none ('), none.out);
+		const waiting = wf(['next'], { PR_OPEN: '1' });
+		check('F1: wf next waits on the merge, not on wf post', waiting.out.includes('wait user: PR https://github.com/o/r/pull/1 remains open for human merge') && !waiting.out.includes('post:'), waiting.out);
+		const reconciled = wf(['deliver'], { ALREADY_MERGED: '1' });
+		const merged = JSON.parse(readFileSync(f.statePath, 'utf8'));
+		check('F1: wf deliver reconciles the merge and writes no tracker note', reconciled.code === 0 && merged.step === 'merged' && merged.delivery?.head === head && merged.note === undefined && !existsSync(join(f.work, note)), reconciled.out + JSON.stringify(merged));
+		const done = wf(['next']);
+		check('F1: wf next then says reap, no forced reap', done.out.includes(`done: `) && done.out.includes(`reap ${BRANCH}`) && !done.out.includes('WF_FORCE_REAP'), done.out);
+		const post = wf(['post']);
+		check('F1: wf post has nothing to post', post.code === 0 && post.out.includes('nothing to post'), post.out);
+	}
+	// F1 after the merge: the same round, merged before its ticket was dropped.
+	{
+		const BRANCH = 'docs/bz-0-cr-einat-answers';
+		const f = fixture('jx-1934-merged', { id: 'JX-1934' }, BRANCH);
+		const head = git(f.work, 'rev-parse', 'HEAD');
+		const note = `${f.folder}/JIRA.md`;
+		writeFileSync(join(f.work, note), '## JX-1934\nהשינוי מוכן ב-PR וממתין למיזוג.\nPR: https://github.com/o/r/pull/1\n');
+		const state = JSON.parse(readFileSync(f.statePath, 'utf8'));
+		writeFileSync(f.statePath, JSON.stringify({ ...state, wf_version: 6, note, pr_handoff: { url: 'https://github.com/o/r/pull/1', head, contentSha: `tree:${'a'.repeat(40)}` }, records: { sha: 'b'.repeat(40), tree: 'c'.repeat(40) }, t2_approval: { by: 'chat', content_sha: null } }));
+		const wf = (args: string[], extra: Record<string, string> = {}) => { const r = spawnSync(process.execPath, [harness], { cwd: f.work, env: { ...env, BRANCH, ARGS: JSON.stringify(args), ...extra }, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; };
+		const reconciled = wf(['deliver'], { ALREADY_MERGED: '1' });
+		check('F1 merged: the merge reconciles first', reconciled.code === 0 && JSON.parse(readFileSync(f.statePath, 'utf8')).step === 'merged', reconciled.out);
+		const stuck = wf(['next']);
+		check('F1 merged: before, wf next asks for wf post', stuck.out.includes('post:'), stuck.out);
+		const none = wf(['ticket', 'none']);
+		check('F1 merged: wf ticket none is taken after the merge', none.code === 0 && JSON.parse(readFileSync(f.statePath, 'utf8')).note === undefined, none.out);
+		const done = wf(['next']);
+		check('F1 merged: wf next then says reap', done.out.includes('done: ') && done.out.includes(`reap ${BRANCH}`), done.out);
+	}
 	for (const [name, identity] of [
 		['valid single ID', { id: 'JX-1534' }],
-		['valid multiple IDs', { id: 'JX-1534', ids: ['JX-1534', 'BJEW-1'] }],
+		['valid multiple IDs', { id: 'JX-1534', ids: ['JX-1534', 'JX-1535'] }],
 	] as const) {
 		const f = fixture(name.replaceAll(' ', '-'), identity);
 		const result = spawnSync(process.execPath, [harness], { cwd: f.work, env, encoding: 'utf8' });

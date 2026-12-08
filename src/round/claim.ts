@@ -48,7 +48,7 @@ export async function runClaim(argv: string[]): Promise<void> {
 
 /**
  * Record the calling T3 thread as one that ran the round's build commands (`wf brief agree`, `wf brief
- * build`, `wf step assess`) when it is not the thread recorded as running the round, and say how it claims
+ * build`, a command-line `wf step` but classify) when it is not the thread recorded as running the round, and say how it claims
  * the round. A session resumed in a new thread that never ran `wf claim` builds as itself; recorded here, it
  * may not approve the round's T2 (#275 re-review 3, M1). Best-effort: the record never stops the command.
  * Returns the line to print, or null.

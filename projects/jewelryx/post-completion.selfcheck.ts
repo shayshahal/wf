@@ -32,6 +32,7 @@ for(let mask=0;mask<16;mask++) {
 }
 // A ticketless round (no ids, no key in id/round/branch) has no note to complete; a key anywhere is a ticket (#234).
 assert.equal(trackerCompletionGap({step:'merged',id:'chore/x',round:'chore/x',delivery},null),null,'ticketless merged round has no tracker completion');
+assert.equal(trackerCompletionGap({step:'merged',id:'JX-1934',round:'fix/jx-1934-thing',ticketless:true,delivery},null),null,'a round wf ticket none cleared has no tracker completion');
 assert.match(trackerCompletionGap({step:'merged',id:'fix/JX-1534-gap',round:'fix/JX-1534-gap',delivery},null) ?? '',/unknown/,'a key in the branch still needs its note');
 for (const [state, branch, expected] of [
 	[{ id: 'chore/verify-suite-in-round' }, undefined, true],
@@ -46,5 +47,13 @@ for (const [state, branch, expected] of [
 	[{ id: 'chore/verify-tool-gaps-2' }, 'chore/verify-tool-gaps-2', true],
 	[{ id: 'jx-274-short-pages-min-height' }, undefined, false],
 	[{ id: 'feat/foo-JX-12' }, undefined, false],
+	// Only JX keys name a ticket (#275 follow-up): `bz-0` and other `<word>-<n>` do not.
+	[{ id: 'docs/bz-0-cr-einat-answers' }, 'docs/bz-0-cr-einat-answers', true],
+	[{ id: 'chore/abc-12-x' }, 'chore/abc-12-x', true],
+	[{ id: 'fix/BJEW-12-old' }, undefined, true],
+	[{ id: 'feat/fooJX-12' }, undefined, true],
+	[{ id: 'docs/jx-0-notes' }, undefined, false],
+	// `wf ticket none`: no ticket, whatever the id or branch names.
+	[{ id: 'JX-1934', ticketless: true }, 'fix/jx-1934-thing', true],
 ] as const) assert.equal(isTicketless(state, branch), expected, JSON.stringify([state, branch]));
 console.log('tracker completion routing, identity and acknowledgement subset checks green');

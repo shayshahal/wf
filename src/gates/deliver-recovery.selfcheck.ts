@@ -169,8 +169,8 @@ type RemotePr = { number: number; url: string; state: string; headRefOid: string
 type Remote = { prs: Record<string, RemotePr[]>; create: number; edit: number; merge: number; lists?: string[][]; creates?: string[][]; edits?: string[][]; merges?: string[][]; bodies?: string[] };
 
 const UI_EVIDENCE = '## UI evidence\n\n### The changed view — 1280px, LTR\n\n| Before | After |\n|---|---|\n| ![Before](https://example.com/before.png) | ![After](https://example.com/after.png) |\n';
-const TICKET = ['# BJEW-1 — the thing', '## Intent', '', '- the thing', '', '## Verification', '| # | case | files | check |', '|---|---|---|---|', '| 1 | fix(x): y | a.ts | — |', '', UI_EVIDENCE].join('\n');
-const ASSESSMENT = ['# BJEW-1 — assessment', 'Verdict: clean', '', '## Intent', '- the thing: met: a.ts:1 \u00b7 before: broken \u00b7 after: fixed'].join('\n');
+const TICKET = ['# JX-1 — the thing', '## Intent', '', '- the thing', '', '## Verification', '| # | case | files | check |', '|---|---|---|---|', '| 1 | fix(x): y | a.ts | — |', '', UI_EVIDENCE].join('\n');
+const ASSESSMENT = ['# JX-1 — assessment', 'Verdict: clean', '', '## Intent', '- the thing: met: a.ts:1 \u00b7 before: broken \u00b7 after: fixed'].join('\n');
 
 // A temporary repository with a local bare origin, on the round's branch, its folder and its state at
 // step pr with T2 approved: exactly where `wf deliver` runs. `opts.base` is what .wf/state.json pins
@@ -230,7 +230,7 @@ function makeRepo(name: string, opts: { base?: string; dropOriginDev?: boolean; 
 		must(['commit', '-qm', 'committed before T2'], work);
 	}
 	mkdirSync(join(work, '.wf'), { recursive: true });
-	const state = { wf_version: 3, round: BRANCH, class: 'A', id: 'BJEW-1', ids: ['BJEW-1'], folder: FOLDER, base, step: 'pr', made_by: 'kit' };
+	const state = { wf_version: 3, round: BRANCH, class: 'A', id: 'JX-1', ids: ['JX-1'], folder: FOLDER, base, step: 'pr', made_by: 'kit' };
 	writeFileSync(join(work, '.wf', 'state.json'), JSON.stringify(state, null, 2) + '\n');
 	// The approval REVIEW.md must record (#106): the worktree and HEAD identities as they are at T2, so
 	// deliver's approval recheck runs against a real binding rather than refusing an unbound verdict.
@@ -545,7 +545,7 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 	check('…finishes the local step at merged', readState(f).step === 'merged', JSON.stringify(readState(f)));
 	const receipt = readState(f).delivery;
 	check('…records the actual remote PR, merged head and product content for follow-up detection', receipt !== null && typeof receipt === 'object' && 'url' in receipt && receipt.url === PR_URL && 'head' in receipt && receipt.head === f.head && 'contentSha' in receipt && receipt.contentSha === headContentSha(f.work, FOLDER, null, 'row'), JSON.stringify(receipt));
-	check('…writes the tracker note and records it', readState(f).note === NOTE && readFileSync(join(f.work, NOTE), 'utf8').includes(`## BJEW-1`) && readFileSync(join(f.work, NOTE), 'utf8').includes(PR_URL));
+	check('…writes the tracker note and records it', readState(f).note === NOTE && readFileSync(join(f.work, NOTE), 'utf8').includes(`## JX-1`) && readFileSync(join(f.work, NOTE), 'utf8').includes(PR_URL));
 	check('…does not merge a merged PR again', readRemote(f).merge === 1, JSON.stringify(readRemote(f)));
 	check('…does not push the merged branch back', !remoteBranches(f.work).includes(BRANCH), remoteBranches(f.work).join(','));
 	check('…does not create a second PR', readRemote(f).create === 1, JSON.stringify(readRemote(f)));
@@ -612,7 +612,7 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 {
 	const f = makeRepo('round-folder-committed');
 	must(['add', '--', FOLDER, `:(exclude)${FOLDER}/REVIEW.md`], f.work);
-	must(['commit', '-qm', `docs(BJEW-1): round folder: ticket, agreement, assessment, repro`], f.work);
+	must(['commit', '-qm', `docs(JX-1): round folder: ticket, agreement, assessment, repro`], f.work);
 	must(['push', '-q', 'origin', `HEAD:refs/heads/${BRANCH}`], f.work);
 	setRemote(f, empty());
 	const r = attempt(f);
@@ -706,22 +706,22 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 // ── the tracker note is written once ──────────────────────────────────────────────────────────────
 {
 	const f = makeRepo('note-kept');
-	writeFileSync(join(f.work, NOTE), '## BJEW-1 (posted)\nתוקן ✅\n\nמה שונה: now\n');
+	writeFileSync(join(f.work, NOTE), '## JX-1 (posted)\nתוקן ✅\n\nמה שונה: now\n');
 	setState(f, { note: NOTE });
 	setRemote(f, mergedAt(f.head));
 	const r = attempt(f);
-	check('a retry does not overwrite a filled, posted note', r.code === 0 && readFileSync(join(f.work, NOTE), 'utf8').startsWith('## BJEW-1 (posted)') && readState(f).step === 'merged', `${r.code}: ${r.out}`);
+	check('a retry does not overwrite a filled, posted note', r.code === 0 && readFileSync(join(f.work, NOTE), 'utf8').startsWith('## JX-1 (posted)') && readState(f).step === 'merged', `${r.code}: ${r.out}`);
 }
 
 // A note file that exists but is not this round's (or was cut off mid-write) is refused, not wiped:
 // its sections may be the only posted copy (issue 108).
 {
 	const f = makeRepo('wrong-round-note');
-	writeFileSync(join(f.work, NOTE), '## BJEW-999\nתוקן ✅\n');
+	writeFileSync(join(f.work, NOTE), '## JX-999\nתוקן ✅\n');
 	setState(f, { note: NOTE });
 	setRemote(f, mergedAt(f.head));
 	const r = attempt(f);
-	check("a note that is not this round's is refused, not overwritten", r.code !== 0 && readFileSync(join(f.work, NOTE), 'utf8').startsWith('## BJEW-999') && readState(f).step === 'pr', `${r.code}: ${r.out}`);
+	check("a note that is not this round's is refused, not overwritten", r.code !== 0 && readFileSync(join(f.work, NOTE), 'utf8').startsWith('## JX-999') && readState(f).step === 'pr', `${r.code}: ${r.out}`);
 	check("…the refusal says the note is truncated or another round's", /truncated or another round/i.test(r.out), r.out.trim());
 }
 {
@@ -734,11 +734,11 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 }
 {
 	const f = makeRepo('heading-only-note');
-	writeFileSync(join(f.work, NOTE), '## BJEW-1\n');
+	writeFileSync(join(f.work, NOTE), '## JX-1\n');
 	setState(f, { note: NOTE });
 	setRemote(f, mergedAt(f.head));
 	const r = attempt(f);
-	check('a section heading with no body is refused, not treated as filled', r.code !== 0 && readFileSync(join(f.work, NOTE), 'utf8') === '## BJEW-1\n' && readState(f).step === 'pr', `${r.code}: ${r.out}`);
+	check('a section heading with no body is refused, not treated as filled', r.code !== 0 && readFileSync(join(f.work, NOTE), 'utf8') === '## JX-1\n' && readState(f).step === 'pr', `${r.code}: ${r.out}`);
 }
 
 // A legacy note cut off by the old non-atomic write, left by a run from before notes were written
@@ -746,7 +746,7 @@ const pendingOf = (f: Fixture) => ((readState(f).corrections ?? []) as Array<{ i
 // still recognized as its own and completed, so an old interrupted note is not refused forever.
 {
 	const f = makeRepo('legacy-partial-note');
-	const expected = trackerNote({ ids: ['BJEW-1'], url: PR_URL }).text;
+	const expected = trackerNote({ ids: ['JX-1'], url: PR_URL }).text;
 	const partial = expected.slice(0, expected.indexOf('\n', expected.indexOf('תוקן')) + 1);
 	writeFileSync(join(f.work, NOTE), partial);
 	setState(f, { note: NOTE });

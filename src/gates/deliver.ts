@@ -28,7 +28,7 @@ import { openQuestionGate } from '../round/ask.ts';
 import { stepHistory } from '../round/friction.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { currentBranch, headSha } from '../git-head.ts';
-import { readVerdict, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
+import { readVerdict, ticketChangeText, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
 import { commitContentSha, headContentSha, roundEvidenceFile, trackerNotePath, worktreeContentSha } from './content-identity.ts';
 import type { ContentIdentity } from './content-identity.ts';
 import { approvedIdentity, carriedIdentity } from './approval-carry.ts';
@@ -42,7 +42,7 @@ import { readState, resolveRoundBase, roundOf, toplevelOf, writeState, WF_STATE_
 import { runStep } from '../round/step.ts';
 import type { Gh, GhResult } from '../seams.ts';
 import type { State } from '../round/state.ts';
-import { t2RecordGap } from './agent-t2.ts';
+import { approvalEditedGap, t2RecordGap } from './agent-t2.ts';
 
 // GitHub refuses a PR body over 65,536 characters (JX-1221, 2026-10-08: PLAN.md 61,331 + VALIDATION.md
 // 6,260 + commits, "Body is too long" at `gh pr create`). The budget keeps a margin under it; .length
@@ -64,7 +64,7 @@ function unmergedAttemptPatch(current: State): Partial<State> {
 }
 
 // `record`: the round's record published to the records repository (records.ts), linked in place of the folder.
-type PrSources = { ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number; record?: { label: string; url: string } };
+type PrSources = { ticketChanges?: { from: string; to: string; at: string }[]; ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number; record?: { label: string; url: string } };
 
 // The agreement owns the T2 walk bullet's plain/bold labels and continuation boundary.
 const t2WalkOf = (text: string): string => agreementT2WalkLines(text).find((line) => /^open:/i.test(line)) ?? '';
@@ -72,7 +72,7 @@ const t2WalkOf = (text: string): string => agreementT2WalkLines(text).find((line
 // The `## <name>` sections of a round file, by name. A section runs to the next `## ` or the end.
 function sectionsOf(text: string) {
 	const out: Record<string, string> = {};
-	for (const part of text.replace(/\r\n/g, '\n').split(/^## /m).slice(1)) {
+	for (const part of text.replace(/\r\n?/g, '\n').split(/^## /m).slice(1)) {
 		const nl = part.indexOf('\n');
 		out[part.slice(0, nl).trim()] = part.slice(nl + 1).trim();
 	}
@@ -251,7 +251,7 @@ export function evidenceLinkNote(body: string, toplevel: string, folder: string)
 }
 
 /** Preserve the working document's UI evidence in the PR description, outside optional notes. */
-export function prBody({ ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET, record }: PrSources) {
+export function prBody({ ticketChanges = [], ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET, record }: PrSources) {
 	const folder = roundFolder ?? agreementFilePath.replace(/\/[^/]+$/, '');
 	const A = sectionsOf(agreement);
 	const K = sectionsOf(ticket);
@@ -259,7 +259,7 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 	// ASSESSMENT.md's own first lines, minus its `# <round> — final assessment` title: the `Verdict:`
 	// and `head:` the reviewer reads before anything else (prompts/assess.md.in).
 	const verdict = assessment
-		.replace(/\r\n/g, '\n')
+		.replace(/\r\n?/g, '\n')
 		.split(/^## /m)[0]
 		.split('\n')
 		.filter((l) => l.trim() && !l.startsWith('# '))
@@ -312,6 +312,8 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 		[
 			cut ? (record ? `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the round record: ${record.url}\n` : `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the branch at \`${agreementFilePath}\`.\n`) : '',
 			record ? `Round record: [${record.label}](${record.url})\n` : `Round folder: \`${folder}/\`\n`,
+			// `wf ticket` changes, so a reviewer after the merge sees the ticket was corrected (#276 review M1).
+			ticketChanges.length ? `Ticket changed during the round: ${ticketChanges.map(ticketChangeText).join('; ')}\n` : '',
 			section('Intent', K.Intent),
 			section('Agreement', agreementBody),
 			section('UI evidence', A['UI evidence']),
@@ -382,11 +384,12 @@ export function t2Gap(state: State | null, reviewText: string | null, current?: 
 	if (state?.step !== 'pr' || readVerdict(reviewText ?? '') !== 'approved') return 'T2 has not approved this round. deliver publishes the PR, so it comes after `wf review <branch> --done` with verdict: approved';
 	const boundScope = reviewScopeBinding(reviewText ?? '').scope;
 	if (boundScope) return `REVIEW.md's verdict is scoped ${boundScope} — only the final review (no scope) approves delivery; a checkpoint approval does not authorize publishing`;
-	const recorded = t2RecordGap(state, reviewText ?? '', { inT3Session: o.inT3Session ?? false });
-	if (recorded) return recorded;
 	// The binding is the same check `wf review --done` made; `current` absent is the pure verdict-only
 	// arm a caller not at the delivery boundary uses.
-	return current ? approvalContentGap(reviewText ?? '', current, state?.approval_carry) : null;
+	const content = current ? approvalContentGap(reviewText ?? '', current, state?.approval_carry) : null;
+	if (content) return content;
+	// Then the approval `wf review --done` recorded: REVIEW.md not edited since, and in a T3 round who approved.
+	return approvalEditedGap(state, reviewText ?? '') ?? t2RecordGap(state, reviewText ?? '', { inT3Session: o.inT3Session ?? false });
 }
 
 // Pure: whether a failed push was the project's pre-push hook refusing it (not the network or auth).
@@ -1191,7 +1194,7 @@ async function runLockedDelivery(toplevel: string) {
 	const assessment = existsSync(assessmentFile) ? readFileSync(assessmentFile, 'utf8') : '';
 	const ticketPath = join(toplevel, folder, TICKET_FILE);
 	const ticket = existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '';
-	const rawBody = prBody({ ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder, ...(recordPublished ? { record: prRecordLine(recordPublished.records, recordPublished.sha, recordPublished.slug) } : {}) });
+	const rawBody = prBody({ ticketChanges: state?.ticket_changes, ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder, ...(recordPublished ? { record: prRecordLine(recordPublished.records, recordPublished.sha, recordPublished.slug) } : {}) });
 	const images = localImageAttachments(evidenceLinkNote(rawBody, toplevel, folder), toplevel, folder);
 	const attachArgs = images.attach.slice(0, GH_ATTACH_LIMIT).flatMap((a) => ['--attach', a]);
 	writeFileSync(body, images.body);

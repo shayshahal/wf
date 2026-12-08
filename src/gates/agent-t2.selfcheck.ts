@@ -72,7 +72,7 @@ assert.match(gap({ text: record(byAgent), base: RT, caller: 'thread:delegated-ta
 assert.match(gap({ text: record(`t2-by: agent , project rule agentT2Bases x`), base: RT, caller: AGENT }) ?? '', /names no thread/);
 assert.equal(agentT2Thread(`  t2-by: agent ${AGENT}, project rule x\r\n`), AGENT, 'indented, CRLF');
 // Re-review 3, M1: a thread that ran the round's build commands is no T2 agent.
-assert.match(gap({ text: record(byAgent), base: RT, caller: AGENT, builders: [AGENT] } as G) ?? '', /^this session ran the round's build commands \(wf brief agree, wf brief build or wf step assess\), so it cannot approve its T2/, 'a builder');
+assert.match(gap({ text: record(byAgent), base: RT, caller: AGENT, builders: [AGENT] } as G) ?? '', /^this session ran the round's build commands \(wf brief agree, wf brief build or a wf step\), so it cannot approve its T2/, 'a builder');
 assert.equal(gap({ text: record(byAgent), base: RT, caller: AGENT, builders: [OLD] } as G), null, 'another builder does not bar the T2 agent');
 
 // The agent line in an older section does not mark a newer verdict, nor the reverse: the verdict's own section is read.

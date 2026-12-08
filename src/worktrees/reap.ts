@@ -251,8 +251,21 @@ export function branchKeptLine(state: State | null, branch: string, deleted: boo
 		: `local branch ${branch}: kept — this worktree was not a round`;
 }
 
+/**
+ * The round `wf reap` with no branch reaps: the adopted round whose checkout the command runs in, or null.
+ * Its checkout is the host's and stays, so reaping it from inside is safe (#275 live smoke 4: `wf reap` in
+ * an adopted round printed its usage).
+ */
+function adoptedRoundHere(): string | null {
+	try {
+		const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+		const state = readState(top);
+		return state?.adopted ? state.round ?? state.adopted.branch ?? null : null;
+	} catch { /* not in a git checkout, or no readable round: the usage says what to pass */ return null; }
+}
+
 export async function runReap(argv: string[]) {
-	const branch = argv.find((a) => !a.startsWith('-'));
+	const branch = argv.find((a) => !a.startsWith('-')) ?? adoptedRoundHere();
 	if (!branch) {
 		console.error('usage: wf reap <branch>   (WF_FORCE_REAP=1 to actually run)');
 		refuseCaller();

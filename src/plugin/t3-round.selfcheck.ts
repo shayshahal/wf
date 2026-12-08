@@ -21,7 +21,9 @@ import { approvalBinding } from '../gates/review-format.ts';
 import { runStep } from '../round/step.ts';
 import { PARENT_RULE, finalLine, isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentT2AgentSteps, subagentT2Refusal, subagentUnclaimed, t3SubagentRound } from './t3-round.ts';
 import { runClaim } from '../round/claim.ts';
-import { INBOX_NEEDED, inboxReviewInput } from '../gates/agent-t2.ts';
+import { run as runWf, stepRecordsBuilder } from '../run.ts';
+import { WF_STATE_VERSION } from '../round/state.ts';
+import { INBOX_NEEDED, approvalSectionSha, inboxReviewInput } from '../gates/agent-t2.ts';
 import { changedFiles } from '../gates/check.ts';
 import { t3SessionSeams } from './t3code.ts';
 
@@ -368,7 +370,7 @@ const entry = wfEntryCommand(seams.entry);
 	assert.ok(readFileSync(reviewFile(crlf), 'utf8').includes('\uFFFD fine\rt2-by: agent'), 'the fixture has the smoke\'s bytes');
 	const crlfDone = await review(crlf, '--done');
 	assert.equal(crlfDone.code, 0, crlfDone.out + crlfDone.err);
-	assert.match(crlfDone.err, /warning: .*REVIEW\.md holds U\+FFFD \(\uFFFD, a character lost in an encoding\) on line \d+: rewrite those lines in UTF-8/);
+	assert.match(crlfDone.err, /warning: .*REVIEW\.md holds U\+FFFD \(\uFFFD, a character lost in an encoding\) on line \d+: rewrite those lines in UTF-8, or check they still say what was meant; fix it, then run wf review fix\/r --done again$/m);
 	assert.equal(step(crlf), 'pr', 'a CRLF REVIEW.md with the agent line is recorded');
 	const accepted = await review(agentRepo, '--done');
 	assert.equal(accepted.code, 0, accepted.out + accepted.err);
@@ -588,7 +590,7 @@ const entry = wfEntryCommand(seams.entry);
 	assert.equal((await review(skip, '--done')).code, 2);
 	const stepped = await run(skip, () => runStep(['pr', '--waiting-on', 'user']));
 	assert.equal(stepped.code, 2, stepped.out + stepped.err);
-	assert.match(stepped.err, /step pr is T2's approval: run `wf review fix\/r --done`, which records the verdict and moves the round there/);
+	assert.match(stepped.err, /this thread runs the round, and step pr is T2's approval, which it never gives itself: it comes from `wf review fix\/r --done`/, 'the round\'s own thread is told so (live smoke 4)');
 	assert.equal(stateOf(skip).step, 'review', 'not moved');
 	// …and a state moved to pr by hand has no approval record: deliver's gate refuses it.
 	assert.match(t2Gap({ ...stateOf(skip), step: 'pr' }, readFileSync(reviewFile(skip), 'utf8')) ?? '', /was not recorded by `wf review fix\/r --done`/);
@@ -597,8 +599,14 @@ const entry = wfEntryCommand(seams.entry);
 	asThread(ASSESSOR);
 	const agentDone = await review(skip, '--done');
 	assert.equal(agentDone.code, 0, agentDone.out + agentDone.err);
-	assert.deepEqual(stateOf(skip).t2_approval, { by: 'agent', thread: ASSESSOR, content_sha: approvalBinding(readFileSync(reviewFile(skip), 'utf8')).contentSha });
+	assert.deepEqual(stateOf(skip).t2_approval, { by: 'agent', thread: ASSESSOR, content_sha: approvalBinding(readFileSync(reviewFile(skip), 'utf8')).contentSha, review_sha: approvalSectionSha(readFileSync(reviewFile(skip), 'utf8')) });
 	assert.equal(t2Gap(stateOf(skip), readFileSync(reviewFile(skip), 'utf8')), null, 'deliver takes the recorded approval');
+	// Live smoke 4: REVIEW.md edited after --done recorded the approval is refused by deliver, and --done again takes it.
+	const approvedText = readFileSync(reviewFile(skip), 'utf8');
+	writeFileSync(reviewFile(skip), approvedText.replace(/^t2-by: agent .*$/m, (line) => `a.txt:1 — added after the approval\n${line}`));
+	assert.match(t2Gap(stateOf(skip), readFileSync(reviewFile(skip), 'utf8')) ?? '', /^REVIEW\.md's approved section changed after `wf review fix\/r --done` recorded the approval/);
+	writeFileSync(reviewFile(skip), approvedText.replace(/\n/g, '\r\n'));
+	assert.equal(t2Gap(stateOf(skip), readFileSync(reviewFile(skip), 'utf8')), null, 'line endings are no edit');
 
 	// M1: a resumed thread that never claimed runs a build brief: it is told how to claim, and recorded as a builder.
 	const BUILDER = 'thread:delegated-task:command%3Amcp%3A44000cdb%3Adelegate-task%3Aresumed-jx-1';
@@ -650,5 +658,55 @@ const entry = wfEntryCommand(seams.entry);
 	const handRefused = await review(handInInbox, '--done');
 	assert.match(handRefused.err, /Remove the hand-written verdict line$/m, handRefused.err);
 	assert.doesNotMatch(handRefused.err, /review in the chat/);
+}
+// #275 follow-up: builders through the command line, wf claim's confirmed thread, deliver's T3 record checks.
+{
+	const stateOf = (repo: string) => JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8'));
+	const BUILDER = 'thread:delegated-task:command%3Amcp%3A55000cdb%3Adelegate-task%3Afollowup-builder';
+	// The real command dispatch (run.ts): `wf step <name>` from a thread that is not the round's records it.
+	const viaWf = (repo: string, thread: string, ...argv: string[]) => run(repo, () => runWf(argv, { ...kit, subagentRound: sub(thread) }));
+	const stepRepo = roundAt('main', 'build', ROUND);
+	writeFileSync(join(stepRepo, '.wf/state.json'), JSON.stringify({ ...stateOf(stepRepo), wf_version: WF_STATE_VERSION }));
+	const own = await viaWf(stepRepo, ROUND, 'step', 'assess');
+	assert.equal(own.code, 0, own.out + own.err);
+	assert.equal(stateOf(stepRepo).builder_threads, undefined, 'the round\'s own thread is no builder');
+	const other = await viaWf(stepRepo, BUILDER, 'step', 'build');
+	assert.equal(other.code, 0, other.out + other.err);
+	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER], 'any command-line step but classify records it');
+	assert.match(other.err, /this thread runs the round's build commands/);
+	// The step is the positional, not the first argument (#276 review nit): a leading flag still records, and a
+	// classify behind one does not.
+	const FLAGGED = `${BUILDER}-flagged`;
+	const flagged = await viaWf(stepRepo, FLAGGED, 'step', '--round', 'fix/r', 'assess');
+	assert.equal(flagged.code, 0, flagged.out + flagged.err);
+	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER, FLAGGED], 'wf step --round fix/r assess');
+	mkdirSync(join(stepRepo, 'docs/agents'), { recursive: true });
+	writeFileSync(join(stepRepo, 'docs/agents/contract-paths.txt'), 'src/contract/'+'\n');
+	const classified = await viaWf(stepRepo, `${BUILDER}-classify`, 'step', '--base', 'main', 'classify');
+	assert.equal(classified.code, 0, classified.out + classified.err);
+	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER, FLAGGED], 'wf step --base main classify records nobody');
+	assert.equal(stepRecordsBuilder('assess') && stepRecordsBuilder('build') && stepRecordsBuilder('agree') && stepRecordsBuilder('held'), true);
+	assert.equal(stepRecordsBuilder('classify') || stepRecordsBuilder(undefined), false);
+	// `wf brief agree` records a builder too.
+	const agreeRepo = roundAt('main', 'agree', ROUND);
+	asThread(BUILDER);
+	writeFileSync(join(agreeRepo, folder, 'TICKET.md'), '# r\n');
+	const agreeOut = await run(agreeRepo, () => runBrief(['agree'], { stack }));
+	assert.equal(agreeOut.code, 0, agreeOut.err);
+	assert.deepEqual(stateOf(agreeRepo).builder_threads, [BUILDER], 'wf brief agree');
+	// `wf claim` records the thread T3 confirms, not the environment's.
+	const claimRepo = roundAt('main', 'build', null);
+	asThread(BUILDER, ROUND);
+	assert.equal((await run(claimRepo, async () => runClaim([]))).code, 0);
+	assert.equal(stateOf(claimRepo).round_thread, ROUND, 'the confirmed thread');
+	asThread(BUILDER, null);
+	const unconfirmed = await run(roundAt('main', 'build', null), async () => runClaim([]));
+	assert.equal(unconfirmed.code, 1);
+	assert.match(unconfirmed.err, /T3 did not confirm which thread this is/);
+	// deliver's gate: a T3 subagent calling on a round with no marker and no record; an agent record that is a builder.
+	const approvedReview = '# REVIEW\n\n## 2026-12-08\nround: fix/r\ncontent-sha: c1\nhead-sha: h\n\nt2-by: agent ' + ASSESSOR + ', project rule agentT2Bases refactor/business-transactions\nverdict: approved\n';
+	assert.match(t2Gap({ round: 'fix/r', base: 'origin/main', step: 'pr' }, approvedReview, undefined, { inT3Session: true }) ?? '', /was not recorded by `wf review fix\/r --done`/, 'inT3Session, no marker, no record');
+	assert.match(t2Gap({ round: 'fix/r', base: 'origin/refactor/business-transactions', step: 'pr', round_thread: ROUND, builder_threads: [ASSESSOR], t2_approval: { by: 'agent', thread: ASSESSOR, content_sha: 'c1' } }, approvedReview) ?? '', /this session ran the round's build commands/, 'an agent record from a builder');
+	assert.equal(t2Gap({ round: 'fix/r', base: 'origin/refactor/business-transactions', step: 'pr', round_thread: ROUND, t2_approval: { by: 'agent', thread: ASSESSOR, content_sha: 'c1' } }, approvedReview), null, 'the same record from a fresh T2 agent');
 }
 console.log('t3-round: green — waits from state, the round\'s lines only in its thread, the assessor\'s handoff, the T2 agent\'s steps, the review refusals and --done approvals, unchanged output outside a T3 subagent');
