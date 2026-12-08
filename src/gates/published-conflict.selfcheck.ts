@@ -143,10 +143,10 @@ function makeRound(path: string, createMergeability: 'MERGEABLE' | 'CONFLICTING'
 	writeFileSync(join(f.work, 'product.txt'), 'implementation\n');
 	must(f.work, 'add', 'generated.txt', 'product.txt'); must(f.work, 'commit', '-qm', 'reviewed implementation');
 	mkdirSync(join(f.work, FOLDER), { recursive: true });
-	writeFileSync(join(f.work, FOLDER, 'TICKET.md'), '# BJEW-1 — scoped conflict repair\n\n## Intent\nKeep the implementation.\n\n## Verification\n| # | case | files | check |\n|---|---|---|---|\n| 1 | repair divergence | product.txt | — |\n');
+	writeFileSync(join(f.work, FOLDER, 'TICKET.md'), '# JX-1 — scoped conflict repair\n\n## Intent\nKeep the implementation.\n\n## Verification\n| # | case | files | check |\n|---|---|---|---|\n| 1 | repair divergence | product.txt | — |\n');
 	writeFileSync(join(f.work, FOLDER, 'ASSESSMENT.md'), `head: ${head(f.work)}\nVerdict: clean\n\n## Intent\n- Keep the implementation: met\n`);
 	mkdirSync(join(f.work, '.wf'), { recursive: true });
-	writeFileSync(join(f.work, '.wf/state.json'), JSON.stringify({ wf_version: 3, round: BRANCH, class: 'A', id: 'BJEW-1', ids: ['BJEW-1'], folder: FOLDER, base: 'dev', step: 'pr', made_by: 'kit' }));
+	writeFileSync(join(f.work, '.wf/state.json'), JSON.stringify({ wf_version: 3, round: BRANCH, class: 'A', id: 'JX-1', ids: ['JX-1'], folder: FOLDER, base: 'dev', step: 'pr', made_by: 'kit' }));
 	approve(f.work);
 	saveRemote(f, { rows: [], calls: [], creates: 0, edits: 0, merges: 0, createMergeability });
 	const published = attempt(f);

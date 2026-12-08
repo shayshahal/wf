@@ -674,6 +674,17 @@ const entry = wfEntryCommand(seams.entry);
 	assert.equal(other.code, 0, other.out + other.err);
 	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER], 'any command-line step but classify records it');
 	assert.match(other.err, /this thread runs the round's build commands/);
+	// The step is the positional, not the first argument (#276 review nit): a leading flag still records, and a
+	// classify behind one does not.
+	const FLAGGED = `${BUILDER}-flagged`;
+	const flagged = await viaWf(stepRepo, FLAGGED, 'step', '--round', 'fix/r', 'assess');
+	assert.equal(flagged.code, 0, flagged.out + flagged.err);
+	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER, FLAGGED], 'wf step --round fix/r assess');
+	mkdirSync(join(stepRepo, 'docs/agents'), { recursive: true });
+	writeFileSync(join(stepRepo, 'docs/agents/contract-paths.txt'), 'src/contract/'+'\n');
+	const classified = await viaWf(stepRepo, `${BUILDER}-classify`, 'step', '--base', 'main', 'classify');
+	assert.equal(classified.code, 0, classified.out + classified.err);
+	assert.deepEqual(stateOf(stepRepo).builder_threads, [BUILDER, FLAGGED], 'wf step --base main classify records nobody');
 	assert.equal(stepRecordsBuilder('assess') && stepRecordsBuilder('build') && stepRecordsBuilder('agree') && stepRecordsBuilder('held'), true);
 	assert.equal(stepRecordsBuilder('classify') || stepRecordsBuilder(undefined), false);
 	// `wf brief agree` records a builder too.

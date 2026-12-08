@@ -230,7 +230,11 @@ paths as before.
   files in `~/.cache/wf-reaped`, and removes the mount.
 - `wf ticket` says the round's tracker ticket ids; `wf ticket JX-1 [JX-2 …]` corrects them, and
   `wf ticket none` marks the round ticketless (no tracker note, nothing for `wf post`), whatever its id
-  or branch names. Before `wf deliver` writes the tracker note only.
+  or branch names. JewelryX takes only `JX-<n>` keys, and refuses `none` on a `fix/*` branch, whose
+  commit-msg hook needs a key in every subject. Each change is kept (`ticket_changes`) and shown in
+  REVIEW.md's header and the PR body. Refused once T2 approved (step pr on), or once the PR, the merge,
+  the round record or the tracker note exists. It says when TICKET.md's heading, which titles the PR,
+  still names the old ticket.
 - `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a
   teammate runs. `wf records seed <ref> [--dry-run]` copies a commit's record files into the records
   repository (adds only); `wf records move` moves an open round's folder out of its branch, carrying a

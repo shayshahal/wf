@@ -90,13 +90,13 @@ globalThis.fetch = async (url, init = {}) => {
   return json({ fields: { status: {name:status}, attachment: JSON.parse(process.env.STUB_ATTACHED ?? '[]').map((filename) => ({ filename })), comment: { comments: [...(process.env.STUB_ALREADY ? [{ body: 'השינוי מוכן ב-PR וממתין למיזוג.\nPR: https://github.com/x/y/pull/7', created: '2026-10-12T14:00:00.000+0300', updated: '2026-10-12T14:00:00.000+0300' }] : []), ...JSON.parse(process.env.STUB_COMMENTS ?? '[]')] } } });
 };`);
 // The round began at 12:00:03 +0300 (its first step); `changed` is what the ticket got since.
-type Changed = { merged?: boolean; histories?: object[]; comments?: object[]; ticketWrittenAt?: string; ticketRead?: string; args?: string[]; pictures?: string | null; status?: string; attached?: string[] };
+type Changed = { merged?: boolean; histories?: object[]; comments?: object[]; ticketWrittenAt?: string; ticketRead?: string; args?: string[]; pictures?: string | null; status?: string; attached?: string[]; state?: object };
 function runPostIn(names: string[], already = false, changed: Changed = {}) {
   const repo = mkdtempSync(join(work, 'repo-'));
   spawnSync('git', ['init', '-q'], { cwd: repo });
   mkdirSync(join(repo, '.wf'));
   mkdirSync(join(repo, 'bug-reports/x/proof'), { recursive: true });
-  writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ ...(changed.merged ? { step: 'merged', delivery: { url: 'https://github.com/x/y/pull/7', head: 'a'.repeat(40), contentSha: 'tree:' + 'b'.repeat(40) } } : {}), note: 'bug-reports/x/JIRA.md', folder: 'bug-reports/x', id: 'JX-1239', history: [{ step: 'classify', at: '2026-10-12T09:00:03.000Z' }], ...(changed.ticketRead ? { ticket_read: changed.ticketRead } : {}) }));
+  writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ ...(changed.merged ? { step: 'merged', delivery: { url: 'https://github.com/x/y/pull/7', head: 'a'.repeat(40), contentSha: 'tree:' + 'b'.repeat(40) } } : {}), note: 'bug-reports/x/JIRA.md', folder: 'bug-reports/x', id: 'JX-1239', history: [{ step: 'classify', at: '2026-10-12T09:00:03.000Z' }], ...(changed.ticketRead ? { ticket_read: changed.ticketRead } : {}), ...changed.state }));
   writeFileSync(join(repo, 'bug-reports/x/TICKET.md'), '## Intent\n');
   if (changed.ticketWrittenAt) utimesSync(join(repo, 'bug-reports/x/TICKET.md'), new Date(changed.ticketWrittenAt), new Date(changed.ticketWrittenAt));
   const pictures = changed.pictures === undefined ? 'pictures: none' : changed.pictures;
@@ -123,6 +123,9 @@ check('wf post: the comment shows them, and no before', cli.calls.some((c) => c.
 check('wf post: its last line names what was attached', /posted with 3 picture\(s\).*attached 3: /.test(cli.run.stdout) && cli.note.includes('## JX-1239 (posted)'), cli.run.stdout + cli.run.stderr);
 check('wf post: the comment carries no pictures: line', cli.calls.some((c) => c.comment && !c.comment.includes('pictures:')), JSON.stringify(cli.calls));
 check('open PR post states awaiting merge and never changes Jira status', cli.calls.some((c) => c.comment?.includes('ממתין למיזוג')) && !cli.calls.some((c) => c.transition), JSON.stringify(cli.calls));
+// #276 review L3: a ticketless round that has a tracker note still posts it (trackerCompletionGap waits on it).
+const ticketlessWithNote = runPostIn([], false, { state: { ticketless: true } });
+check('wf post: a ticketless round with a note posts it, not "nothing to post"', !ticketlessWithNote.run.stdout.includes('nothing to post') && ticketlessWithNote.calls.some((c) => c.comment) && ticketlessWithNote.note.includes('## JX-1239 (posted)'), ticketlessWithNote.run.stdout + ticketlessWithNote.run.stderr);
 const mergedPost = runPostIn([], false, { merged: true });
 check('confirmed merged delivery can still mark the issue Fixed in Local', mergedPost.run.status === 0 && mergedPost.calls.some((c) => c.transition === 'POST'), mergedPost.run.stderr);
 const mergedFixed = runPostIn([], false, { merged: true, status: 'status: Fixed in Local' });

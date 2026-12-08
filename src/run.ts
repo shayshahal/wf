@@ -109,12 +109,12 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 		}
 	}
 	if (cmd === 'step') {
-		const { runStep } = await import('./round/step.ts');
+		const { runStep, stepPositional } = await import('./round/step.ts');
 		await runStep(rest);
 		// A step typed by a session works the round: a T3 thread other than the round's is recorded as a
 		// builder (claim.ts; #275 re-review 3, M1), whatever the step but classify (wf new's, before a round
 		// has a thread). Not wf next's own steps: an assessor runs those.
-		if (stepRecordsBuilder(rest[0])) {
+		if (stepRecordsBuilder(stepPositional(rest))) {
 			const { noteBuilderThread } = await import('./round/claim.ts');
 			const { toplevelOf } = await import('./round/state.ts');
 			const line = await noteBuilderThread(toplevelOf());

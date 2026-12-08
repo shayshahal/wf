@@ -203,6 +203,11 @@ const choreOpen = base({ branch: 'chore/verify', id: 'chore/verify', step: 'pr',
 check('ticketless open PR waits for the human merge, no post step', say(choreOpen).startsWith('wait user: PR') && !say(choreOpen).includes('post'), say(choreOpen));
 const choreMerged = base({ branch: 'chore/verify', id: 'chore/verify', step: 'merged', delivery: chorePr });
 check('ticketless merged round goes straight to reap', say(choreMerged).startsWith('done:') && say(choreMerged).includes('reap chore/verify'), say(choreMerged));
+// #276 review H1: a round `wf ticket none` cleared is ticketless though its id names a key; wf next must not loop on wf post.
+{
+	const cleared = base({ branch: 'chore/jx-1934-thing', id: 'chore/jx-1934-thing', ticketless: true, step: 'merged', delivery: chorePr });
+	check('a merged round wf ticket none cleared (a chore/jx-N id) goes to reap, not wf post', say(cleared).startsWith('done:') && say(cleared).includes('reap chore/jx-1934-thing'), say(cleared));
+}
 check('a branch with a key and no ids still needs its note after merge', say(base({ branch: 'fix/JX-9-x', id: 'fix/JX-9-x', step: 'merged', delivery: chorePr })).startsWith('post:'), say(base({ branch: 'fix/JX-9-x', id: 'fix/JX-9-x', step: 'merged', delivery: chorePr })));
 check('pr → deliver', say(base({ step: 'pr' })).startsWith('deliver: T2 approved'));
 check('legacy posted note without delivery authority asks to restore it, never retry-loop or reap', say(base({ step: 'merged', note: { file: 'bug-reports/r/NOTE.md', text: '## JX-1 (posted)\n' } })).startsWith('wait user: confirmed delivery receipt missing'));

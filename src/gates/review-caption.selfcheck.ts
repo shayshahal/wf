@@ -34,7 +34,7 @@ for (const klass of ['A', 'B']) {
     writeFileSync(join(dir, folder, 'proof/before-1.png'), png);
     writeFileSync(join(dir, folder, 'proof/after-1.png'), png);
     if (klass === 'B') writeFileSync(join(dir, folder, 'AGREEMENT-REVIEW.md'), `agreement-sha: ${agreementSha(dir, klass, folder)}\nverdict: approved\n`);
-    writeFileSync(join(dir, '.wf/state.json'), JSON.stringify({ wf_version: 3, made_by: 'kit', round: 'fix/caption', id: 'caption', folder, base: 'main', class: klass, step: 'assess' }));
+    writeFileSync(join(dir, '.wf/state.json'), JSON.stringify({ wf_version: 3, made_by: 'kit', round: 'fix/caption', id: 'caption', folder, base: 'main', class: klass, step: 'assess', ticket_changes: [{ from: 'JX-1934', to: 'none', at: '2026-12-08T10:00:00.000Z' }] }));
     writeFileSync(join(dir, '.wf/checks.log'), `${JSON.stringify({ row: null, result: 'green', content: worktreeContentSha(dir, folder, null, 'row'), tasks: [] })}\n`);
     const hook = `${dir}-skip-fixture-services.mjs`;
     writeFileSync(hook, `import { registerHooks } from 'node:module';\nregisterHooks({ load(url, context, nextLoad) {\n const loaded = nextLoad(url, context);\n if (url !== ${JSON.stringify(serveUrl)}) return loaded;\n const source = typeof loaded.source === 'string' ? loaded.source : Buffer.from(loaded.source).toString('utf8');\n const marker = 'export async function ensureServers(worktree: string, { wait = false, timeoutMs = 180_000 }: { wait?: boolean; timeoutMs?: number } = {}): Promise<string> {';\n if (!source.includes(marker)) throw Error('review caption CLI: service fixture boundary not found');\n return { ...loaded, source: source.replace(marker, marker + '\\n return "review caption CLI: services intentionally stubbed";') };\n}});\n`);
@@ -47,6 +47,7 @@ for (const klass of ['A', 'B']) {
     assert.match(out, new RegExp(`ROUND-AFTER-${klass}`), 'caption must come from the round assessment');
     assert.ok(!out.includes('WRONG-ROOT-CAPTION'), 'root decoy must not be used');
     assert.ok(out.includes(`${folder}/proof/before-1.png`), 'the line names the actual picture file');
+    assert.match(readFileSync(join(dir, folder, 'REVIEW.md'), 'utf8'), /^ticket-change: JX-1934 → none \(2026-12-08\)$/m, 'REVIEW.md\'s header shows the wf ticket change (#276 review M1)');
     console.log(`ok class ${klass}: public review reads both round captions, not root decoy`);
   } catch (error) {
     failures++;

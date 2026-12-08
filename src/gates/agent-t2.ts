@@ -117,8 +117,9 @@ export function t2ApprovalGap(o: { text: string; base: string | null | undefined
 	return null;
 }
 
-/** Pure: the hash of REVIEW.md's approved section, line endings aside: what `wf review --done` recorded. */
-export const approvalSectionSha = (reviewText: string): string => createHash('sha256').update(verdictReviewSection(reviewText).replace(/\r\n?/g, '\n')).digest('hex');
+/** Pure: the hash of REVIEW.md's approved section (verdictReviewSection reads it with LF line ends): what
+ * `wf review --done` recorded. */
+export const approvalSectionSha = (reviewText: string): string => createHash('sha256').update(verdictReviewSection(reviewText)).digest('hex');
 
 /**
  * Pure: why REVIEW.md's approved section is not the one `wf review --done` recorded, or null (#275 live smoke 4:

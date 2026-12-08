@@ -105,7 +105,7 @@ try {
 	}
 	for (const [name, identity] of [
 		['valid single ID', { id: 'JX-1534' }],
-		['valid multiple IDs', { id: 'JX-1534', ids: ['JX-1534', 'BJEW-1'] }],
+		['valid multiple IDs', { id: 'JX-1534', ids: ['JX-1534', 'JX-1535'] }],
 	] as const) {
 		const f = fixture(name.replaceAll(' ', '-'), identity);
 		const result = spawnSync(process.execPath, [harness], { cwd: f.work, env, encoding: 'utf8' });

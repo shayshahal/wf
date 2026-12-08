@@ -101,8 +101,10 @@ export function lookAtLines(urls: string | null, files: string[], pageFor: (file
 // `scope` names what a review judges — `checkpoint` for a person-chosen checkpoint review;
 // the final review is unscoped — and binds the verdict written under it (reviewScopeBinding). The
 // `chunk` field is retained for older headers and is no longer written.
-export type ReviewHeader = { round: string; klass?: string; base?: string | null; agreementSha?: string | null; contentSha?: string | null; headSha?: string | null; scope?: string | null; chunk?: string[]; date?: string; urls?: string | null; files?: string[]; beforeAfter?: string[]; assessment?: string[]; manual?: string[] };
-export function renderHeader({ round, klass = '—', base = null, agreementSha = null, contentSha = null, headSha = null, scope = null, chunk = [], date = today(), urls = null, files = [], beforeAfter = [], assessment = [], manual = [] }: ReviewHeader) {
+/** One `wf ticket` change as REVIEW.md's header and the PR body say it (#276 review M1). */
+export const ticketChangeText = (c: { from: string; to: string; at: string }): string => `${c.from} → ${c.to} (${c.at.slice(0, 10)})`;
+export type ReviewHeader = { ticketChanges?: { from: string; to: string; at: string }[]; round: string; klass?: string; base?: string | null; agreementSha?: string | null; contentSha?: string | null; headSha?: string | null; scope?: string | null; chunk?: string[]; date?: string; urls?: string | null; files?: string[]; beforeAfter?: string[]; assessment?: string[]; manual?: string[] };
+export function renderHeader({ ticketChanges = [], round, klass = '—', base = null, agreementSha = null, contentSha = null, headSha = null, scope = null, chunk = [], date = today(), urls = null, files = [], beforeAfter = [], assessment = [], manual = [] }: ReviewHeader) {
   return [
     `# Review — ${round}`,
     ``,
@@ -113,6 +115,7 @@ export function renderHeader({ round, klass = '—', base = null, agreementSha =
     ...(contentSha ? [`content-sha: ${contentSha}`] : []),
     ...(headSha ? [`head-sha: ${headSha}`] : []),
     ...(scope ? [`scope: ${scope}`] : []),
+    ...ticketChanges.map((c) => `ticket-change: ${ticketChangeText(c)}`),
     ...chunk,
     `date: ${date}`,
     urls ?? `urls: n/a — port not derivable without wt (see REVIEW-FORMAT.md)`,

@@ -276,7 +276,9 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   const identity = currentIdentity(worktree);
   const contentSha = identity.worktree;
   const headSha = identity.head;
-  const header = () => renderHeader({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual });
+  // `wf ticket` changes are in every header this run writes (#276 review M1).
+  const headerFields = { ticketChanges: readState(worktree).ticket_changes, round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual };
+  const header = () => renderHeader(headerFields);
   const file = roundFile(worktree, target.reviewFile);
   const previous = existsSync(file) ? readFileSync(file, 'utf8') : null;
   // First review: the skeleton. Re-opened after the implementation moved (no review screen to append
@@ -291,7 +293,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   const pendingInbox = previous !== null && inboxReviewSection(previous) !== null;
   const inbox = seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && inboxOn() ? seams.reviewInbox : null;
   if (previous === null || readVerdict(previous) !== null || (needsFreshReviewHeader(previousBinding, contentSha, headSha) || lastField(previous, 'base') !== base) || (pendingInbox && !inbox)) {
-    appendDatedSection(file, renderSkeleton({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual }));
+    appendDatedSection(file, renderSkeleton(headerFields));
   }
   console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)`);
   // The T2 agent's steps take the place of the person's presentation (plugin/t3-round.ts).

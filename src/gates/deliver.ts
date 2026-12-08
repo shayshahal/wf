@@ -28,7 +28,7 @@ import { openQuestionGate } from '../round/ask.ts';
 import { stepHistory } from '../round/friction.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { currentBranch, headSha } from '../git-head.ts';
-import { readVerdict, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
+import { readVerdict, ticketChangeText, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
 import { commitContentSha, headContentSha, roundEvidenceFile, trackerNotePath, worktreeContentSha } from './content-identity.ts';
 import type { ContentIdentity } from './content-identity.ts';
 import { approvedIdentity, carriedIdentity } from './approval-carry.ts';
@@ -64,7 +64,7 @@ function unmergedAttemptPatch(current: State): Partial<State> {
 }
 
 // `record`: the round's record published to the records repository (records.ts), linked in place of the folder.
-type PrSources = { ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number; record?: { label: string; url: string } };
+type PrSources = { ticketChanges?: { from: string; to: string; at: string }[]; ticket: string; agreement: string; commitLines: string[]; assessment: string; agreementPath: string; folder?: string; budget?: number; record?: { label: string; url: string } };
 
 // The agreement owns the T2 walk bullet's plain/bold labels and continuation boundary.
 const t2WalkOf = (text: string): string => agreementT2WalkLines(text).find((line) => /^open:/i.test(line)) ?? '';
@@ -251,7 +251,7 @@ export function evidenceLinkNote(body: string, toplevel: string, folder: string)
 }
 
 /** Preserve the working document's UI evidence in the PR description, outside optional notes. */
-export function prBody({ ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET, record }: PrSources) {
+export function prBody({ ticketChanges = [], ticket, agreement, commitLines, assessment, agreementPath: agreementFilePath, folder: roundFolder, budget = PR_BODY_BUDGET, record }: PrSources) {
 	const folder = roundFolder ?? agreementFilePath.replace(/\/[^/]+$/, '');
 	const A = sectionsOf(agreement);
 	const K = sectionsOf(ticket);
@@ -312,6 +312,8 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 		[
 			cut ? (record ? `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the round record: ${record.url}\n` : `> Shortened: GitHub limits a PR body to 65,536 characters, so the round folder's own text stops here. The agreement, ASSESSMENT.md and the rest are in the branch at \`${agreementFilePath}\`.\n`) : '',
 			record ? `Round record: [${record.label}](${record.url})\n` : `Round folder: \`${folder}/\`\n`,
+			// `wf ticket` changes, so a reviewer after the merge sees the ticket was corrected (#276 review M1).
+			ticketChanges.length ? `Ticket changed during the round: ${ticketChanges.map(ticketChangeText).join('; ')}\n` : '',
 			section('Intent', K.Intent),
 			section('Agreement', agreementBody),
 			section('UI evidence', A['UI evidence']),
@@ -1192,7 +1194,7 @@ async function runLockedDelivery(toplevel: string) {
 	const assessment = existsSync(assessmentFile) ? readFileSync(assessmentFile, 'utf8') : '';
 	const ticketPath = join(toplevel, folder, TICKET_FILE);
 	const ticket = existsSync(ticketPath) ? readFileSync(ticketPath, 'utf8') : '';
-	const rawBody = prBody({ ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder, ...(recordPublished ? { record: prRecordLine(recordPublished.records, recordPublished.sha, recordPublished.slug) } : {}) });
+	const rawBody = prBody({ ticketChanges: state?.ticket_changes, ticket, agreement: agreementText, commitLines, assessment, agreementPath: `${folder}/${agreementPath(toplevel, state?.class ?? null, folder).split(/[\\/]/).pop()}`, folder, ...(recordPublished ? { record: prRecordLine(recordPublished.records, recordPublished.sha, recordPublished.slug) } : {}) });
 	const images = localImageAttachments(evidenceLinkNote(rawBody, toplevel, folder), toplevel, folder);
 	const attachArgs = images.attach.slice(0, GH_ATTACH_LIMIT).flatMap((a) => ['--attach', a]);
 	writeFileSync(body, images.body);

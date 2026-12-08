@@ -67,6 +67,9 @@ export function sendInDoubt(q: Question): string | null {
 /** How `wf review --done` recorded the final T2 approval (State.t2_approval). */
 // `review_sha`: the approved section of REVIEW.md as --done read it (agent-t2.ts approvalSectionSha); absent on
 // records from before it existed.
+/** One `wf ticket` change: the ticket ids before and after (`none` for no ticket), and when. */
+export type TicketChange = { from: string; to: string; at: string };
+
 export type T2Approval = ({ by: 'inbox'; ref: string } | { by: 'agent'; thread: string } | { by: 'chat' }) & { content_sha: string | null; review_sha?: string };
 
 export type State = {
@@ -83,6 +86,8 @@ export type State = {
 	/** The round has no tracker ticket, as `wf ticket none` said: no tracker note, nothing to post, whatever
 	 * its id or branch names (#275 follow-up: a round started with a wrong `--id`). */
 	ticketless?: true;
+	/** Each `wf ticket` change, oldest first: REVIEW.md's header and the PR body show them (#276 review M1). */
+	ticket_changes?: TicketChange[];
 	folder?: string;
 	made_by?: string;
 	// Who opened the worktree (seams.opener, at `wf new`), so a tool beside wf can show which agent it belongs to.

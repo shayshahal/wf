@@ -67,7 +67,7 @@ globalThis.fetch = async (url, init={}) => {
  if(u.endsWith('/comment') && method==='POST') {ticket.comments.push({body:JSON.parse(init.body).body});save(r);if(mode==='crash-comment')process.exit(137);return json({});}
  if(u.includes('?fields=status')) {
   change();
-  if(mode==='unavailable' || (mode==='partial' && key==='X-2')) throw new Error('controlled status unavailable');
+  if(mode==='unavailable' || (mode==='partial' && key==='JX-2')) throw new Error('controlled status unavailable');
   if(mode==='unknown' || (mode==='readback-unknown' && ticket.transitions)) return json({fields:{status:null}});
   if(mode==='malformed') return json({fields:{status:{name:17}}});
   return json({fields:{status:{name:ticket.status}}});
@@ -121,15 +121,15 @@ function makeRepo(): Fixture {
 	git(work, 'push', '-qu', 'origin', 'dev');
 	git(work, 'checkout', '-qb', branch);
 	mkdirSync(join(work, folder, 'proof'), { recursive: true });
-	writeFileSync(join(work, folder, 'TICKET.md'), '# X-1\n## Intent\n- the thing\n## Verification\n| # | case | files | check |\n|---|---|---|---|\n| 1 | preserves behavior | product.txt | test |\n');
+	writeFileSync(join(work, folder, 'TICKET.md'), '# JX-1\n## Intent\n- the thing\n## Verification\n| # | case | files | check |\n|---|---|---|---|\n| 1 | preserves behavior | product.txt | test |\n');
 	writeFileSync(join(work, folder, 'ASSESSMENT.md'), `head: ${git(work, 'rev-parse', 'HEAD')}\nVerdict: clean\n## Intent\n- the thing: met: product.txt:1 · before: broken · after: fixed\n`);
 	mkdirSync(join(work, '.wf'));
-	save(join(work, '.wf/state.json'), { wf_version: 5, round: branch, class: 'A', id: 'X-1', ids: ['X-1', 'X-2'], folder, base: 'dev', step: 'pr', made_by: 'kit', history: [{ step: 'classify', at: '2026-10-01T00:00:00Z' }] });
+	save(join(work, '.wf/state.json'), { wf_version: 5, round: branch, class: 'A', id: 'JX-1', ids: ['JX-1', 'JX-2'], folder, base: 'dev', step: 'pr', made_by: 'kit', history: [{ step: 'classify', at: '2026-10-01T00:00:00Z' }] });
 	const identity = approvalIdentity(work, folder, trackerNotePath(folder));
 	writeFileSync(join(work, folder, 'REVIEW.md'), `round: ${branch}\nbase: dev\ncontent-sha: ${identity.worktree}\nhead-sha: ${identity.head}\nverdict: approved\n`);
 	const remote = join(root, 'base', 'remote.json');
 	const ticket = () => ({ status: 'In Progress', comments: [], attachments: [], transitions: 0 });
-	save(remote, { create: 0, gh: [], calls: [], tickets: { 'X-1': ticket(), 'X-2': ticket() } });
+	save(remote, { create: 0, gh: [], calls: [], tickets: { 'JX-1': ticket(), 'JX-2': ticket() } });
 	return { work, remote };
 }
 const comments = (f: Fixture) => Object.values(remote(f).tickets).map((t) => t.comments.length).join();
@@ -161,7 +161,7 @@ try {
 	const beforeComplete = clone(f, 'before-complete');
 	refusedCleanup(f, 'continuous before completion');
 	const completed = command(f, ['post']);
-	check('continuous previously-posted tickets complete after readback, no duplicate notification', completed.code === 0 && completionKeys(f) === 'X-1,X-2' && comments(f) === '1,1' && transitions(f) === '1,1', completed.out);
+	check('continuous previously-posted tickets complete after readback, no duplicate notification', completed.code === 0 && completionKeys(f) === 'JX-1,JX-2' && comments(f) === '1,1' && transitions(f) === '1,1', completed.out);
 	const bytes = read(join(f.work, '.wf/state.json'));
 	check('completed next offers cleanup', command(f, ['next']).out.startsWith('done:'));
 	const postAgain = command(f, ['post']);
@@ -180,7 +180,7 @@ try {
 		old.pr.state = 'MERGED'; save(c.remote, old);
 		const merged = command(c, ['deliver']);
 		const posted = command(c, ['post']);
-		check(`${name}: unrelated remote comment never suppresses notification or selected uploads`, merged.code === 0 && posted.code === 0 && comments(c) === '2,2' && Object.values(remote(c).tickets).every((t) => t.attachments.length === 1) && completionKeys(c) === 'X-1,X-2', merged.out + posted.out);
+		check(`${name}: unrelated remote comment never suppresses notification or selected uploads`, merged.code === 0 && posted.code === 0 && comments(c) === '2,2' && Object.values(remote(c).tickets).every((t) => t.attachments.length === 1) && completionKeys(c) === 'JX-1,JX-2', merged.out + posted.out);
 	}
 
 	const commentCrash = clone(beforeNotify, 'comment-crash');
@@ -193,23 +193,23 @@ try {
 		check(`${mode}: no local completion after interrupted remote success`, failed.code !== 0 && !state(c)?.post_completion && transitions(c) === '1,0' && comments(c) === '1,1', failed.out);
 		refusedCleanup(c, mode);
 		const retry = command(c, ['post']);
-		check(`${mode}: retry acknowledges already-delivered status without another transition/comment`, retry.code === 0 && completionKeys(c) === 'X-1,X-2' && transitions(c) === '1,1' && comments(c) === '1,1', retry.out);
+		check(`${mode}: retry acknowledges already-delivered status without another transition/comment`, retry.code === 0 && completionKeys(c) === 'JX-1,JX-2' && transitions(c) === '1,1' && comments(c) === '1,1', retry.out);
 	}
 	for (const mode of ['unknown', 'malformed', 'unavailable', 'no-transition', 'not-applied']) {
 		const c = clone(beforeComplete, mode);
 		const result = command(c, ['post'], mode);
 		check(`${mode}: failure stays incomplete, note/proof retained`, result.code !== 0 && !state(c)?.post_completion && comments(c) === '1,1' && preserved(c), result.out);
 		refusedCleanup(c, mode);
-		check(`${mode}: retry can finish without notification duplication`, command(c, ['post']).code === 0 && completionKeys(c) === 'X-1,X-2' && comments(c) === '1,1');
+		check(`${mode}: retry can finish without notification duplication`, command(c, ['post']).code === 0 && completionKeys(c) === 'JX-1,JX-2' && comments(c) === '1,1');
 	}
 	const already = clone(beforeComplete, 'already-delivered');
 	const delivered = remote(already); for (const t of Object.values(delivered.tickets)) t.status = 'In Local'; save(already.remote, delivered);
-	check('legacy posted notes at already-delivered tracker need no transition', command(already, ['post']).code === 0 && completionKeys(already) === 'X-1,X-2' && transitions(already) === '0,0' && comments(already) === '1,1');
+	check('legacy posted notes at already-delivered tracker need no transition', command(already, ['post']).code === 0 && completionKeys(already) === 'JX-1,JX-2' && transitions(already) === '0,0' && comments(already) === '1,1');
 	const partial = clone(beforeComplete, 'partial');
-	check('multi-ticket partial completion persists successful ticket only', command(partial, ['post'], 'partial').code !== 0 && completionKeys(partial) === 'X-1' && transitions(partial) === '1,0');
+	check('multi-ticket partial completion persists successful ticket only', command(partial, ['post'], 'partial').code !== 0 && completionKeys(partial) === 'JX-1' && transitions(partial) === '1,0');
 	refusedCleanup(partial, 'multi-ticket partial');
-	const firstCalls = remote(partial).calls.filter((c) => c.key === 'X-1' && c.url.includes('?fields=status')).length;
-	check('partial retry performs only unfinished status work', command(partial, ['post']).code === 0 && completionKeys(partial) === 'X-1,X-2' && transitions(partial) === '1,1' && remote(partial).calls.filter((c) => c.key === 'X-1' && c.url.includes('?fields=status')).length === firstCalls);
+	const firstCalls = remote(partial).calls.filter((c) => c.key === 'JX-1' && c.url.includes('?fields=status')).length;
+	check('partial retry performs only unfinished status work', command(partial, ['post']).code === 0 && completionKeys(partial) === 'JX-1,JX-2' && transitions(partial) === '1,1' && remote(partial).calls.filter((c) => c.key === 'JX-1' && c.url.includes('?fields=status')).length === firstCalls);
 
 	for (const mode of ['race-note', 'race-product', 'race-delivery', 'race-correction', 'race-question', 'race-after-transition']) {
 		const c = clone(beforeComplete, mode);

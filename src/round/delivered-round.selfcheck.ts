@@ -30,12 +30,12 @@ try {
 	const head = git('rev-parse', 'HEAD');
 	git('checkout', '-qb', 'fix/first');
 	const delivery = { url: 'https://github.com/o/r/pull/1', head, contentSha: headContentSha(dir, folder, null, 'row') };
-	const original = writeState(dir, () => ({ wf_version: WF_STATE_VERSION, round: 'fix/first', id: 'X-1', folder, base: 'dev', class: 'A', step: 'merged', delivery, note: `${folder}/NOTE.md`, history: [{ step: 'merged', at: '2026-10-13T10:00:00Z' }] }));
-	writeFileSync(join(dir, folder, 'NOTE.md'), '## X-1\nDelivered\n');
+	const original = writeState(dir, () => ({ wf_version: WF_STATE_VERSION, round: 'fix/first', id: 'JX-1', folder, base: 'dev', class: 'A', step: 'merged', delivery, note: `${folder}/NOTE.md`, history: [{ step: 'merged', at: '2026-10-13T10:00:00Z' }] }));
+	writeFileSync(join(dir, folder, 'NOTE.md'), '## JX-1\nDelivered\n');
 	check('the merged product identity allows post-only resume', mergedImplementationGap(dir, original) === null);
 	const post = cli('next');
-	check('real next still posts the first delivery', post.status === 0 && post.stdout.startsWith('post: X-1'), `${post.stdout}${post.stderr}`);
-	writeFileSync(join(dir, folder, 'NOTE.md'), `## X-1 (posted)\nDelivered\npictures: none\nPR: ${delivery.url}\n`);
+	check('real next still posts the first delivery', post.status === 0 && post.stdout.startsWith('post: JX-1'), `${post.stdout}${post.stderr}`);
+	writeFileSync(join(dir, folder, 'NOTE.md'), `## JX-1 (posted)\nDelivered\npictures: none\nPR: ${delivery.url}\n`);
 	// #191: establish completion by actual status readback, then retain the identity assertions.
 	const postHarness = join(dir, folder, 'post-harness.mjs');
 	writeFileSync(postHarness, `import { run } from ${JSON.stringify(pathToFileURL(join(WF_ROOT, 'src/run.ts')).href)};
@@ -96,9 +96,9 @@ try {
 	rmSync(join(dir, folder, 'REVIEW.md'));
 	check('missing delivery authority fails closed for cleanup, not silently rebased to HEAD', mergedImplementationGap(dir, legacy)?.kind === 'unbound');
 	writeFileSync(join(dir, folder, 'REVIEW.md'), 'verdict: approved\n');
-	writeFileSync(join(dir, folder, 'NOTE.md'), '## X-1\nOriginal delivered note\n');
-	check('a pre-content-binding round can still post its original saved note', cli('next').stdout.startsWith('post: X-1'));
-	writeFileSync(join(dir, folder, 'NOTE.md'), '## X-1 (posted)\nOriginal delivered note\n');
+	writeFileSync(join(dir, folder, 'NOTE.md'), '## JX-1\nOriginal delivered note\n');
+	check('a pre-content-binding round can still post its original saved note', cli('next').stdout.startsWith('post: JX-1'));
+	writeFileSync(join(dir, folder, 'NOTE.md'), '## JX-1 (posted)\nOriginal delivered note\n');
 	const unbound = cli('next');
 	check('old unbound rounds need restored evidence or explicit discard, never automatic reap', unbound.stdout.startsWith('wait user:') && unbound.stdout.includes('WF_FORCE_REAP=1') && !unbound.stdout.includes('done:'), `${unbound.stdout}${unbound.stderr}`);
 

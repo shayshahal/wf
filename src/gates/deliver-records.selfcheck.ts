@@ -114,7 +114,7 @@ function makeRound(name: string, o: { commitRounds?: boolean } = {}) {
 	write(join(work, FOLDER, 'TICKET.md'), TICKET);
 	write(join(work, FOLDER, 'ASSESSMENT.md'), `head: ${git(work, 'rev-parse', 'HEAD')}\n${ASSESSMENT}`);
 	write(join(work, FOLDER, 'proof', 'after-1.png'), 'png');
-	write(join(work, '.wf', 'state.json'), `${JSON.stringify({ wf_version: 3, round: BRANCH, class: 'A', id: 'JX-108', ids: ['JX-108'], folder: FOLDER, base: 'dev', step: 'pr', made_by: 'kit' }, null, 2)}\n`);
+	write(join(work, '.wf', 'state.json'), `${JSON.stringify({ wf_version: 3, round: BRANCH, class: 'A', id: 'JX-108', ids: ['JX-108'], folder: FOLDER, base: 'dev', step: 'pr', made_by: 'kit', ticket_changes: [{ from: 'JX-107', to: 'JX-108', at: '2026-12-08T10:00:00.000Z' }] }, null, 2)}\n`);
 	const identity = approvalIdentity(work, FOLDER, trackerNotePath(FOLDER));
 	write(join(work, FOLDER, 'REVIEW.md'), `round: ${BRANCH}\nbase: dev\ncontent-sha: ${identity.worktree}\nhead-sha: ${identity.head}\n\nverdict: approved\n`);
 	return { work, records, origin, remote: join(root, 'remote.json') };
@@ -137,6 +137,7 @@ try {
 	check('…without a second records commit or trailer commit', recordCommits(f.records).length === 1 && git(f.work, 'log', '--format=%s', 'origin/dev..HEAD').split('\n').filter((s) => s.includes('round record')).length === 1 && /already on github\.com\/o\/memory/.test(second.out), second.out);
 	const body = remote.bodies.at(-1) ?? '';
 	check('the PR body links the record in place of the folder', body.includes(`Round record: [fix-108@${sha.slice(0, 12)}](https://github.com/o/memory/tree/${sha}/fix-108)`) && !body.includes('Round folder:'), body.slice(0, 400));
+	check('the PR body says the ticket changed during the round (#276 review M1)', body.includes('\nTicket changed during the round: JX-107 → JX-108 (2026-12-08)\n'), body.slice(0, 400));
 	check('the product pushed is the branch with the trailer commit', git(f.origin, 'rev-parse', BRANCH) === git(f.work, 'rev-parse', 'HEAD'));
 	check('the round\'s mount is at the published record', git(mountDir(f.work), 'rev-parse', 'HEAD') === sha);
 

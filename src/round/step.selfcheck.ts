@@ -10,7 +10,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wfSync } from '../in-process-wf.ts';
-import { stepPrRefusal } from './step.ts';
+import { stepPositional, stepPrRefusal } from './step.ts';
 import { WF_ROOT } from '../paths.ts';
 import { worktreeContentSha } from '../gates/content-identity.ts';
 import { proofNamingGap } from '../project.ts';
@@ -130,6 +130,8 @@ try {
 	check('a wf step back drops the recorded approval', back.code === 0 && readState(atPr.repo)?.step === 'build' && readState(atPr.repo)?.t2_approval === undefined, back.out + JSON.stringify(readState(atPr.repo)));
 	const forward = cli(atPr.repo, 'step', 'pr');
 	check('elsewhere it names the command that records T2', forward.code === 2 && forward.out.includes('step pr is T2\'s approval: run `wf review fix/r --done`'), forward.out);
+	check('at pr with no record, it does not claim one was recorded (#276 review)', stepPrRefusal({ round: 'r', at: 'pr', ownThread: false, recorded: false }) === 'the round is already at step pr, with no approval `wf review r --done` recorded; run `wf next`');
+	check('the step is the first positional, past flag values (#276 review)', stepPositional(['--base', 'main', 'build']) === 'build' && stepPositional(['--class', 'B']) === undefined && stepPositional(['assess', '--round', 'x']) === 'assess');
 	check('the round\'s own thread is told it never approves itself', stepPrRefusal({ round: 'r', at: 'review', ownThread: true }).startsWith('this thread runs the round, and step pr is T2\'s approval, which it never gives itself'));
 } finally {
 	rmSync(atPr.repo, { recursive: true, force: true });
