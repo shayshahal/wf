@@ -46,7 +46,13 @@ const DELEGATE = 'delegate_task with role "review", isolation "shared" (it works
 /** The one line a turn of the round ends with while it waits: T3 reports every turn's end to the parent (#275 review, 6). */
 export const finalLine = (branch: string, what: string) => `round ${branch}: ${what} — nothing for you`;
 /** A started agent whose completion is a failure, not a report: stuck, not a reason to start another (live smoke of #275). */
-const FAILED = (who: string, wf: string) => `If its completion says it failed (an error from the host or the agent, and no ${who}), do not start another one: answer the parent with that error and \`${wf} next\`, then end your turn.`;
+const FAILED = (who: string, wf: string) => `If its completion says it failed (an error from the host or the agent, and no ${who}), you are stuck: do not start another one; answer the parent with that error and \`${wf} next\`, then end your turn.`;
+
+/**
+ * The one rule for the parent, said once where the round starts running itself (#275 live smoke 3, note 4:
+ * "the parent is not in the loop" beside "answer the parent" read as two rules).
+ */
+export const PARENT_RULE = 'Your parent hears from you three times only: when the PR is open, when you are stuck (a failed assessor, T2 agent or wf command counts), and after the merge. Nothing else goes to it, a wait included.';
 
 
 const endWith = (branch: string, what: string, lead = 'End') => `${lead} your turn with exactly this line and nothing else: \`${finalLine(branch, what)}\`.`;
@@ -55,8 +61,8 @@ const endWith = (branch: string, what: string, lead = 'End') => `${lead} your tu
 function waitLines(wait: RoundWait, o: { branch: string; wf: string }): string {
 	const { branch, wf } = o;
 	switch (wait.kind) {
-		case 'inbox': return `${WHO} this wait is in the person's Inbox (${wait.questions}); their reply wakes this thread. Do not report it to the parent. ${endWith(branch, `waiting on the person's Inbox (${wait.questions})`)}`;
-		case 'send': return `${WHO} this wait is not in the person's Inbox yet. Run ${wait.commands.map((c) => `\`${c}\``).join(', then ')}, then \`${wf} next\` again; do not end your turn before it is sent.`;
+		case 'inbox': return `${WHO} this wait is in the person's Inbox (${wait.questions}); their reply wakes this thread. ${endWith(branch, `waiting on the person's Inbox (${wait.questions})`)}`;
+		case 'send': return `${WHO} this wait is not in the person's Inbox yet. Run ${wait.commands.map((c) => `\`${c}\``).join(', then ')}, then \`${wf} next\` again; do not end your turn before it is sent. If a command fails, you are stuck: answer the parent with its error and \`${wf} next\`, then end your turn.`;
 		case 'act': return `${WHO} this wait needs you first: do what the line says (a reply to read and record), then run \`${wf} next\` again.`;
 		case 'stuck': return wait.needsInbox
 			? `${WHO} this wait goes to the person's Inbox, and the Inbox is not reachable here (Plannotator not installed, or not answering). Answer the parent: this line, that the person's Inbox is needed, and \`${wf} next\`. Then end your turn.`
@@ -69,19 +75,19 @@ export function subagentNextLines(o: Parameters<SubagentRound['next']>[0]): stri
 	const { say, worktree, branch, head, wf, base, agentT2, reviewInbox, wait } = o;
 	const first = say.split('\n')[0];
 	if (first.startsWith('work assess:')) return [
-		`${WHO} you run this round to its open PR yourself; the parent that started you is not in the loop.`,
+		`${WHO} you run this round to its open PR yourself. ${PARENT_RULE}`,
 		`- Start the assessor yourself, unless one you started for this HEAD is still running: call orchestrator_capabilities once in this thread before your first delegate_task, then ${DELEGATE}. Its task, whole: "You are the independent assessor of the wf round ${branch} in ${worktree}${head ? `, at HEAD ${head}` : ''}. You built none of this work. Run \`${wf} brief assess\` in that worktree and do exactly what it prints. Fix nothing." Add what to check hardest.`,
 		'- Each assessment gets a new assessor: never this session, and never an assessor that already reported. After a repair, start a new one the same way.',
-		`- Then do not report to the parent. ${endWith(branch, 'assessor running')} The assessor's completion wakes you: run \`${wf} next\`. ${FAILED('assessment written', wf)}`,
+		`- Then ${endWith(branch, 'assessor running', 'end')} The assessor's completion wakes you: run \`${wf} next\`. ${FAILED('assessment written', wf)}`,
 	].join('\n');
 	if (first.startsWith('review: T2')) {
 		if (agentT2) return [
 			`${WHO} T2 on ${base} may be done by an independent agent (project rule agentT2Bases: ${agentT2}).`,
 			`- Start it yourself, unless one you started is still running: ${DELEGATE}. Its task, whole: "You are T2 for the wf round ${branch} in ${worktree}, under the project rule that an independent agent may do T2 on ${base}. You built none of this round and wrote none of its assessments. Run \`WF_NO_OPEN=1 ${wf} review ${branch}\` in that worktree and do what it prints."`,
 			'- Never this session, an assessor, or a T2 agent that already reported.',
-			`- Then do not report to the parent. ${endWith(branch, 'T2 agent running')} Its completion wakes you: run \`${wf} next\` (approved: deliver; changes requested: build again, then a new assessor). ${FAILED('verdict recorded', wf)}`,
+			`- Then ${endWith(branch, 'T2 agent running', 'end')} Its completion wakes you: run \`${wf} next\` (approved: deliver; changes requested: build again, then a new assessor). ${FAILED('verdict recorded', wf)}`,
 		].join('\n');
-		if (reviewInbox) return `${WHO} T2 is the person's. Run \`${wf} review ${branch}\` yourself: it sends T2 to their Inbox (the first run asks for a guide, the next one sends it). Then do not report to the parent. ${endWith(branch, "T2 waiting on the person's Inbox")} Their verdict wakes this thread: run the \`${wf} review ${branch} --done\` it printed, then \`${wf} next\`.`;
+		if (reviewInbox) return `${WHO} T2 is the person's. Run \`${wf} review ${branch}\` yourself: it sends T2 to their Inbox (the first run asks for a guide, the next one sends it). Then ${endWith(branch, "T2 waiting on the person's Inbox", 'end')} Their verdict wakes this thread: run the \`${wf} review ${branch} --done\` it printed, then \`${wf} next\`.`;
 		return `${WHO} T2 is the person's, and in a T3 round wf records only their reply in the Inbox, whose code review is off or not reachable here. ${INBOX_NEEDED} Answer the parent: what was built, what the assessments found, and that the person's Inbox with code review is needed: turn it on, then \`${wf} review ${branch}\`. Then end your turn.`;
 	}
 	if (first.startsWith('wait user: PR ')) {
@@ -119,12 +125,13 @@ export function subagentT2Refusal({ wf, branch, base, agentT2, why }: Parameters
 		case 'person-base': return `T2 on ${base} is the person's: no project rule lets an agent record it (agentT2Bases). If you are an agent asked to do this T2, stop and say so. The round should ${person}.`;
 		case 'no-round-thread': return `this round records no thread that runs it, so wf cannot tell a T2 agent from the round itself and an agent may not do its T2. If you are an agent asked to do this T2, stop and say so. The round should claim itself with \`${wf} claim\` in its own session, or ${person}.`;
 		case 'unconfirmed': return `T3 did not confirm which thread this is (it reads the thread from this session's T3 credentials), so wf cannot tell a T2 agent from the round itself and an agent may not do this T2 now. If you are an agent asked to do this T2, stop and say so. The round can ${person}.`;
-		case 'own': return `this thread runs or ran the round, so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or ${person}.`;
+		case 'own': return `this thread runs or ran the round (or ran its build commands), so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or ${person}.`;
 	}
 }
 
 /** The line for a round that records no thread that runs it (next.ts subagentRoundLines; #275 re-review M2). */
-export function subagentUnclaimed({ wf }: Parameters<SubagentRound['unclaimed']>[0]): string {
+export function subagentUnclaimed({ wf, roundThread = null, building = false }: Parameters<SubagentRound['unclaimed']>[0]): string {
+	if (building) return `round in a T3 subagent: this thread runs the round's build commands, and ${roundThread ? `the thread recorded as running the round is another (${roundThread})` : 'the round records no thread that runs it'}. wf recorded this thread as one that built the round: it may not approve the round's T2. If your parent started you to run or resume this round, run \`${wf} claim\`, then \`${wf} next\`. An assessor or T2 agent does not run build commands.`;
 	return `round in a T3 subagent: this round records no thread that runs it, so it runs as before: the parent starts its assessor, and its T2 is the person's. If your parent started you to run or resume this round, run \`${wf} claim\`, then \`${wf} next\`: the claimed thread runs the round to its open PR itself. An assessor or T2 agent ignores this.`;
 }
 

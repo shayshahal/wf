@@ -142,9 +142,10 @@ export type SubagentRound = {
 	 * person's T2 (`agentT2` null), a round that records no thread of its own, or a caller that runs or ran
 	 * the round (`own`). */
 	t2Refusal: (o: { wf: string; branch: string; base: string; agentT2: string | null; why: T2RefusalWhy }) => string;
-	/** The line under a `wf next` instruction in a round that records no thread that runs it: how the
-	 * session that runs it claims it (`wf claim`). */
-	unclaimed: (o: { wf: string }) => string;
+	/** How the session that runs the round claims it (`wf claim`): under a `wf next` instruction in a round
+	 * that records no thread, and (`building`) to a thread that is not the recorded one but runs the round's
+	 * build commands, which then may not approve its T2 (`roundThread`: the recorded one, or null). */
+	unclaimed: (o: { wf: string; roundThread?: string | null; building?: boolean }) => string;
 };
 export type Command = (argv: string[]) => unknown;
 // One `gh` call for the remote wf delivers to: argv, the folder to run it in, and what it printed.

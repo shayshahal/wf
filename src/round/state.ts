@@ -64,6 +64,9 @@ export function sendInDoubt(q: Question): string | null {
 // and a hand-cut worktree has only what `wf step` wrote.
 // `wf_version` is the runtime that wrote the state (2 = the smaller route, #110/#111). A state from
 // an older runtime is refused before mutation, never silently reinterpreted (finish-before-release).
+/** How `wf review --done` recorded the final T2 approval (State.t2_approval). */
+export type T2Approval = { by: 'inbox'; ref: string; content_sha: string | null } | { by: 'agent'; thread: string; content_sha: string | null } | { by: 'chat'; content_sha: string | null };
+
 export type State = {
 	wf_version?: number;
 	round?: string;
@@ -88,6 +91,13 @@ export type State = {
 	t3?: true;
 	/** The threads that ran this round before `wf claim` gave it to another: none of them may approve its T2 (#275 re-review M2). */
 	former_round_threads?: string[];
+	/** The T3 threads, other than the one recorded as running the round, that ran its build commands (`wf brief
+	 * agree`, `wf brief build`, `wf step assess`): none of them may approve its T2 (#275 re-review 3, M1). */
+	builder_threads?: string[];
+	/** The final T2 approval as `wf review --done` recorded it, the only writer of step pr: by the person's Inbox
+	 * reply (`ref`, the review message), an agent (`thread`, as T3 confirmed it) or the person in the chat outside
+	 * T3; `content_sha`, the approved content. deliver requires it in a T3 round (#275 re-review 3, H1). */
+	t2_approval?: T2Approval;
 	// The phase worker's harness session, as a reference (round/session.ts): recorded when its brief
 	// runs (pi's PI_SESSION_ID/PI_SESSION_FILE) or its own Claude hook fires (the subagent's agent_id /
 	// agent_transcript_path, never the main session's fields), so the round names the worker rather than

@@ -79,6 +79,22 @@ export function agreedMaterial(text: string, klass: string | null): string {
 // The `{{…}}` a prompt template substitutes; the project's direct URLs add one per app.
 type PromptVars = { round: string; folder: string | null; base: string; intent?: string | null; agreement?: string; assessment?: string; revisions?: string; answers: string; [app: string]: unknown };
 
+/**
+ * Pure: the saved-inputs line of a phase's context. A file this phase still has to write is named to be
+ * written first, not read (#275 live smoke 3, note 5: `wf brief agree` said "Read … TICKET.md" before it
+ * existed, and only later to write it).
+ */
+export function savedInputsLine(o: { folder: string | null; file: string; ticket: boolean; working: boolean }): string {
+	const ticket = o.ticket
+		? `Read \`${o.folder}/TICKET.md\` for the request, thread, attachments and scope.`
+		: `Write \`${o.folder}/TICKET.md\` first: it does not exist yet, and it holds the request, thread, attachments and scope.`;
+	if (o.file === 'TICKET.md') return `${ticket}${o.ticket ? ' Read all of it for verification, evidence and recorded decisions.' : ''}`;
+	const working = o.working
+		? `Read the whole working document \`${o.folder}/${o.file}\` for verification, evidence and recorded decisions.`
+		: `Write the working document \`${o.folder}/${o.file}\` once the request is recorded: it does not exist yet, and it holds verification, evidence and recorded decisions.`;
+	return `${ticket} ${working}`;
+}
+
 export function composePrompt(argv: string[]) {
 	const phase = argv[0];
 	if (!PHASES.includes(phase)) throw new Error(`usage: <${USAGE}>`);
@@ -101,6 +117,7 @@ export function composePrompt(argv: string[]) {
 	// duplicated (#114 closure, F2).
 	const vars: PromptVars = { phase, skill: skill.replaceAll('\\', '/'), worktree: toplevel.replaceAll('\\', '/'), presentation: `${decisionSheetGuidance()}\n${seams.presentation?.guidance ?? ''}`, round: id, folder, base: state?.base ?? `origin/${baseBranch}`, intent: intent ?? `No requester intent is recorded yet. Write \`${folder}/TICKET.md\` with \`## Intent\`: the requester's words, verbatim and attributed, from the current task or its linked source. If that source is unavailable, ask the person for the request before proceeding; do not invent it.`, agreement: agreedMaterial(agreementText, klass), file: agreementFile(klass), assessment: '', review: '', answers: '', assessmentFile: ASSESSMENT_FILE, assessmentBase: state?.base ?? `origin/${baseBranch}` };
 	const assessmentFile = ASSESSMENT_FILE;
+	vars.savedInputs = savedInputsLine({ folder, file: agreementFile(klass), ticket: Boolean(ticket), working: Boolean(agreementText) });
 	// The project's direct URLs, {{<app>}}: Node on Windows cannot resolve *.localhost.
 	try {
 		const base = roundPort(toplevel, currentBranch(toplevel));

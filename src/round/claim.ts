@@ -45,3 +45,23 @@ export async function runClaim(argv: string[]): Promise<void> {
 	writeState(toplevel, (current) => ({ ...current, ...claimedThreads(current, thread), t3: true }));
 	console.log(`wf claim: this thread runs the round now (${thread})${state.round_thread ? `; it was ${state.round_thread}, which may no longer approve its T2` : ''}. Run wf next.`);
 }
+
+/**
+ * Record the calling T3 thread as one that ran the round's build commands (`wf brief agree`, `wf brief
+ * build`, `wf step assess`) when it is not the thread recorded as running the round, and say how it claims
+ * the round. A session resumed in a new thread that never ran `wf claim` builds as itself; recorded here, it
+ * may not approve the round's T2 (#275 re-review 3, M1). Best-effort: the record never stops the command.
+ * Returns the line to print, or null.
+ */
+export async function noteBuilderThread(toplevel: string): Promise<string | null> {
+	const round = seams.subagentRound;
+	if (!round) return null;
+	const state = readState(toplevel);
+	if (!state?.folder || (state.round_thread && round.thread === state.round_thread)) return null;
+	const thread = (await round.confirmedThread()) ?? round.thread;
+	if (thread === state.round_thread) return null;
+	try {
+		writeState(toplevel, (current) => ((current.builder_threads ?? []).includes(thread) ? current : { ...current, builder_threads: [...(current.builder_threads ?? []), thread] }));
+	} catch { /* a lock held elsewhere: the line still says it */ }
+	return round.unclaimed({ wf: 'wf', roundThread: state.round_thread ?? null, building: true });
+}

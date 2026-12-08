@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { nextAction, snapshotOf } from './next.ts';
 import { composePrompt } from './prompt.ts';
 import { harnessSession, recordSession } from './session.ts';
+import { noteBuilderThread } from './claim.ts';
 import { agreementFile, consequential } from './agreement.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { recoverProjections } from './ask.ts';
@@ -107,7 +108,9 @@ ${action}
 		? seams.subagentRound.assessHandoff({ folder, assessmentFile: composed.assessmentFile })
 		: handoffText(phase, folder, readState(toplevel)?.class ?? state?.class ?? null, composed.assessmentFile))
 		.replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: toplevel })} `);
-	process.stdout.write(`${composed.text.trimEnd()}\n${workReason}${blockedAnswer}${handoff}`);
+	// A T3 thread other than the round's that runs a build brief is recorded as a builder (claim.ts).
+	const builder = phase === 'agree' || phase === 'build' ? await noteBuilderThread(toplevel) : null;
+	process.stdout.write(`${composed.text.trimEnd()}\n${workReason}${blockedAnswer}${handoff}${builder ? `\n${builder.replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: toplevel })} `)}\n` : ''}`);
 }
 
 if (process.argv[1]?.endsWith('brief.ts')) await runBrief(process.argv.slice(2));

@@ -30,7 +30,7 @@ import { classFromFiles } from '../gates/classify.ts';
 import { anticipatedPaths, TICKET_FILE } from './agreement.ts';
 import { changedFiles } from '../gates/check.ts';
 import { currentBranch, headSha } from '../git-head.ts';
-import { lastField, readVerdict } from '../gates/review-format.ts';
+import { lastField, readVerdict, replacementCharWarning } from '../gates/review-format.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { seams } from '../seams.ts';
 import type { RoundWait, Seams } from '../seams.ts';
@@ -556,6 +556,11 @@ export async function runNext() {
 		else if (stopped.kind === 'stopped') console.error(`wf serve: released idle server tree ${stopped.pid}`);
 	}
 	console.log(say);
+	// The round's records with a character lost in an encoding: said, and read on (#275 live smoke 3, note 3).
+	for (const [name, text] of [['the agreement', snapshot.files.agreement], [ASSESSMENT_FILE, snapshot.files.assessment], [REVIEW_FILE, snapshot.files.review], ['BLOCKED.md', snapshot.files.blocked]] as const) {
+		const lost = replacementCharWarning(name, text);
+		if (lost) console.error(`wf next: ${lost}`);
+	}
 	const reviewInbox = () => Boolean(seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && seams.reviewInbox.available());
 	const wait = seams.subagentRound ? roundWait(say, { questions: current?.questions ?? [], t1Sha: snapshot.t1.sha, inbox: Boolean(seams.inbox) && process.env.WF_NO_OPEN !== '1', wf: wfEntryCommand(snapshot.entry), branch: snapshot.branch }) : null;
 	const subagent = subagentRoundLines(say, { worktree: toplevel, branch: snapshot.branch, head: snapshot.head, entry: snapshot.entry, base: current?.base, roundThread: current?.round_thread, wait, reviewInbox }, seams.subagentRound);

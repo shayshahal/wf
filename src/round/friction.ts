@@ -93,11 +93,21 @@ export function frictionLine({ state, checksLog, eventsLog, reviewText, end }: {
 		history.length ? timeInSteps(history, end).join(', ') : 'steps not recorded',
 		`visits: ${visitsPerStep(state?.history).join(', ') || 'none'}`,
 		`checks ${checks.length} (${checks.filter((c) => c.result !== 'green').length} red${environment ? `, ${environment} environment` : ''})${unstable ? `, repro unstable ${unstable}` : ''}`,
-		refusedPart(about.map((r) => `${r.cmd}: ${r.msg}`.slice(0, 120))),
+		refusedPart(about.map((r) => atWord(`${r.cmd}: ${r.msg}`, 160))),
 		`questions ${questions}`,
 		`T2 ${verdicts.length - pushRefused} (${verdicts.filter((v) => v === 'changes-requested').length - pushRefused} changes-requested), push refused ${pushRefused}`,
 	];
 	return `- ${parts.join(' | ')}`;
+}
+
+// Pure: `text` cut to at most `max` characters at a word boundary, marked with an ellipsis (#275 live smoke 3,
+// note 6: the record cut a refusal mid-word, "the `t2-by: agent <thread>,").
+export function atWord(text: string, max: number): string {
+	const flat = text.replace(/\s+/g, ' ').trim();
+	if (flat.length <= max) return flat;
+	const cut = flat.slice(0, max - 1);
+	const space = cut.lastIndexOf(' ');
+	return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:—-]+$/, '')}…`;
 }
 
 // Pure: the record's refusal part: the refusals about the round, the first three different messages, then

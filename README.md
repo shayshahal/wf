@@ -530,7 +530,11 @@ environment are all the agent's to write.
 Enforced, against that threat:
 - an assessment must name the current HEAD and be a new report after each build or repair;
 - a T2 approval is bound to the implementation it judged and needs a finished assessment; deliver
-  needs that approval;
+  needs that approval. Only `wf review --done` moves a round to step pr (a `wf step pr` from the
+  command line is refused), and it records what it checked (`t2_approval` in `.wf/state.json`: the
+  person's Inbox reply, the T2 agent's confirmed thread, or the chat outside T3, with the approved
+  content). In a T3 round deliver requires that record for REVIEW.md's approval and checks who
+  approved again;
 - an approval is the person's Inbox reply only when wf recorded it under the review it sent
   (`inbox-review: <ref>`), and the Inbox, read again at `wf review --done`, still gives that reply with
   that verdict. What the Inbox stores with the review binds it, not REVIEW.md's lines: its thread must
@@ -545,17 +549,21 @@ Enforced, against that threat:
   whose state says it runs in T3 (`round_thread`, or `t3: true`, which `wf new` writes for any round it
   makes in a T3 subagent, adopted or not), whatever a later caller's environment says. The agent's T2
   needs a recorded `round_thread`, the `t2-by:` line, and a caller whose thread T3 itself confirms
-  (`orchestrator_capabilities` answers with the thread the session's T3 credentials belong to) and that
-  has never run the round;
+  (`orchestrator_capabilities` answers with the thread the session's T3 credentials belong to), that
+  the `t2-by:` line names, and that has never run the round (`round_thread`, `former_round_threads`)
+  nor its build commands (`wf brief agree`, `wf brief build`, `wf step assess`: `builder_threads`). A
+  thread that runs build commands without being the round's is told to `wf claim` the round;
 - a T3 round with no Inbox, or with its code review off or unreachable, has no other route: `wf review`
-  says the person's Inbox with code review is needed, and nothing in the environment bypasses it.
+  says the person's Inbox with code review is needed, and nothing in the environment bypasses it;
+- REVIEW.md and ASSESSMENT.md are read with any line ending (LF, CRLF, a lone CR), and a record wf
+  reads that holds U+FFFD (a character lost in an encoding) is warned about.
 
 Said, not enforced:
 - that the assessor and the T2 agent built none of the work, and that each repair gets a new assessor:
   wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md;
 - anything a hostile agent forges: a fake `T3_MCP_URL` server or another thread's T3 credentials, a
-  rewritten `.wf/state.json` (its `round_thread`, `former_round_threads` or `t3`), or a guide file and
-  REVIEW.md section matched to a reply;
+  rewritten `.wf/state.json` (its `round_thread`, `former_round_threads`, `builder_threads`, `t3` or
+  `t2_approval`, or its `step`), or a guide file and REVIEW.md section matched to a reply;
 - rounds made before `t3: true` existed (2026-12-08) that record no `round_thread`: with the T3
   environment cleared, wf takes them for rounds outside T3.
 

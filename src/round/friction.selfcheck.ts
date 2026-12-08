@@ -1,5 +1,5 @@
 // friction.selfcheck.ts — node friction.selfcheck.ts → exit 0 when green.
-import { visitsPerStep, duration, frictionLine, outcomeOf, refusalLine, refusedPart, stepHistory, timeInSteps } from './friction.ts';
+import { atWord, visitsPerStep, duration, frictionLine, outcomeOf, refusalLine, refusedPart, stepHistory, timeInSteps } from './friction.ts';
 import type { State } from './state.ts';
 
 let failures = 0;
@@ -67,6 +67,11 @@ const withCaller = frictionLine({ state, checksLog, eventsLog: `${eventsLog}\n${
 check('a refusal wf made before it read the round (a usage error) is not counted, nor its message kept (#275 live smoke 2, note 7)', withCaller.includes('wf refused 3: review cr/x:') && !withCaller.includes('before it read') && withCaller.includes('brief validate: wf next is not working') && !withCaller.includes('invalid step') && !withCaller.includes('usage: wf decide'), withCaller);
 
 // Live smoke of #275 (2026-12-08): the count is of what the line lists, and the rest says it is not listed.
+check('a long refusal is cut at a word, marked', atWord('review r: wf review --done: an agent\'s T2 approval names its agent: write the `t2-by: agent <thread>, project rule agentT2Bases x` line above the verdict', 100) === 'review r: wf review --done: an agent\'s T2 approval names its agent: write the `t2-by: agent…', atWord('review r: wf review --done: an agent\'s T2 approval names its agent: write the `t2-by: agent <thread>, project rule agentT2Bases x` line above the verdict', 100));
+check('a short one is kept whole', atWord('next: x  y', 160) === 'next: x y');
+const longRefusal = refusalLine({ ts: 't', argv: ['review', 'r', '--done'], code: 2, message: 'wf review --done: an agent\'s T2 approval names its agent: write the `t2-by: agent <thread>, project rule agentT2Bases refactor/business-transactions` line above the verdict, as `WF_NO_OPEN=1 wf review r` printed' }) ?? '';
+const withLong = frictionLine({ state, checksLog, eventsLog: longRefusal, reviewText, end: '2026-09-28T09:30:00.000Z' });
+check('the record cuts a long refusal at a word', /wf refused 1: review r: wf review --done: an agent's T2 approval names its agent: write the `t2-by: agent <thread>, project rule agentT2Bases… \| questions/.test(withLong), withLong);
 check('the count matches the list', refusedPart(['next: x']) === 'wf refused 1: next: x', refusedPart(['next: x']));
 check('more than three messages say how many more', refusedPart(['a', 'b', 'c', 'd', 'e', 'a']) === 'wf refused 6: a; b; c; and 2 other messages', refusedPart(['a', 'b', 'c', 'd', 'e', 'a']));
 check('none about the round', refusedPart([]) === 'wf refused 0');

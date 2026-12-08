@@ -16,7 +16,10 @@ import type { Question } from '../round/state.ts';
 import { handoffText, runBrief } from '../round/brief.ts';
 import { roundWait, runNext, subagentRoundLines } from '../round/next.ts';
 import { runReview } from '../gates/review.ts';
-import { finalLine, isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentT2AgentSteps, subagentT2Refusal, subagentUnclaimed, t3SubagentRound } from './t3-round.ts';
+import { t2Gap } from '../gates/deliver.ts';
+import { approvalBinding } from '../gates/review-format.ts';
+import { runStep } from '../round/step.ts';
+import { PARENT_RULE, finalLine, isT3Subagent, subagentAssessHandoff, subagentNextLines, subagentT2AgentSteps, subagentT2Refusal, subagentUnclaimed, t3SubagentRound } from './t3-round.ts';
 import { runClaim } from '../round/claim.ts';
 import { INBOX_NEEDED, inboxReviewInput } from '../gates/agent-t2.ts';
 import { changedFiles } from '../gates/check.ts';
@@ -83,10 +86,14 @@ assert.match(assess, /^round in a T3 subagent: you run this round to its open PR
 assert.match(assess, /Start the assessor yourself, unless one you started for this HEAD is still running: call orchestrator_capabilities once in this thread before your first delegate_task, then delegate_task with role "review", isolation "shared" \(it works in this worktree\) and mode "async"/);
 assert.ok(assess.includes(`"You are the independent assessor of the wf round feat/jx-1 in C:/wt/jeweleryx/t3-1, at HEAD abc123. You built none of this work. Run \`${wf} brief assess\` in that worktree and do exactly what it prints. Fix nothing."`), assess);
 assert.match(assess, /never this session, and never an assessor that already reported\. After a repair, start a new one the same way\./);
-assert.ok(assess.includes(`End your turn with exactly this line and nothing else: \`${finalLine('feat/jx-1', 'assessor running')}\`.`), assess);
+assert.ok(assess.includes(`Then end your turn with exactly this line and nothing else: \`${finalLine('feat/jx-1', 'assessor running')}\`.`), assess);
 assert.equal(finalLine('feat/jx-1', 'assessor running'), 'round feat/jx-1: assessor running — nothing for you');
 // Live smoke of #275: a failed assessor is stuck, not a reason to start another.
-assert.ok(assess.includes(`If its completion says it failed (an error from the host or the agent, and no assessment written), do not start another one: answer the parent with that error and \`${wf} next\`, then end your turn.`), assess);
+assert.ok(assess.includes(`If its completion says it failed (an error from the host or the agent, and no assessment written), you are stuck: do not start another one; answer the parent with that error and \`${wf} next\`, then end your turn.`), assess);
+// Live smoke 3, note 4: one rule for the parent, said once; no line that says the parent is out of the loop.
+assert.ok(assess.startsWith(`round in a T3 subagent: you run this round to its open PR yourself. ${PARENT_RULE}`), assess);
+assert.equal(PARENT_RULE, 'Your parent hears from you three times only: when the PR is open, when you are stuck (a failed assessor, T2 agent or wf command counts), and after the merge. Nothing else goes to it, a wait included.');
+assert.doesNotMatch(assess, /not in the loop|do not report/i);
 
 const agentT2 = lines('review: T2 — see the fix first', { base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions' });
 assert.match(agentT2, /T2 on refactor\/business-transactions may be done by an independent agent \(project rule agentT2Bases: refactor\/business-transactions\)/);
@@ -94,15 +101,17 @@ assert.match(agentT2, /Start it yourself, unless one you started is still runnin
 assert.ok(agentT2.includes(`You built none of this round and wrote none of its assessments. Run \`WF_NO_OPEN=1 ${wf} review feat/jx-1\` in that worktree and do what it prints.`), agentT2);
 assert.match(agentT2, /Never this session, an assessor, or a T2 agent that already reported\./);
 assert.ok(agentT2.includes(finalLine('feat/jx-1', 'T2 agent running')), agentT2);
-assert.match(agentT2, /If its completion says it failed \(an error from the host or the agent, and no verdict recorded\), do not start another one/);
+assert.match(agentT2, /If its completion says it failed \(an error from the host or the agent, and no verdict recorded\), you are stuck: do not start another one/);
 const personT2 = lines('review: T2 — see the fix first');
 assert.ok(personT2.includes(`T2 is the person's. Run \`${wf} review feat/jx-1\` yourself: it sends T2 to their Inbox`), personT2);
 assert.ok(personT2.includes(finalLine('feat/jx-1', "T2 waiting on the person's Inbox")), personT2);
 assert.doesNotMatch(personT2, /delegate_task|WF_NO_OPEN/);
 assert.ok(lines('review: T2 — see the fix first', { reviewInbox: false }).includes(`${INBOX_NEEDED} Answer the parent: what was built, what the assessments found, and that the person's Inbox with code review is needed: turn it on, then \`${wf} review feat/jx-1\`.`), 're-review 2, M1: what is needed, not a T2 the parent would be refused');
 
+// Re-review 3, L3: a send that fails is stuck, as a failed agent is.
+assert.ok(lines('wait user: q3 x', { wait: { kind: 'send', commands: [`${wf} inbox`] } }).endsWith(`do not end your turn before it is sent. If a command fails, you are stuck: answer the parent with its error and \`${wf} next\`, then end your turn.`));
 const inboxWait = lines('wait user: q2 a\nwait user: q3 b', { wait: { kind: 'inbox', questions: 'q2, q3' } });
-assert.ok(inboxWait.includes(`Do not report it to the parent. End your turn with exactly this line and nothing else: \`round feat/jx-1: waiting on the person's Inbox (q2, q3) — nothing for you\`.`), inboxWait);
+assert.ok(inboxWait.includes(`their reply wakes this thread. End your turn with exactly this line and nothing else: \`round feat/jx-1: waiting on the person's Inbox (q2, q3) — nothing for you\`.`), inboxWait);
 assert.ok(lines('wait user: q3 x', { wait: { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] } }).includes(`Run \`${wf} ask --blocked\`, then \`${wf} inbox\`, then \`${wf} next\` again; do not end your turn before it is sent.`));
 assert.match(lines('wait user: q3 x', { wait: { kind: 'act' } }), /this wait needs you first: do what the line says/);
 assert.match(lines('wait user: step "x" has no next action', { wait: stuck }), new RegExp(`no route to the person for this wait.*Answer the parent: this line, what you tried, and \`${esc(wf)} next\`\\. Then end your turn\\.`));
@@ -151,7 +160,7 @@ assert.match(t2, /replace `verdict: pending …` with `verdict: approved` or `ve
 assert.ok(t2.includes(`Run \`${wf} review feat/jx-1 --done\`, then end your turn`), t2);
 assert.match(t2, /Do not deliver, post, merge or start agents/);
 assert.match(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'dev', agentT2: null, why: 'person-base' }), /^T2 on dev is the person's: no project rule lets an agent record it \(agentT2Bases\)\. If you are an agent asked to do this T2, stop and say so\./);
-assert.match(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions', why: 'own' }), /^this thread runs or ran the round, so it cannot be its own T2: start a fresh T2 agent/);
+assert.match(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions', why: 'own' }), /^this thread runs or ran the round \(or ran its build commands\), so it cannot be its own T2: start a fresh T2 agent/);
 assert.ok(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'dev', agentT2: null, why: 'checkpoint' }).includes(`a checkpoint review is the person's, and in a T3 subagent only their Inbox reply is recorded: send it to the person with \`${wf} review feat/jx-1 --checkpoint\`, without WF_NO_OPEN.`), 're-review L1');
 assert.ok(subagentT2Refusal({ wf, branch: 'feat/jx-1', base: 'refactor/business-transactions', agentT2: 'refactor/business-transactions', why: 'no-round-thread' }).includes(`claim itself with \`${wf} claim\``), 're-review M2');
 assert.ok(subagentUnclaimed({ wf }).includes(`run \`${wf} claim\`, then \`${wf} next\``));
@@ -203,7 +212,9 @@ const captured = async (cwd: string, f: () => Promise<unknown>) => (await run(cw
 const stack = async () => 'stack: none in this fixture';
 const kit = { subagentRound: null, reviewerHandoff: null, presentation: null, sessionWorkspace: null, reviewInbox: null, inbox: null };
 // `confirms`: the thread T3 says the session's credentials belong to (the fixture's, never a live read).
-const sub = (thread: string, confirms: string | null = thread) => t3SubagentRound({ T3CODE_THREAD_ID: thread }, async () => confirms);
+// `confirmations`: how many times wf asked T3 (re-review 3, L1: about 1.6 s each).
+let confirmations = 0;
+const sub = (thread: string, confirms: string | null = thread) => t3SubagentRound({ T3CODE_THREAD_ID: thread }, async () => { confirmations++; return confirms; });
 const asThread = (thread: string, confirms: string | null = thread) => plug({ ...kit, subagentRound: sub(thread, confirms) });
 for (const key of ['T3CODE_THREAD_ID', 'PI_SESSION_ID', 'PI_SESSION_FILE', 'WF_NO_OPEN']) delete process.env[key];
 const entry = wfEntryCommand(seams.entry);
@@ -292,7 +303,7 @@ const entry = wfEntryCommand(seams.entry);
 		asThread(ROUND);
 		const own = await review(agentRepo);
 		assert.equal(own.code, 2, own.out + own.err);
-		assert.match(own.err, /this thread runs or ran the round, so it cannot be its own T2/);
+		assert.match(own.err, /this thread runs or ran the round \(or ran its build commands\), so it cannot be its own T2/);
 		// The T2 agent gets its steps, and nothing for a person.
 		asThread(ASSESSOR);
 		const agent = await review(agentRepo);
@@ -339,6 +350,26 @@ const entry = wfEntryCommand(seams.entry);
 	assert.match(ownDone.err, /this session runs the round, so it cannot approve its own T2/);
 	writeFileSync(reviewFile(agentRepo), readFileSync(reviewFile(agentRepo), 'utf8').replace(/^verdict: approved$/m, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions\nverdict: approved`));
 	asThread(ASSESSOR);
+	// #275 live smoke 3, note 2: CRLF line endings in ASSESSMENT.md and REVIEW.md are read as LF.
+	const crlf = assessed('refactor/business-transactions');
+	const toCrlf = (f: string) => writeFileSync(f, readFileSync(f, 'utf8').replace(/\r?\n/g, '\r\n'));
+	toCrlf(join(crlf, folder, 'ASSESSMENT.md'));
+	plug(kit);
+	assert.match(await captured(crlf, runNext), /^review: T2/, 'a CRLF assessment reaches T2');
+	process.env.WF_NO_OPEN = '1';
+	asThread(ASSESSOR);
+	try { assert.equal((await review(crlf)).code, 0); } finally { delete process.env.WF_NO_OPEN; }
+	writeFileSync(reviewFile(crlf), readFileSync(reviewFile(crlf), 'utf8').replace(/^verdict: pending.*$/m, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions\nverdict: approved`));
+	toCrlf(reviewFile(crlf));
+	// The smoke's own REVIEW.md: a comment ended by a lone CR before the t2-by line, and an em dash written in
+	// Windows-1252 (byte 0x97), which reads as U+FFFD (note 3).
+	const crlfText = readFileSync(reviewFile(crlf), 'utf8').replace(/^t2-by:/m, 'crlf.txt:1 \u0000 fine\rt2-by:');
+	writeFileSync(reviewFile(crlf), Buffer.from(crlfText, 'utf8').map((b) => (b === 0 ? 0x97 : b)));
+	assert.ok(readFileSync(reviewFile(crlf), 'utf8').includes('\uFFFD fine\rt2-by: agent'), 'the fixture has the smoke\'s bytes');
+	const crlfDone = await review(crlf, '--done');
+	assert.equal(crlfDone.code, 0, crlfDone.out + crlfDone.err);
+	assert.match(crlfDone.err, /warning: .*REVIEW\.md holds U\+FFFD \(\uFFFD, a character lost in an encoding\) on line \d+: rewrite those lines in UTF-8/);
+	assert.equal(step(crlf), 'pr', 'a CRLF REVIEW.md with the agent line is recorded');
 	const accepted = await review(agentRepo, '--done');
 	assert.equal(accepted.code, 0, accepted.out + accepted.err);
 	assert.equal(step(agentRepo), 'pr', 'the agent\'s T2 on its base moves the round to delivery');
@@ -536,5 +567,88 @@ const entry = wfEntryCommand(seams.entry);
 	} finally {
 		delete process.env.WF_NO_OPEN;
 	}
+}
+// #275 re-review 3, through the commands: step pr only from --done (H1), builders (M1), T3 asked only where
+// an agent may approve (L1), no chat route offered in a T3 round (L2).
+{
+	const review = (repo: string, ...argv: string[]) => run(repo, () => runReview(['fix/r', ...argv], { stack }));
+	const reviewFile = (repo: string) => join(repo, folder, 'REVIEW.md');
+	const stateOf = (repo: string) => JSON.parse(readFileSync(join(repo, '.wf/state.json'), 'utf8'));
+	const header = async (repo: string, thread: string) => {
+		process.env.WF_NO_OPEN = '1';
+		asThread(thread);
+		try { const r = await review(repo); assert.equal(r.code, 0, r.err); } finally { delete process.env.WF_NO_OPEN; }
+	};
+	const approveAs = (repo: string, ...lines: string[]) => writeFileSync(reviewFile(repo), readFileSync(reviewFile(repo), 'utf8').replace(/^verdict: pending.*$/m, `${lines.join('\n')}\nverdict: approved`));
+	// H1: a T3 round whose own approval --done refused cannot move itself to step pr.
+	const skip = assessed('refactor/business-transactions');
+	await header(skip, ASSESSOR);
+	approveAs(skip);
+	asThread(ROUND);
+	assert.equal((await review(skip, '--done')).code, 2);
+	const stepped = await run(skip, () => runStep(['pr', '--waiting-on', 'user']));
+	assert.equal(stepped.code, 2, stepped.out + stepped.err);
+	assert.match(stepped.err, /step pr is T2's approval: run `wf review fix\/r --done`, which records the verdict and moves the round there/);
+	assert.equal(stateOf(skip).step, 'review', 'not moved');
+	// …and a state moved to pr by hand has no approval record: deliver's gate refuses it.
+	assert.match(t2Gap({ ...stateOf(skip), step: 'pr' }, readFileSync(reviewFile(skip), 'utf8')) ?? '', /was not recorded by `wf review fix\/r --done`/);
+	// The approval --done records goes with step pr, and deliver's gate takes it.
+	writeFileSync(reviewFile(skip), readFileSync(reviewFile(skip), 'utf8').replace(/^verdict: approved\n(?![\s\S]*^verdict:)/m, `t2-by: agent ${ASSESSOR}, project rule agentT2Bases refactor/business-transactions\nverdict: approved\n`));
+	asThread(ASSESSOR);
+	const agentDone = await review(skip, '--done');
+	assert.equal(agentDone.code, 0, agentDone.out + agentDone.err);
+	assert.deepEqual(stateOf(skip).t2_approval, { by: 'agent', thread: ASSESSOR, content_sha: approvalBinding(readFileSync(reviewFile(skip), 'utf8')).contentSha });
+	assert.equal(t2Gap(stateOf(skip), readFileSync(reviewFile(skip), 'utf8')), null, 'deliver takes the recorded approval');
+
+	// M1: a resumed thread that never claimed runs a build brief: it is told how to claim, and recorded as a builder.
+	const BUILDER = 'thread:delegated-task:command%3Amcp%3A44000cdb%3Adelegate-task%3Aresumed-jx-1';
+	const built = roundAt('refactor/business-transactions', 'build', ROUND);
+	asThread(BUILDER);
+	const brief = await captured(built, () => runBrief(['build'], { stack }));
+	assert.ok(brief.includes(subagentUnclaimed({ wf: wfEntryCommand(seams.entry, { cwd: built }), roundThread: ROUND, building: true })), brief.slice(-700));
+	assert.deepEqual(stateOf(built).builder_threads, [BUILDER]);
+	asThread(ROUND);
+	await captured(built, () => runBrief(['build'], { stack }));
+	assert.deepEqual(stateOf(built).builder_threads, [BUILDER], 'the round\'s own thread is not a builder');
+	// A builder's approval is refused, at the chat review and at --done.
+	const builderRepo = assessed('refactor/business-transactions');
+	writeFileSync(join(builderRepo, '.wf/state.json'), JSON.stringify({ ...stateOf(builderRepo), builder_threads: [BUILDER] }));
+	process.env.WF_NO_OPEN = '1';
+	asThread(BUILDER);
+	try { assert.match((await review(builderRepo)).err, /or ran its build commands\), so it cannot be its own T2/); } finally { delete process.env.WF_NO_OPEN; }
+	await header(builderRepo, ASSESSOR);
+	approveAs(builderRepo, `t2-by: agent ${BUILDER}, project rule agentT2Bases refactor/business-transactions`);
+	asThread(BUILDER);
+	assert.match((await review(builderRepo, '--done')).err, /this session ran the round's build commands/);
+
+	// L1: the person's Inbox reply, or a base with no agent rule, does not ask T3 who calls.
+	// main keeps the person's T2, so a subagent's chat review is refused there: the header is written outside T3.
+	const outsideT3Header = async (repo: string) => {
+		const { round_thread: thread, ...outside } = stateOf(repo);
+		writeFileSync(join(repo, '.wf/state.json'), JSON.stringify(outside));
+		process.env.WF_NO_OPEN = '1'; plug(kit);
+		try { assert.equal((await review(repo)).code, 0); } finally { delete process.env.WF_NO_OPEN; }
+		writeFileSync(join(repo, '.wf/state.json'), JSON.stringify({ ...stateOf(repo), round_thread: thread }));
+	};
+	const person = assessed('main');
+	await outsideT3Header(person);
+	approveAs(person);
+	confirmations = 0;
+	asThread(ROUND);
+	assert.match((await review(person, '--done')).err, /comes only from the person's Inbox reply/);
+	assert.equal(confirmations, 0, 'no T3 call where no agent may approve');
+	confirmations = 0;
+	asThread(ASSESSOR);
+	await review(builderRepo, '--done');
+	assert.equal(confirmations, 1, 'one call where an agent may');
+
+	// L2: in a T3 round, a refusal offers no chat review.
+	const handInInbox = assessed('main');
+	await outsideT3Header(handInInbox);
+	writeFileSync(reviewFile(handInInbox), readFileSync(reviewFile(handInInbox), 'utf8').replace(/^verdict: pending.*$/m, 'inbox-review: msg_1\nverdict: approved'));
+	plug({ ...kit, subagentRound: sub(ROUND), reviewInbox: { available: () => true, guideHandoff: () => '', send: async () => ({ ref: 'msg_1', url: 'u' }), verdict: async () => null } });
+	const handRefused = await review(handInInbox, '--done');
+	assert.match(handRefused.err, /Remove the hand-written verdict line$/m, handRefused.err);
+	assert.doesNotMatch(handRefused.err, /review in the chat/);
 }
 console.log('t3-round: green — waits from state, the round\'s lines only in its thread, the assessor\'s handoff, the T2 agent\'s steps, the review refusals and --done approvals, unchanged output outside a T3 subagent');

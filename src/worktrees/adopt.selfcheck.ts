@@ -15,7 +15,7 @@ import { contractPaths } from '../project.ts';
 import type { RemovalStep, SessionWorkspace } from '../seams.ts';
 import { adoptionGap, baseAction, checkoutGone, firstFile, hostOwnedRecord, adoptsOwnCheckout, protectedBranch, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout, upstreamIsBase } from './adopt.ts';
 import type { CheckoutFacts } from './adopt.ts';
-import { hostOwnedPlanGap } from './reap.ts';
+import { adoptedBranchLine, hostOwnedPlanGap } from './reap.ts';
 import { slugForBranch } from './worktree.ts';
 
 // ── pure arms ────────────────────────────────────────────────────────────────
@@ -508,8 +508,10 @@ try {
 	assert.match(reaped.stdout, /kept copy: .* archived by an earlier reap of this round/, 'a retried reap names the earlier archive, not "none"');
 	// #275 live smoke 2, note 4: why the branch stays, and the one command that deletes it.
 	const branchLine = reaped.stdout.split(/\r?\n/).find((l) => l.startsWith('local branch fix/x-1-adopt:')) ?? '';
-	assert.match(branchLine, /^local branch fix\/x-1-adopt: not deleted — wf new renamed the session host's branch to it, and git will not delete a branch checked out in the host's checkout .*\. To delete it now \(the PR is merged, the checkout is done\): git -C ".*" switch --detach && git -C ".*" branch -D fix\/x-1-adopt$/, reaped.stdout);
+	assert.match(branchLine, /^local branch fix\/x-1-adopt: not deleted — wf new renamed the session host's branch to it, and git will not delete a branch checked out in the host's checkout .*\. To delete it now \(the round was reaped unfinished: its commits go with the branch; the checkout is done\): git -C ".*" switch --detach && git -C ".*" branch -D fix\/x-1-adopt$/, reaped.stdout);
 	assert.equal(spawnSync('git', ['-C', clone, 'branch', '-D', round], { encoding: 'utf8' }).status !== 0, true, 'git refuses it while the host has it checked out');
+	// Live smoke 3, note 1: the words follow the round's state; a merged round's line says the PR is merged.
+	assert.match(adoptedBranchLine('fix/m', 'C:\\h\\c', true), /^local branch fix\/m: not deleted — .* checkout C:\/h\/c\. To delete it now \(the PR is merged; the checkout is done\): git -C "C:\/h\/c" switch --detach && git -C "C:\/h\/c" branch -D fix\/m$/);
 	const archive = join(home, '.cache', 'wf-reaped', slugForBranch(round));
 	assert.equal(JSON.parse(readFileSync(join(archive, '.wf/state.json'), 'utf8')).adopted.from, 'chore/probe-thing');
 	const ledger = readFileSync(join(home, '.cache', 'wf-reaped', 'ROUNDS.md'), 'utf8').split('\n').filter((l) => l.startsWith('- '));

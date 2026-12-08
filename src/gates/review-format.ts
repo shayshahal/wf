@@ -199,6 +199,17 @@ export function beforeAfterLines({ pairs, captions, dir }: { pairs: ProofPair[];
 }
 
 // Last `verdict: <v>` line wins; anything but a real verdict (e.g. pending) → null.
+/**
+ * Pure: a warning when a record wf reads holds U+FFFD, the character a decoder puts where it lost one (a
+ * file written in another encoding, or mojibake pasted in), else null. wf reads on, but a line that lost a
+ * character may not be the line it looks like (#275 live smoke 3, note 3: REVIEW.md held one unnoticed).
+ */
+export function replacementCharWarning(file: string, text: string | null | undefined): string | null {
+  if (!text?.includes('\uFFFD')) return null;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n').map((l, i) => (l.includes('\uFFFD') ? i + 1 : 0)).filter(Boolean);
+  return `warning: ${file} holds U+FFFD (\uFFFD, a character lost in an encoding) on line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 5).join(', ')}${lines.length > 5 ? ', …' : ''}: rewrite those lines in UTF-8, or check they still say what was meant`;
+}
+
 export function readVerdict(text: string) {
   const found = [...text.matchAll(/^verdict:[ \t]*(.*)$/gm)].at(-1)?.[1].trim() ?? null;
   return (VERDICTS as (string | null)[]).includes(found) ? found : null;
@@ -210,7 +221,7 @@ export function readVerdict(text: string) {
 // own section is unbound and refused (#106 review, 2026-10-09).
 const SECTION_HEAD = /^## \d{4}-\d{2}-\d{2}[ \t]*$/gm;
 function reviewSections(text: string): string[] {
-  const body = text.replace(/\r\n/g, '\n');
+  const body = text.replace(/\r\n?/g, '\n');
   const starts = [...body.matchAll(SECTION_HEAD)].map((m) => m.index!);
   if (!starts.length) return [body];
   const out = [body.slice(0, starts[0])];

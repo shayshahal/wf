@@ -9,13 +9,19 @@ import { wfOut, wfSync } from '../in-process-wf.ts';
 import { WF_ROOT } from '../paths.ts';
 import { guidance } from '../project.ts';
 import { worktreeContentSha } from '../gates/content-identity.ts';
-import { agreedMaterial, renderPrompt, reviewRepairText, ticketIntent } from './prompt.ts';
+import { agreedMaterial, renderPrompt, reviewRepairText, savedInputsLine, ticketIntent } from './prompt.ts';
 import { caseFiles, verificationCases } from './agreement.ts';
 import { readState, writeState } from './state.ts';
 
 let failures = 0;
 const check = (name: string, cond: boolean, detail = '') =>
 	(console.log(cond ? `  ok   ${name}` : `  FAIL ${name}${detail ? ` — ${detail}` : ''}`) as unknown) || (cond || failures++);
+
+// #275 live smoke 3, note 5: a file the phase still writes is named to be written first, not read.
+check('no TICKET.md yet: write it first', savedInputsLine({ folder: 'bug-reports/r', file: 'TICKET.md', ticket: false, working: false }).startsWith('Write `bug-reports/r/TICKET.md` first') && !savedInputsLine({ folder: 'bug-reports/r', file: 'TICKET.md', ticket: false, working: false }).includes('Read'));
+check('a TICKET.md that exists is read', savedInputsLine({ folder: 'bug-reports/r', file: 'TICKET.md', ticket: true, working: true }).startsWith('Read `bug-reports/r/TICKET.md`'));
+check('class B: the ticket read, the agreement still to write', savedInputsLine({ folder: 'bug-reports/r', file: 'AGREEMENT.md', ticket: true, working: false }) === 'Read `bug-reports/r/TICKET.md` for the request, thread, attachments and scope. Write the working document `bug-reports/r/AGREEMENT.md` once the request is recorded: it does not exist yet, and it holds verification, evidence and recorded decisions.');
+check('class B: both read once they exist', savedInputsLine({ folder: 'bug-reports/r', file: 'AGREEMENT.md', ticket: true, working: true }).includes('Read the whole working document `bug-reports/r/AGREEMENT.md`'));
 
 const agreement = [
 	'# BJEW-1 — agreement',

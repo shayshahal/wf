@@ -10,7 +10,8 @@
 import { createHash } from 'node:crypto';
 import { agentT2Bases, prBaseOf } from '../project.ts';
 import type { InboxReviewVerdict } from '../seams.ts';
-import { lastField, readVerdict, verdictReviewSection } from './review-format.ts';
+import { approvalBinding, lastField, readVerdict, verdictReviewSection } from './review-format.ts';
+import type { State } from '../round/state.ts';
 
 // Only `*` is special, and it stays inside one path segment: `refactor/*` is not `refactor/a/b`. Every
 // other character is itself (#275 review L2: a copy of adopt.ts's glob let `*` cross `/` and `?` act as a
@@ -24,7 +25,9 @@ export function agentT2Rule(roundBase: string | null | undefined, bases: readonl
 }
 
 /** The line an agent's T2 record carries (plugin/t3-round.ts asks the T2 agent to write it). */
-export const AGENT_T2_LINE = /^t2-by:[ \t]*agent\b/m;
+export const AGENT_T2_LINE = /^[ \t]*t2-by:[ \t]*agent\b/m;
+/** Pure: the thread an agent's `t2-by: agent <thread>, …` line names, or null. */
+export const agentT2Thread = (section: string): string | null => /^[ \t]*t2-by:[ \t]*agent[ \t]+([^\s,]+)/m.exec(section.replace(/\r\n?/g, '\n'))?.[1] ?? null;
 
 /** What a T3 round with no Inbox needs: the person turns it on (#275 re-review 2, M1). No other route is recorded. */
 export const INBOX_NEEDED = "The person's Plannotator Inbox, with its code review on (Settings → Capabilities → Code review), is needed: in a T3 round wf records a T2 or checkpoint verdict only from it.";
@@ -87,7 +90,7 @@ export function inboxReplyGap(section: string, reread: InboxReviewVerdict | null
  *   where the round records its thread (M2), only from a named thread that never ran the round, and only
  *   with the agent's `t2-by:` line
  */
-export function t2ApprovalGap(o: { text: string; base: string | null | undefined; branch: string; checkpoint: boolean; fromPerson: boolean; t3: boolean; caller: string | null; roundThread: string | null; formerRoundThreads?: readonly string[]; bases?: readonly string[] }): string | null {
+export function t2ApprovalGap(o: { text: string; base: string | null | undefined; branch: string; checkpoint: boolean; fromPerson: boolean; t3: boolean; caller: string | null; roundThread: string | null; formerRoundThreads?: readonly string[]; builderThreads?: readonly string[]; bases?: readonly string[] }): string | null {
 	const section = verdictReviewSection(o.text);
 	const byAgent = AGENT_T2_LINE.test(section);
 	const base = prBaseOf(o.base);
@@ -106,6 +109,32 @@ export function t2ApprovalGap(o: { text: string; base: string | null | undefined
 	if (!o.roundThread) return `this round records no thread that runs it (state.round_thread), so wf cannot tell a T2 agent from the round itself: ${send}. A session that resumes the round claims it first with \`wf claim\``;
 	if (!o.caller) return `T3 did not confirm which thread runs this command (no T3 credentials here, or T3 did not answer), so wf cannot tell who approves this round's T2: run \`wf review ${o.branch} --done\` in the T2 agent's own T3 session, or ${send}`;
 	if (o.caller === o.roundThread || (o.formerRoundThreads ?? []).includes(o.caller)) return `this session runs the round${o.caller === o.roundThread ? '' : ' (it did before)'}, so it cannot approve its own T2: start a fresh T2 agent (wf next says how), or ${send}`;
+	if ((o.builderThreads ?? []).includes(o.caller)) return `this session ran the round's build commands (wf brief agree, wf brief build or wf step assess), so it cannot approve its T2: start a fresh T2 agent (wf next says how), or ${send}`;
 	if (!byAgent) return `an agent's T2 approval names its agent: write the \`t2-by: agent <thread>, project rule agentT2Bases ${rule}\` line above the verdict, as \`WF_NO_OPEN=1 wf review ${o.branch}\` printed${forged}`;
+	// #275 re-review 3, L4: the line names the session that approves, as T3 confirms it.
+	const named = agentT2Thread(section);
+	if (named !== o.caller) return `the \`t2-by:\` line names ${named ?? 'no thread'}, but T3 says this session is ${o.caller}: write this session's own thread in it, as \`WF_NO_OPEN=1 wf review ${o.branch}\` printed`;
 	return null;
+}
+
+/** Pure: whether the round's state says it runs in T3 (a recorded round thread, or `t3: true` from wf new). */
+export const t3StateRound = (state: Pick<State, 'round_thread' | 't3'> | null | undefined): boolean => Boolean(state?.round_thread) || state?.t3 === true;
+
+/**
+ * Pure: why deliver may not publish this T3 round's T2 approval, or null. In a T3 round (its state, or a
+ * T3 subagent calling) the approval must be the one `wf review --done` recorded (state.t2_approval) for
+ * REVIEW.md's approved content, and still pass t2ApprovalGap with what it recorded: a round that moved
+ * itself to step pr (`wf step pr`) or past a refused --done has none (#275 re-review 3, H1). Outside T3
+ * the person's chat verdict stays the rule, and null.
+ */
+export function t2RecordGap(state: State | null, reviewText: string, o: { inT3Session: boolean; bases?: readonly string[] }): string | null {
+	if (!o.inT3Session && !t3StateRound(state)) return null;
+	const round = state?.round ?? 'the round';
+	const record = state?.t2_approval;
+	if (!record) return `this T3 round's T2 approval was not recorded by \`wf review ${round} --done\` (it alone moves a round to step pr): run it`;
+	const approved = approvalBinding(reviewText).contentSha;
+	if (record.content_sha !== approved) return `the T2 approval \`wf review --done\` recorded is of other content (${record.content_sha ?? 'none'}) than REVIEW.md's approval (${approved ?? 'none'}): run \`wf review ${round} --done\``;
+	const section = verdictReviewSection(reviewText);
+	const fromPerson = record.by === 'inbox' && lastField(section, 'inbox-review') === record.ref && lastField(section, 'inbox-verdict') !== null;
+	return t2ApprovalGap({ text: reviewText, base: state?.base, branch: round, checkpoint: false, fromPerson, t3: true, caller: record.by === 'agent' ? record.thread : null, roundThread: state?.round_thread ?? null, formerRoundThreads: state?.former_round_threads ?? [], builderThreads: state?.builder_threads ?? [], bases: o.bases });
 }

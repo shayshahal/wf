@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import type { IncomingHttpHeaders, ServerResponse } from 'node:http';
-import { readT3BoundWorkspace } from './t3-workspace.ts';
+import { readT3BoundWorkspace, readT3CallerThread } from './t3-workspace.ts';
 import type { T3BoundWorkspace, T3WorkspaceUnavailable } from './t3-workspace.ts';
 
 const VERSION = '2025-06-18';
@@ -28,6 +28,7 @@ async function fixture(run: (endpoint: string, requests: RequestRecord[]) => Pro
 	authorization?: string;
 	format?: 'json' | 'sse';
 	override?: ReplyOverride;
+	tool?: string;
 } = {}) {
 	const requests: RequestRecord[] = [];
 	const violations: string[] = [];
@@ -55,7 +56,7 @@ async function fixture(run: (endpoint: string, requests: RequestRecord[]) => Pro
 				assert.equal(request.headers['mcp-session-id'], SESSION);
 				assert.deepEqual(body, stage === 'notifications/initialized'
 					? { jsonrpc: '2.0', method: stage, params: {} }
-					: { jsonrpc: '2.0', id: 2, method: stage, params: { name: 't3_worktree_status', arguments: {} } });
+					: { jsonrpc: '2.0', id: 2, method: stage, params: { name: options.tool ?? 't3_worktree_status', arguments: {} } });
 			}
 			if (options.override?.(stage, response)) return;
 			if (stage === 'notifications/initialized') { response.writeHead(202); response.end(); return; }
@@ -229,5 +230,28 @@ for (const stage of ['initialize', 'notifications/initialized', 'tools/call'] as
 		// Otherwise leave headers pending; the server is closed by the fixture after timeout.
 	}, /read timed out/);
 	assert.ok(performance.now() - started < 10_000, 'bounded timeout including response body');
+}
+// ── readT3CallerThread (#275 re-review 3, M2): the thread T3 says the credentials belong to, or null.
+const REAL = 'thread:delegated-task:command%3Amcp%3Areal';
+const capabilities = (result: unknown) => ({ tool: 'orchestrator_capabilities', override: (stage: Stage, response: ServerResponse) => {
+	if (stage !== 'tools/call') return false;
+	json(response, envelope(2, result)); return true;
+} });
+await fixture(async (endpoint, requests) => {
+	assert.equal(await readT3CallerThread({ ...piEnv(endpoint), T3CODE_THREAD_ID: 'thread:delegated-task:command%3Amcp%3Aforged' }), REAL, 'parentThreadId wins over the environment\'s thread');
+	assert.equal(requests.length, 3, 'one read-only call after the handshake');
+}, capabilities({ isError: false, structuredContent: { parentThreadId: REAL, runtimeMode: 'full-access' } }));
+await fixture(async (endpoint) => assert.equal(await readT3CallerThread(piEnv(endpoint)), null, 'isError'), capabilities({ isError: true, structuredContent: { parentThreadId: REAL } }));
+for (const structuredContent of [{}, { parentThreadId: '' }, { parentThreadId: '   ' }, { parentThreadId: 7 }, null]) {
+	await fixture(async (endpoint) => assert.equal(await readT3CallerThread(piEnv(endpoint)), null, JSON.stringify(structuredContent)), capabilities({ structuredContent }));
+}
+assert.equal(await readT3CallerThread({}), null, 'no credentials: no call');
+{
+	const started = performance.now();
+	await fixture(async (endpoint) => assert.equal(await readT3CallerThread(piEnv(endpoint)), null, 'a stalled call times out to null'), { tool: 'orchestrator_capabilities', override: (stage, response) => {
+		if (stage !== 'tools/call') return false;
+		response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(': still open\n\n'); return true;
+	} });
+	assert.ok(performance.now() - started < 10_000, 'bounded by the same deadline');
 }
 console.log('all T3 bound-workspace local HTTP checks green — Pi/ACP, JSON/open SSE, handshake, one status call, strict status, safe failures and real deadlines; no live T3 or entry wiring');
