@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule, t3StateRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import { agentT2Rule, approvalSectionSha, t3StateRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -487,7 +487,7 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
   const imported = await importInboxVerdict(worktree, round, target, file);
   const text = readFileSync(file, 'utf8');
   const lost = replacementCharWarning(file, text);
-  if (lost) console.error(`wf review --done: ${lost}`);
+  if (lost) console.error(`wf review --done: ${lost}; fix it, then run wf review ${round}${target.kind === 'checkpoint' ? ' --checkpoint' : ''} --done again`);
   // The review must be of the diff this target names: the header base and (with the adapter) the base
   // plannotator actually showed must equal it — a checkpoint's own range, or the round base for the
   // final review.
@@ -523,9 +523,10 @@ async function runReviewDone(worktree: string, round: string, target: ReviewTarg
       process.exit(2);
     }
     const content_sha = approvalBinding(text).contentSha;
-    t2Approval = !t3 ? { by: 'chat', content_sha }
-      : fromPerson ? { by: 'inbox', ref: lastField(section, 'inbox-review') ?? '', content_sha }
-      : { by: 'agent', thread: caller ?? '', content_sha };
+    const review_sha = approvalSectionSha(text);
+    t2Approval = !t3 ? { by: 'chat', content_sha, review_sha }
+      : fromPerson ? { by: 'inbox', ref: lastField(section, 'inbox-review') ?? '', content_sha, review_sha }
+      : { by: 'agent', thread: caller ?? '', content_sha, review_sha };
     const current = currentIdentity(worktree);
     const gap = target.scope ? scopedApprovalGap(text, current, target.scope) : approvalContentGap(text, current);
     if (gap) {

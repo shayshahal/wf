@@ -41,8 +41,11 @@ export const wantsHelp = (argv: string[]) => argv[0] === 'help' || argv.some((a)
 async function usage() {
 	const { commands } = await import('./project.ts');
 	const own = Object.keys({ ...commands, ...seams.commands });
-	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|claim|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
+	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|claim|ticket|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
 }
+
+/** Pure: whether a command-line `wf step <name>` records its T3 thread as a builder of the round. */
+export const stepRecordsBuilder = (step: string | undefined): boolean => Boolean(step) && step !== 'classify';
 
 export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	// JX-1433: the skill enters the kit, not the machine entry. Host capabilities belong to both.
@@ -108,9 +111,10 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	if (cmd === 'step') {
 		const { runStep } = await import('./round/step.ts');
 		await runStep(rest);
-		// The build's handoff, typed by the session that built: a T3 thread other than the round's is
-		// recorded as a builder (claim.ts; #275 re-review 3, M1). Not wf next's own steps: an assessor runs those.
-		if (rest[0] === 'assess') {
+		// A step typed by a session works the round: a T3 thread other than the round's is recorded as a
+		// builder (claim.ts; #275 re-review 3, M1), whatever the step but classify (wf new's, before a round
+		// has a thread). Not wf next's own steps: an assessor runs those.
+		if (stepRecordsBuilder(rest[0])) {
 			const { noteBuilderThread } = await import('./round/claim.ts');
 			const { toplevelOf } = await import('./round/state.ts');
 			const line = await noteBuilderThread(toplevelOf());
@@ -164,6 +168,9 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	} else if (cmd === 'reap') {
 		const { runReap } = await import('./worktrees/reap.ts');
 		await runReap(rest);
+	} else if (cmd === 'ticket') {
+		const { runTicket } = await import('./round/ticket.ts');
+		runTicket(rest);
 	} else if (cmd === 'claim') {
 		const { runClaim } = await import('./round/claim.ts');
 		await runClaim(rest);

@@ -228,6 +228,9 @@ paths as before.
   ["bug-reports"]` in the project folder's `t3.json`), or make the project folder's copy a wf mount.
 - `wf reap` refuses while the mount holds an unpublished record commit, keeps the mount's uncommitted
   files in `~/.cache/wf-reaped`, and removes the mount.
+- `wf ticket` says the round's tracker ticket ids; `wf ticket JX-1 [JX-2 …]` corrects them, and
+  `wf ticket none` marks the round ticketless (no tracker note, nothing for `wf post`), whatever its id
+  or branch names. Before `wf deliver` writes the tracker note only.
 - `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a
   teammate runs. `wf records seed <ref> [--dry-run]` copies a commit's record files into the records
   repository (adds only); `wf records move` moves an open round's folder out of its branch, carrying a
@@ -533,8 +536,8 @@ Enforced, against that threat:
   needs that approval. Only `wf review --done` moves a round to step pr (a `wf step pr` from the
   command line is refused), and it records what it checked (`t2_approval` in `.wf/state.json`: the
   person's Inbox reply, the T2 agent's confirmed thread, or the chat outside T3, with the approved
-  content). In a T3 round deliver requires that record for REVIEW.md's approval and checks who
-  approved again;
+  content). A `wf step` back drops it; a correction keeps it, and deliver ties it to the content. In a
+  T3 round deliver requires that record for REVIEW.md's approval and checks who approved again;
 - an approval is the person's Inbox reply only when wf recorded it under the review it sent
   (`inbox-review: <ref>`), and the Inbox, read again at `wf review --done`, still gives that reply with
   that verdict. What the Inbox stores with the review binds it, not REVIEW.md's lines: its thread must
@@ -551,7 +554,8 @@ Enforced, against that threat:
   needs a recorded `round_thread`, the `t2-by:` line, and a caller whose thread T3 itself confirms
   (`orchestrator_capabilities` answers with the thread the session's T3 credentials belong to), that
   the `t2-by:` line names, and that has never run the round (`round_thread`, `former_round_threads`)
-  nor its build commands (`wf brief agree`, `wf brief build`, `wf step assess`: `builder_threads`). A
+  nor its build commands (`wf brief agree`, `wf brief build`, or any command-line `wf step` but
+  `classify`: `builder_threads`). A
   thread that runs build commands without being the round's is told to `wf claim` the round;
 - a T3 round with no Inbox, or with its code review off or unreachable, has no other route: `wf review`
   says the person's Inbox with code review is needed, and nothing in the environment bypasses it;

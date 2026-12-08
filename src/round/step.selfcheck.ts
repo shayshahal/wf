@@ -10,6 +10,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { wfSync } from '../in-process-wf.ts';
+import { stepPrRefusal } from './step.ts';
 import { WF_ROOT } from '../paths.ts';
 import { worktreeContentSha } from '../gates/content-identity.ts';
 import { proofNamingGap } from '../project.ts';
@@ -115,6 +116,23 @@ try {
 	check('an unreadable proof folder refuses with a controlled handoff diagnostic', unreadable.code === 2 && unreadable.out.includes('proof handoff: cannot read'), unreadable.out);
 } finally {
 	rmSync(plain.repo, { recursive: true, force: true });
+}
+
+// #275 follow-up: step pr's record goes with it. A `wf step` back drops it; the command-line `wf step pr`
+// is refused, and says where the round is (live smoke 4).
+const atPr = newRepo();
+try {
+	const stateFile = join(atPr.repo, '.wf/state.json');
+	writeFileSync(stateFile, JSON.stringify({ ...readState(atPr.repo), step: 'pr', t2_approval: { by: 'chat', content_sha: 'c' } }));
+	const again = cli(atPr.repo, 'step', 'pr');
+	check('wf step pr at pr says the round is already there', again.code === 2 && again.out.includes('the round is already at step pr: `wf review fix/r --done` recorded T2\'s approval; run `wf next`'), again.out);
+	const back = cli(atPr.repo, 'step', 'build');
+	check('a wf step back drops the recorded approval', back.code === 0 && readState(atPr.repo)?.step === 'build' && readState(atPr.repo)?.t2_approval === undefined, back.out + JSON.stringify(readState(atPr.repo)));
+	const forward = cli(atPr.repo, 'step', 'pr');
+	check('elsewhere it names the command that records T2', forward.code === 2 && forward.out.includes('step pr is T2\'s approval: run `wf review fix/r --done`'), forward.out);
+	check('the round\'s own thread is told it never approves itself', stepPrRefusal({ round: 'r', at: 'review', ownThread: true }).startsWith('this thread runs the round, and step pr is T2\'s approval, which it never gives itself'));
+} finally {
+	rmSync(atPr.repo, { recursive: true, force: true });
 }
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nall arms green');

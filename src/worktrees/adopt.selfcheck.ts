@@ -309,6 +309,10 @@ try {
 	// A T3 subagent that adopts its own checkout is the thread that runs the round (#275 review, 5).
 	assert.equal(state(plainHost).round_thread, subagentThread);
 	assert.equal(state(plainHost).t3, true);
+	// Live smoke 4: wf new prints the state it ends with, once: round_thread and t3 included.
+	const printed = plain.stdout.split(/\r?\n/).filter((l) => l.startsWith('{"'));
+	assert.equal(printed.length, 1, plain.stdout);
+	assert.deepEqual([JSON.parse(printed[0]).round_thread, JSON.parse(printed[0]).t3], [subagentThread, true]);
 	assert.ok(!plain.lines.some((l) => l.create), 'no worktree cut');
 	assert.equal(existsSync(join(clone, '.claude', 'worktrees')), false, 'no worktree cut');
 	// A checkout with uncommitted changes is work of its own (it may orchestrate rounds elsewhere): plain
@@ -496,7 +500,8 @@ try {
 	assert.notEqual(broken.status, 0, broken.out);
 	assert.match(broken.stderr, /incomplete at "drop database".*run wf reap fix\/x-1-adopt again/);
 	assert.ok(existsSync(join(fresh, '.wf/state.json')), 'the round record stays until every step is done');
-	const reaped = cli(fresh, ['reap', round], t3(fresh), { failStep: true });
+	// Live smoke 4: with no branch, wf reap inside an adopted round reaps that round.
+	const reaped = cli(fresh, ['reap'], t3(fresh), { failStep: true });
 	assert.equal(reaped.status, 0, reaped.out);
 	const plan = reaped.lines.find((l) => l.plan)?.plan as { checkout?: string; path: string; slug: string };
 	assert.equal(plan.checkout, 'keep', 'the machine is asked for a plan that keeps the checkout');

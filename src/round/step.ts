@@ -28,6 +28,7 @@ import { correctionGate, correctionStateSha, outstandingCorrections } from './co
 import { shouldStopRoundServers } from './round-servers.ts';
 import { stopWorktreeServers } from '../worktrees/serve.ts';
 import { someNames } from './records.ts';
+import { seams } from '../seams.ts';
 
 // #138: judge root proof files at both handoffs, while the capture's owner can still repair it.
 function proofHandoffGap(toplevel: string, state: State): string | null {
@@ -93,6 +94,17 @@ export function appendDecision(agreementText: string, text: string, date = new D
 }
 
 /** Transition the round under its gates; next may resume a cleared handoff without replacing its baseline. */
+/**
+ * Pure: why a command-line `wf step pr` is refused, said for where the round is (#275 live smoke 4): already
+ * at pr (nothing to do), the round's own T3 thread (its T2 is never its own step), or else the command that
+ * records T2's verdict.
+ */
+export function stepPrRefusal(o: { round: string; at: string | null; ownThread: boolean }): string {
+	if (o.at === 'pr') return `the round is already at step pr: \`wf review ${o.round} --done\` recorded T2's approval; run \`wf next\``;
+	if (o.ownThread) return `this thread runs the round, and step pr is T2's approval, which it never gives itself: it comes from \`wf review ${o.round} --done\` on the person's Inbox reply or a fresh T2 agent's verdict (\`wf next\` says which)`;
+	return `step pr is T2's approval: run \`wf review ${o.round} --done\`, which records the verdict and moves the round there`;
+}
+
 // `t2Approval`: the approval `wf review --done` recorded, which alone moves a round to step pr (#275 re-review 3, H1).
 export async function runStep(argv: string[], { quiet = false, buildReason, resumeAssessment, expectedCorrections, t2Approval }: { quiet?: boolean; buildReason?: State['build_reason']; resumeAssessment?: true; expectedCorrections?: string; t2Approval?: T2Approval } = {}) {
 	const flag = (name: string) => {
@@ -159,7 +171,7 @@ export async function runStep(argv: string[], { quiet = false, buildReason, resu
 			// Step pr is the T2 approval: only `wf review --done` records it, after its checks. A `wf step pr`
 			// from the command line skipped them (#275 re-review 3, H1: a T3 round whose approval --done refused
 			// moved itself to pr, and deliver published it).
-			if (step === 'pr' && !t2Approval) throw new StepGateError(`step pr is T2's approval: run \`wf review ${round} --done\`, which records the verdict and moves the round there`);
+			if (step === 'pr' && !t2Approval) throw new StepGateError(stepPrRefusal({ round, at: current.step ?? null, ownThread: Boolean(seams.subagentRound && current.round_thread && seams.subagentRound.thread === current.round_thread) }));
 			reasonlessBuild = step === 'build' && !buildReason && !outstandingCorrections(current).length;
 			const delivered = deliveredCommandGap(current, ['step', ...argv]);
 			if (delivered) throw new StepGateError(delivered);
@@ -199,7 +211,8 @@ export async function runStep(argv: string[], { quiet = false, buildReason, resu
 				: {};
 			return {
 				...baseline,
-				// The approval goes with step pr; any step back drops it, so an older approval never carries.
+				// The approval goes with step pr: a `wf step` back drops it; a correction keeps it, and deliver ties
+				// it to the content (agent-t2.ts t2RecordGap: REVIEW.md's approved content-sha).
 				t2_approval: step === 'pr' ? t2Approval : undefined,
 				build_reason: step === 'build' ? buildReason ?? (outstandingCorrections(current).length ? current.build_reason ?? null : null) : null,
 				wf_version: WF_STATE_VERSION,

@@ -65,7 +65,9 @@ export function sendInDoubt(q: Question): string | null {
 // `wf_version` is the runtime that wrote the state (2 = the smaller route, #110/#111). A state from
 // an older runtime is refused before mutation, never silently reinterpreted (finish-before-release).
 /** How `wf review --done` recorded the final T2 approval (State.t2_approval). */
-export type T2Approval = { by: 'inbox'; ref: string; content_sha: string | null } | { by: 'agent'; thread: string; content_sha: string | null } | { by: 'chat'; content_sha: string | null };
+// `review_sha`: the approved section of REVIEW.md as --done read it (agent-t2.ts approvalSectionSha); absent on
+// records from before it existed.
+export type T2Approval = ({ by: 'inbox'; ref: string } | { by: 'agent'; thread: string } | { by: 'chat' }) & { content_sha: string | null; review_sha?: string };
 
 export type State = {
 	wf_version?: number;
@@ -78,6 +80,9 @@ export type State = {
 	history?: { step: string; at: string }[];
 	id?: string;
 	ids?: string[];
+	/** The round has no tracker ticket, as `wf ticket none` said: no tracker note, nothing to post, whatever
+	 * its id or branch names (#275 follow-up: a round started with a wrong `--id`). */
+	ticketless?: true;
 	folder?: string;
 	made_by?: string;
 	// Who opened the worktree (seams.opener, at `wf new`), so a tool beside wf can show which agent it belongs to.
@@ -92,7 +97,7 @@ export type State = {
 	/** The threads that ran this round before `wf claim` gave it to another: none of them may approve its T2 (#275 re-review M2). */
 	former_round_threads?: string[];
 	/** The T3 threads, other than the one recorded as running the round, that ran its build commands (`wf brief
-	 * agree`, `wf brief build`, `wf step assess`): none of them may approve its T2 (#275 re-review 3, M1). */
+	 * agree`, `wf brief build`, a command-line `wf step` but classify): none of them may approve its T2 (#275 re-review 3, M1). */
 	builder_threads?: string[];
 	/** The final T2 approval as `wf review --done` recorded it, the only writer of step pr: by the person's Inbox
 	 * reply (`ref`, the review message), an agent (`thread`, as T3 confirmed it) or the person in the chat outside

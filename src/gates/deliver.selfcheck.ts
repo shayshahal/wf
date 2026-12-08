@@ -66,6 +66,9 @@ const visible = body.slice(0, body.indexOf('<details>'));
 const plainWalk = prBody({ ticket, agreement: agreement.replace('**T2 walk.**', 'T2 walk:'), commitLines, assessment, agreementPath: 'bug-reports/bjew-1/AGREEMENT.md' });
 check('the PR keeps a plain-label T2 walk just like the bold template', plainWalk.includes('## T2 walk\n\nopen: /login as shay'));
 
+// #275 follow-up: a lone CR is a line end in the PR body's sources, as in wf's other readers.
+const loneCr = (t: string) => t.replace(/\n/g, '\r');
+check('a lone-CR agreement and assessment read as LF', prBody({ ticket: loneCr(ticket), agreement: loneCr(agreement), commitLines, assessment: loneCr(assessment), agreementPath: 'bug-reports/bjew-1/AGREEMENT.md' }) === body);
 check('the PR title is the ticket’s own title', prTitle({ ticket, agreement, commitLines }) === 'BJEW-1 — the code never arrives');
 check('with no TICKET.md the title is the newest commit, never the oldest', prTitle({ ticket: '', agreement, commitLines }) === 'fix(auth): raise at the caller');
 check('the body leads with the round folder, then Intent and the agreed material', body.startsWith('Round folder: `bug-reports/bjew-1/`\n\n## Intent\n\n- Shay, 2026-01-01: "the code never arrives"\n\n## Agreement\n\n- auth.py:599 discards the send result\n\n- **Behavior.** capture the result and raise at the caller'));

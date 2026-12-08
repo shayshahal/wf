@@ -42,7 +42,7 @@ import { readState, resolveRoundBase, roundOf, toplevelOf, writeState, WF_STATE_
 import { runStep } from '../round/step.ts';
 import type { Gh, GhResult } from '../seams.ts';
 import type { State } from '../round/state.ts';
-import { t2RecordGap } from './agent-t2.ts';
+import { approvalEditedGap, t2RecordGap } from './agent-t2.ts';
 
 // GitHub refuses a PR body over 65,536 characters (JX-1221, 2026-10-08: PLAN.md 61,331 + VALIDATION.md
 // 6,260 + commits, "Body is too long" at `gh pr create`). The budget keeps a margin under it; .length
@@ -72,7 +72,7 @@ const t2WalkOf = (text: string): string => agreementT2WalkLines(text).find((line
 // The `## <name>` sections of a round file, by name. A section runs to the next `## ` or the end.
 function sectionsOf(text: string) {
 	const out: Record<string, string> = {};
-	for (const part of text.replace(/\r\n/g, '\n').split(/^## /m).slice(1)) {
+	for (const part of text.replace(/\r\n?/g, '\n').split(/^## /m).slice(1)) {
 		const nl = part.indexOf('\n');
 		out[part.slice(0, nl).trim()] = part.slice(nl + 1).trim();
 	}
@@ -259,7 +259,7 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 	// ASSESSMENT.md's own first lines, minus its `# <round> — final assessment` title: the `Verdict:`
 	// and `head:` the reviewer reads before anything else (prompts/assess.md.in).
 	const verdict = assessment
-		.replace(/\r\n/g, '\n')
+		.replace(/\r\n?/g, '\n')
 		.split(/^## /m)[0]
 		.split('\n')
 		.filter((l) => l.trim() && !l.startsWith('# '))
@@ -382,11 +382,12 @@ export function t2Gap(state: State | null, reviewText: string | null, current?: 
 	if (state?.step !== 'pr' || readVerdict(reviewText ?? '') !== 'approved') return 'T2 has not approved this round. deliver publishes the PR, so it comes after `wf review <branch> --done` with verdict: approved';
 	const boundScope = reviewScopeBinding(reviewText ?? '').scope;
 	if (boundScope) return `REVIEW.md's verdict is scoped ${boundScope} — only the final review (no scope) approves delivery; a checkpoint approval does not authorize publishing`;
-	const recorded = t2RecordGap(state, reviewText ?? '', { inT3Session: o.inT3Session ?? false });
-	if (recorded) return recorded;
 	// The binding is the same check `wf review --done` made; `current` absent is the pure verdict-only
 	// arm a caller not at the delivery boundary uses.
-	return current ? approvalContentGap(reviewText ?? '', current, state?.approval_carry) : null;
+	const content = current ? approvalContentGap(reviewText ?? '', current, state?.approval_carry) : null;
+	if (content) return content;
+	// Then the approval `wf review --done` recorded: REVIEW.md not edited since, and in a T3 round who approved.
+	return approvalEditedGap(state, reviewText ?? '') ?? t2RecordGap(state, reviewText ?? '', { inT3Session: o.inT3Session ?? false });
 }
 
 // Pure: whether a failed push was the project's pre-push hook refusing it (not the network or auth).
