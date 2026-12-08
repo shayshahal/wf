@@ -101,10 +101,20 @@ export function subagentT2AgentSteps(o: Parameters<SubagentRound['t2AgentSteps']
 	].join('\n');
 }
 
-/** Why `WF_NO_OPEN=1 wf review` (the final review) is refused in a T3 subagent. */
-export function subagentT2Refusal({ wf, branch, base, agentT2, own }: Parameters<SubagentRound['t2Refusal']>[0]): string {
-	if (!agentT2) return `T2 on ${base} is the person's: no project rule lets an agent record it (agentT2Bases). If you are an agent asked to do this T2, stop and say so. The round sends T2 to the person with \`${wf} review ${branch}\`, without WF_NO_OPEN.`;
-	return own ? `this thread runs the round, so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or send T2 to the person with \`${wf} review ${branch}\`, without WF_NO_OPEN.` : '';
+/** Why `WF_NO_OPEN=1 wf review` is refused in a T3 subagent (review.ts; #275 review 4 and 5, re-review L1 and M2). */
+export function subagentT2Refusal({ wf, branch, base, agentT2, why }: Parameters<SubagentRound['t2Refusal']>[0]): string {
+	const person = `send it to the person with \`${wf} review ${branch}${why === 'checkpoint' ? ' --checkpoint' : ''}\`, without WF_NO_OPEN`;
+	switch (why) {
+		case 'checkpoint': return `a checkpoint review is the person's, and in a T3 subagent only their Inbox reply is recorded: ${person}.`;
+		case 'person-base': return `T2 on ${base} is the person's: no project rule lets an agent record it (agentT2Bases). If you are an agent asked to do this T2, stop and say so. The round should ${person}.`;
+		case 'no-round-thread': return `this round records no thread that runs it, so wf cannot tell a T2 agent from the round itself and an agent may not do its T2. If you are an agent asked to do this T2, stop and say so. The round should claim itself with \`${wf} claim\` in its own session, or ${person}.`;
+		case 'own': return `this thread runs or ran the round, so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or ${person}.`;
+	}
+}
+
+/** The line for a round that records no thread that runs it (next.ts subagentRoundLines; #275 re-review M2). */
+export function subagentUnclaimed({ wf }: Parameters<SubagentRound['unclaimed']>[0]): string {
+	return `round in a T3 subagent: this round records no thread that runs it, so it runs as before: the parent starts its assessor, and its T2 is the person's. If your parent started you to run or resume this round, run \`${wf} claim\`, then \`${wf} next\`: the claimed thread runs the round to its open PR itself. An assessor or T2 agent ignores this.`;
 }
 
 /** The pieces a T3 subagent gets; null outside a delegated T3 thread (the caller checks the credentials). */
@@ -117,5 +127,6 @@ export function t3SubagentRound(env: NodeJS.ProcessEnv): SubagentRound | null {
 		assessHandoff: subagentAssessHandoff,
 		t2AgentSteps: (o) => subagentT2AgentSteps({ ...o, thread }),
 		t2Refusal: subagentT2Refusal,
+		unclaimed: subagentUnclaimed,
 	};
 }

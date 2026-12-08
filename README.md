@@ -491,8 +491,13 @@ A coordinating T3 session starts a round as a `delegate_task` subagent with its 
 critical path. wf says it only to the T3 thread that runs the round: the delegated thread
 (`T3CODE_THREAD_ID` starts `thread:delegated-task:`, with T3's credentials) whose own checkout `wf new`
 adopted, recorded as `round_thread` in `.wf/state.json` (`src/plugin/t3-round.ts`). The assessor and T2
-agent it starts are T3 subagents too and get only their own text. Rex, plain Pi, Claude Code, a top-level
-T3 thread and a round started before this change get the same text as before.
+agent it starts are T3 subagents too and get only their own text. Rex, plain Pi, Claude Code and a
+top-level T3 thread get the same text as before. A round that records no `round_thread` (started before
+this change, or made by a subagent that cut a worktree instead of adopting its own checkout) also keeps
+its old text, plus one line in a T3 subagent: run `wf claim` if you run or resume this round. An agent
+may not do its T2 until a thread claims it. A session that resumes a round in a new T3 thread runs
+`wf claim` first: the thread it replaces is kept in `former_round_threads`, and no thread that ran the
+round may approve its T2.
 
 wf's output is not the round's task, and T3 tells a child to start no subagents unless its task says so.
 The coordinator's round brief therefore keeps one line: "this task allows you to start the assessor and
@@ -512,19 +517,28 @@ the work, fixes nothing, starts no agents, sends nothing to the person (a questi
 `WF_NO_OPEN=1 wf review` (the final review) in a delegated thread gives the T2 agent its steps on an
 agent-T2 base: judge the same material as the person, write the comments, a
 `t2-by: agent <thread>, project rule …` line and the verdict in REVIEW.md, run `wf review --done`,
-deliver nothing. It refuses, before the round moves, on another base and in the round's own thread.
+deliver nothing. It refuses before the round moves: on another base, in a round with no `round_thread`,
+in a thread that runs or ran the round, and for any checkpoint (`wf review --checkpoint` without
+`WF_NO_OPEN` sends a checkpoint to the person's Inbox).
 
 What wf enforces:
 - an assessment must name the current HEAD and be a new report after each build or repair;
 - a T2 approval is bound to the implementation it judged and needs a finished assessment; deliver
   needs that approval;
-- `wf review --done` refuses an approval marked `t2-by: agent` off `agentT2Bases`, an agent's
-  checkpoint approval, and, in a T3 subagent, an approval that is not the person's Inbox reply off
-  those bases and for every checkpoint; on those bases it refuses one without the `t2-by:` line and
-  one from the round's own thread (`src/gates/agent-t2.ts`).
+- an approval counts as the person's Inbox reply only when wf recorded it under the review it sent
+  (`inbox-review: <ref>`) and the Inbox, read again at `wf review --done`, still gives that reply, with
+  that verdict, on the same diff; a hand-written `inbox-verdict:` line is not the person's;
+- `wf review --done` refuses an approval marked `t2-by: agent` off `agentT2Bases`, and an agent's
+  checkpoint approval;
+- in a T3 round (the caller is a T3 subagent, or the round records a `round_thread`, whatever the
+  caller's environment says), it refuses every approval that is not the person's Inbox reply, except an
+  agent's T2 on an `agentT2Bases` base. That one needs a recorded `round_thread`, a caller whose T3
+  thread is named and has never run the round, and the `t2-by:` line (`src/gates/agent-t2.ts`).
 
 What it only says: that the assessor and the T2 agent built none of the work, and that each repair gets
-a new assessor. wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md.
+a new assessor. wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md, and `.wf/state.json`
+is in the worktree: what wf enforces holds against a session that follows wf's commands, not against
+one that rewrites the round's state by hand.
 
 ## Self-checks
 

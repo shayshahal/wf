@@ -41,7 +41,7 @@ export const wantsHelp = (argv: string[]) => argv[0] === 'help' || argv.some((a)
 async function usage() {
 	const { commands } = await import('./project.ts');
 	const own = Object.keys({ ...commands, ...seams.commands });
-	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
+	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|claim|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
 }
 
 export async function run(argv: string[], pieces: Partial<Seams> = {}) {
@@ -156,6 +156,9 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	} else if (cmd === 'reap') {
 		const { runReap } = await import('./worktrees/reap.ts');
 		await runReap(rest);
+	} else if (cmd === 'claim') {
+		const { runClaim } = await import('./round/claim.ts');
+		runClaim(rest);
 	} else if (cmd === 'records') {
 		const { runRecords } = await import('./round/records-command.ts');
 		await runRecords(rest);

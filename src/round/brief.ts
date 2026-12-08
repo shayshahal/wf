@@ -90,7 +90,10 @@ ${action}
 	// In a host's subagent that is not the round's own thread (state.round_thread), the assessment brief's
 	// reader is the assessor the round started: it ends its turn with its verdict, and the round acts on it
 	// (plugin/t3-round.ts, 2026-12-08). The round's own thread gets the kit's text, which says to hand it on.
-	const assessor = phase === 'assess' && seams.subagentRound && seams.subagentRound.thread !== readState(toplevel)?.round_thread;
+	// Only where a round thread is recorded and the caller is not it: a round with none (older, or resumed
+	// in a new thread before `wf claim`) cannot tell its assessor from itself (#275 re-review M2).
+	const roundThread = readState(toplevel)?.round_thread;
+	const assessor = phase === 'assess' && seams.subagentRound && Boolean(roundThread) && seams.subagentRound.thread !== roundThread;
 	const handoff = (assessor && seams.subagentRound
 		? seams.subagentRound.assessHandoff({ folder, assessmentFile: composed.assessmentFile })
 		: handoffText(phase, folder, readState(toplevel)?.class ?? state?.class ?? null, composed.assessmentFile))

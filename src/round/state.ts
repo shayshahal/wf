@@ -83,6 +83,8 @@ export type State = {
 	// adopts that thread's own checkout. Only this thread is told to run the round itself; the assessor and T2
 	// agent it starts are subagents too, and get only their own text (plugin/t3-round.ts, #275 review 5).
 	round_thread?: string;
+	/** The threads that ran this round before `wf claim` gave it to another: none of them may approve its T2 (#275 re-review M2). */
+	former_round_threads?: string[];
 	// The phase worker's harness session, as a reference (round/session.ts): recorded when its brief
 	// runs (pi's PI_SESSION_ID/PI_SESSION_FILE) or its own Claude hook fires (the subagent's agent_id /
 	// agent_transcript_path, never the main session's fields), so the round names the worker rather than

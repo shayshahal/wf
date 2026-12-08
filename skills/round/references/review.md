@@ -164,13 +164,18 @@ The T2 agent:
   `REVIEW.md`, then runs `wf review <branch> --done`
 - does not deliver, post or merge
 
+An approval is the person's Inbox reply only when wf recorded it under the review it sent
+(`inbox-review:`) and the Inbox still gives that reply at `wf review --done`. Never write an
+`inbox-verdict:` line yourself.
+
 `wf review --done` refuses these approvals:
 - an approval with a `t2-by: agent` line on a base that the project does not name
 - an agent's approval of a checkpoint
-- in a host's subagent, an approval that is not the person's Inbox reply, on a base that the project
-  does not name, and for every checkpoint
-- in a host's subagent, on a named base, an approval without the `t2-by:` line, or one from the
-  session that runs the round
+- in a T3 round (a host's subagent, or a round that records its thread), an approval that is not the
+  person's Inbox reply, on a base that the project does not name, and for every checkpoint
+- in a T3 round, on a named base: an approval without the `t2-by:` line, one in a round that records
+  no thread (`wf claim` records one), one with no T3 thread in the environment, and one from a
+  session that runs or ran the round
 
 wf cannot tell which context wrote a verdict. That the T2 agent built none of the round is the
 responsibility of the session that starts it.

@@ -115,6 +115,8 @@ export type RoundWait =
  * the round's (state.round_thread) when it adopts the host's checkout, and only that thread gets the round's
  * lines; an assessor or T2 agent the round started gets its own (#275 review, 5).
  */
+/** Why a review in the chat is refused in a host's subagent (review.ts; #275 re-review L1, M2). */
+export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'own';
 export type SubagentRound = {
 	thread: string;
 	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
@@ -125,9 +127,13 @@ export type SubagentRound = {
 	assessHandoff: (o: { folder: string | null; assessmentFile: string }) => string;
 	/** The T2 agent's steps that `WF_NO_OPEN=1 wf review` prints for a final review on an agentT2Bases base. */
 	t2AgentSteps: (o: { wf: string; branch: string; base: string; file: string; agentT2: string }) => string;
-	/** Why `WF_NO_OPEN=1 wf review` (the final review) is refused here: the base keeps the person's T2
-	 * (`agentT2` null), or the caller runs the round itself (`own`). */
-	t2Refusal: (o: { wf: string; branch: string; base: string; agentT2: string | null; own: boolean }) => string;
+	/** Why `WF_NO_OPEN=1 wf review` is refused here: a checkpoint (the person's), a base that keeps the
+	 * person's T2 (`agentT2` null), a round that records no thread of its own, or a caller that runs or ran
+	 * the round (`own`). */
+	t2Refusal: (o: { wf: string; branch: string; base: string; agentT2: string | null; why: T2RefusalWhy }) => string;
+	/** The line under a `wf next` instruction in a round that records no thread that runs it: how the
+	 * session that runs it claims it (`wf claim`). */
+	unclaimed: (o: { wf: string }) => string;
 };
 export type Command = (argv: string[]) => unknown;
 // One `gh` call for the remote wf delivers to: argv, the folder to run it in, and what it printed.

@@ -467,7 +467,13 @@ export function roundWait(say: string, o: { questions: Question[]; t1Sha: string
  * host's reviewer line: a round that starts its own assessor needs no other host's route to one.
  */
 export function subagentRoundLines(say: string, o: { worktree: string; branch: string; head: string | null; entry: string; base: string | null | undefined; roundThread: string | null | undefined; wait: RoundWait | null; reviewInbox: () => boolean }, round: Seams['subagentRound']): string | null {
-	if (!round || !o.roundThread || round.thread !== o.roundThread) return null;
+	if (!round) return null;
+	// A round that records no thread (made before wf recorded one, or adopted by no subagent) tells a
+	// subagent how to claim it (#275 re-review M2). Another thread than the recorded one is the round's
+	// assessor or T2 agent, which gets only its own text (review 5); a session that resumes the round in a
+	// new thread claims it as the round skill says.
+	if (!o.roundThread) return round.unclaimed({ wf: wfEntryCommand(o.entry) });
+	if (round.thread !== o.roundThread) return null;
 	const agentT2 = agentT2Rule(o.base);
 	// The Inbox is asked only where its answer is used: the person's T2.
 	return round.next({ say, worktree: o.worktree.replace(/\\/g, '/'), branch: o.branch, head: o.head, wf: wfEntryCommand(o.entry), base: prBaseOf(o.base), agentT2, reviewInbox: /^review: T2/.test(say) && !agentT2 && o.reviewInbox(), wait: o.wait });
@@ -551,7 +557,9 @@ export async function runNext() {
 	const reviewInbox = () => Boolean(seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && seams.reviewInbox.available());
 	const wait = seams.subagentRound ? roundWait(say, { questions: current?.questions ?? [], t1Sha: snapshot.t1.sha, inbox: Boolean(seams.inbox) && process.env.WF_NO_OPEN !== '1', wf: wfEntryCommand(snapshot.entry), branch: snapshot.branch }) : null;
 	const subagent = subagentRoundLines(say, { worktree: toplevel, branch: snapshot.branch, head: snapshot.head, entry: snapshot.entry, base: current?.base, roundThread: current?.round_thread, wait, reviewInbox }, seams.subagentRound);
-	const reviewer = subagent ? null : reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
+	// The claimed round thread starts its own assessor; any other thread keeps the host's reviewer line.
+	const claimed = Boolean(seams.subagentRound && current?.round_thread && seams.subagentRound.thread === current.round_thread);
+	const reviewer = claimed ? null : reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
 	if (reviewer) console.log(reviewer);
 	// The wait line is what the person owes, told verbatim; how to reach them goes on its own line.
 	const inbox = /^wait /.test(say) ? inboxNextLine(current, Boolean(seams.inbox)) : null;

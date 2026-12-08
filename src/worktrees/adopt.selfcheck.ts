@@ -207,19 +207,21 @@ const hostCheckout = (name: string, branch: string, from = 'dev') => {
 	return path;
 };
 // `thread`: the session is a T3 subagent with this thread id (its round's lines key on it, #275 review 5).
-type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean; thread?: string };
+// `cut`: the fixture's createWorktree cuts a real worktree (git worktree add) instead of stopping there.
+type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean; thread?: string; cut?: boolean };
 // T3 credentials are stripped: the binding is the fixture's, never this session's real one.
 const hermetic = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('T3_')));
-function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false, thread }: Options = {}) {
+function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false, thread, cut = false }: Options = {}) {
 	rmSync(record, { force: true });
 	const source = `import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { run } from ${url('src/run.ts')};
 import { t3SubagentRound } from ${url('src/plugin/t3-round.ts')};
 const record = (line) => appendFileSync(${JSON.stringify(record)}, JSON.stringify(line) + '\\n');
 await run(${JSON.stringify(argv)}, {
  sessionWorkspace: () => Promise.resolve(${JSON.stringify(binding)}),
  setupCheckout: ({ path, branch, port }) => { record({ setup: { path, branch, port } }); if (${setupFails}) throw new Error('fixture: setup failed'); },
- createWorktree: ({ branch }) => { record({ create: branch }); throw new Error('fixture: no worktree is cut here'); },
+ createWorktree: ({ branch, base, path }) => { record({ create: branch }); if (!${cut}) throw new Error('fixture: no worktree is cut here'); execFileSync('git', ['worktree', 'add', '-q', '-b', branch, path, base], { stdio: 'pipe' }); return { path, branch }; },
  removalPlan: (o) => [
   { label: 'stop owned servers', removes: [], run: () => record({ plan: o }) },
   { label: 'drop database', removes: [], run: () => { if (${failStep} && !existsSync(${JSON.stringify(join(root, 'failed-once'))})) { writeFileSync(${JSON.stringify(join(root, 'failed-once'))}, ''); throw new Error('fixture: database busy'); } record({ dropped: o.slug }); } },
@@ -312,6 +314,18 @@ try {
 	// wf new cuts a worktree as before, and leaves it alone.
 	writeFileSync(join(fresh, 'scratch.txt'), 'x');
 	reachedCreation(cli(fresh, ['new', 'fix/x-2-dirty', '--class', 'A'], t3(fresh)), 'fix/x-2-dirty');
+	// #275 re-review L2: a subagent's wf new that cuts a worktree instead of adopting its own checkout does
+	// not run the round from that thread, so it records no round thread there.
+	const cutBy = cli(fresh, ['new', 'fix/x-2-subcut', '--class', 'A'], t3(fresh), { thread: 'thread:delegated-task:command%3Amcp%3Afixture%3Adelegate-task%3Acoordinator', cut: true });
+	assert.equal(cutBy.status, 0, cutBy.out);
+	assert.doesNotMatch(cutBy.stdout, /adopting this checkout/, cutBy.out);
+	const cutPath = git(fresh, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((p) => existsSync(join(p, '.wf/state.json')) && JSON.parse(readFileSync(join(p, '.wf/state.json'), 'utf8')).round === 'fix/x-2-subcut');
+	assert.ok(cutPath, cutBy.out);
+	assert.equal(state(cutPath).round_thread, undefined, 'no round thread for a worktree the subagent cut');
+	assert.equal(existsSync(join(fresh, '.wf/state.json')), false, 'nor in the subagent\'s own checkout');
+	git(fresh, 'worktree', 'remove', '--force', cutPath);
+	git(fresh, 'branch', '-D', 'fix/x-2-subcut');
+	rmSync(join(clone, '.claude', 'worktrees'), { recursive: true, force: true });
 	rmSync(join(fresh, 'scratch.txt'));
 	// The override cuts one on purpose (#261), and cannot be combined with --here.
 	reachedCreation(cli(fresh, ['new', 'fix/x-2-cut', '--class', 'A', '--new-worktree'], t3(fresh)), 'fix/x-2-cut');

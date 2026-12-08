@@ -80,6 +80,9 @@ It does not start an agent. After each action, run it again.
 **A round in a subagent.** A host can run a round as a subagent of another session, the parent.
 Then `wf next` prints extra lines for this host under its instruction, in the session that runs the
 round only. When it does, run the round to its open PR yourself. The parent is not in the loop.
+- `wf new` records the session whose own checkout it adopts as the one that runs the round. If the
+  parent started you to resume a round in a new thread, or `wf next` says the round records no thread,
+  run `wf claim` first. An assessor or T2 agent never claims the round.
 - At `work assess:`, start a fresh assessor yourself, as the lines say. Each assessment gets a new
   assessor, also after a repair. Never assess in this session. Never reuse an assessor that already
   reported.
