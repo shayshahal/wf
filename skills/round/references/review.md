@@ -13,6 +13,8 @@ from the wf root for the visual presentation (show, don't narrate; ASD-STE100).
 The builder can agree and implement in the current context. The assessment needs a fresh reviewer
 context that did not build the implementation.
 - Use an available subagent, another session or another harness.
+- A round that runs as a subagent starts its own assessor, as the host lines of `wf next` say. Each
+  assessment gets a new assessor, also after a repair.
 - These do not establish independence: an agent name, a different model, a rewritten report.
 - If no independent context is available, save this handoff. Report that blocker.
 
@@ -146,3 +148,21 @@ Done when the verdict is recorded on the actual material that you showed, and th
 - The final T2 approves the delivery through `wf deliver`. That command rechecks freshness and
   reconciles the remote effects. It rebases onto a moved base. Only an identical patch keeps the
   approval.
+
+### Agent T2
+
+The person does T2. The project can name round bases where an independent agent can do the final
+T2 instead (`agentT2Bases` in the project's `index.ts`). On every other base, T2 stays with the
+person. A checkpoint review always stays with the person.
+
+The T2 agent:
+- did not build the round and did not write its assessments
+- runs `WF_NO_OPEN=1 wf review <branch>` in the worktree of the round, and does what it prints
+- judges the same material as the person: the diff, the agreement, the assessment, the evidence and
+  what is not measured
+- writes its comments, a `t2-by:` line that names itself and the project rule, and its verdict in
+  `REVIEW.md`, then runs `wf review <branch> --done`
+- does not deliver, post or merge
+
+wf cannot tell who wrote a verdict. The independence of the T2 agent is the responsibility of the
+session that starts it.

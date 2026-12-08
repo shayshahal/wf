@@ -8,7 +8,9 @@ import { basename, dirname, join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
-import { baseBranch, ticketChanges } from '../project.ts';
+import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
+import { agentT2Rule } from './agent-t2.ts';
+import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
 import { roundWorkspaceGap } from '../worktrees/session-workspace.ts';
@@ -249,6 +251,13 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
     appendDatedSection(file, renderSkeleton({ round, klass, base, contentSha, headSha, scope: target.scope, urls: devUrlsFor(worktree), files, beforeAfter, assessment, manual }));
   }
   console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)`);
+  // A subagent round's final review in the chat: an agent's T2 where the project allows one (its steps take
+  // the place of the person's presentation), else the line that T2 here is the person's (plugin/t3-round.ts).
+  if (!checkpoint && process.env.WF_NO_OPEN === '1' && seams.subagentRound) {
+    const agentT2 = agentT2Rule(state.base);
+    console.log(seams.subagentRound.review({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), file, agentT2 }));
+    if (agentT2) return;
+  }
   if (inbox) {
     const rerun = `wf review ${round}${checkpoint ? ` --checkpoint${bi !== -1 ? ` --base ${base}` : ''}` : ''}`;
     const urls = devUrlsFor(worktree);

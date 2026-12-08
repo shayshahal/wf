@@ -24,7 +24,8 @@ import { addQuestion, blockedQuestion, openRevisions, recoverProjections } from 
 import { inboxNextLine, refreshT1 } from './inbox.ts';
 import { isT1, t1WaitLine } from '../gates/agree-inbox.ts';
 import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, AGREEMENT_FILE, AGREEMENT_REVIEW_FILE, ASSESSMENT_FILE, assessmentGap, assessmentHead, assessmentVerdict, caseFiles, consequential, hasT2Walk, notAskedForGap, REVIEW_FILE, t2WalkRecipeGap, verificationCases } from './agreement.ts';
-import { contractPaths as contractPathsFile, trackerCompletionGap } from '../project.ts';
+import { contractPaths as contractPathsFile, prBaseOf, trackerCompletionGap } from '../project.ts';
+import { agentT2Rule } from '../gates/agent-t2.ts';
 import { classFromFiles } from '../gates/classify.ts';
 import { anticipatedPaths, TICKET_FILE } from './agreement.ts';
 import { changedFiles } from '../gates/check.ts';
@@ -427,6 +428,17 @@ export function snapshotOf(toplevel: string): Snapshot {
 // A private expected abort inside writeState: no stale side-effect reaches persisted authority.
 class NextCorrectionRace extends Error {}
 
+/**
+ * A subagent round's lines under any instruction (seams.subagentRound), or null. They take the place of
+ * the host's reviewer line: a round that starts its own assessor needs no other host's route to one.
+ */
+export function subagentRoundLines(say: string, o: { worktree: string; branch: string; head: string | null; entry: string; base: string | null | undefined; reviewInbox: () => boolean }, round: Seams['subagentRound']): string | null {
+	if (!round) return null;
+	const agentT2 = agentT2Rule(o.base);
+	// The Inbox is asked only where its answer is used: the person's T2.
+	return round.next({ say, worktree: o.worktree.replace(/\\/g, '/'), branch: o.branch, head: o.head, wf: wfEntryCommand(o.entry), base: prBaseOf(o.base), agentT2, reviewInbox: /^review: T2/.test(say) && !agentT2 && o.reviewInbox() });
+}
+
 /** Pure: the host's reviewer line under a `work assess` instruction, or null for any other instruction. */
 export function reviewerHandoffLine(say: string, o: { worktree: string; branch: string; entry: string }, handoff: Seams['reviewerHandoff']): string | null {
 	if (!handoff || !/^work assess:/.test(say)) return null;
@@ -502,9 +514,13 @@ export async function runNext() {
 		else if (stopped.kind === 'stopped') console.error(`wf serve: released idle server tree ${stopped.pid}`);
 	}
 	console.log(say);
-	const reviewer = reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
+	const reviewInbox = () => Boolean(seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && seams.reviewInbox.available());
+	const subagent = subagentRoundLines(say, { worktree: toplevel, branch: snapshot.branch, head: snapshot.head, entry: snapshot.entry, base: current?.base, reviewInbox }, seams.subagentRound);
+	const reviewer = subagent ? null : reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
 	if (reviewer) console.log(reviewer);
 	// The wait line is what the person owes, told verbatim; how to reach them goes on its own line.
 	const inbox = /^wait /.test(say) ? inboxNextLine(current, Boolean(seams.inbox)) : null;
 	if (inbox) console.log(inbox);
+	// Last: what a subagent round does with the instruction and the lines above it.
+	if (subagent) console.log(subagent);
 }

@@ -87,7 +87,11 @@ ${action}
 		process.exitCode = 2;
 		return;
 	}
-	const handoff = handoffText(phase, folder, readState(toplevel)?.class ?? state?.class ?? null, composed.assessmentFile)
+	// In a subagent round the assessment brief's reader is the assessor the round started: it ends its turn
+	// with its verdict, and the round acts on it (plugin/t3-round.ts, 2026-12-08).
+	const handoff = (phase === 'assess' && seams.subagentRound
+		? seams.subagentRound.assessHandoff({ folder, assessmentFile: composed.assessmentFile })
+		: handoffText(phase, folder, readState(toplevel)?.class ?? state?.class ?? null, composed.assessmentFile))
 		.replace(/`wf /g, `\`${wfEntryCommand(seams.entry, { cwd: toplevel })} `);
 	process.stdout.write(`${composed.text.trimEnd()}\n${workReason}${blockedAnswer}${handoff}`);
 }

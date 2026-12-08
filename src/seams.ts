@@ -97,6 +97,20 @@ export type NativePresentation = {
  * `branch` is the host's metadata, not proof of Git's current branch.
  */
 export type SessionWorkspace = { kind: 'bound'; path: string; branch: string | null; attached?: boolean } | { kind: 'unavailable'; why: string };
+/**
+ * What a round that runs as a host's subagent is told, so it runs itself to its open PR: it starts its own
+ * fresh assessor and T2 agent and answers its parent only when the PR is open, when it is stuck, and after
+ * the merge (T3: plugin/t3-round.ts). Text only: it starts nothing and records nothing.
+ */
+export type SubagentRound = {
+	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
+	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). */
+	next: (o: { say: string; worktree: string; branch: string; head: string | null; wf: string; base: string; agentT2: string | null; reviewInbox: boolean }) => string | null;
+	/** The handoff that ends `wf brief assess`, whose reader is the assessor the round started. */
+	assessHandoff: (o: { folder: string | null; assessmentFile: string }) => string;
+	/** What `WF_NO_OPEN=1 wf review` says for the final review: the T2 agent's steps, or that T2 is the person's. */
+	review: (o: { wf: string; branch: string; base: string; file: string; agentT2: string | null }) => string;
+};
 export type Command = (argv: string[]) => unknown;
 // One `gh` call for the remote wf delivers to: argv, the folder to run it in, and what it printed.
 // The kit's default shells out to gh; a delivery test plugs a faithful fake so a retry can be proven
@@ -129,6 +143,8 @@ export type Seams = {
 	/** How this host starts the fresh reviewer `work assess` asks for, printed under that line; null when the
 	 * host has nothing beyond the kit's "another session, harness or subagent". Never runs the reviewer. */
 	reviewerHandoff: ((o: { worktree: string; branch: string; brief: string }) => string | null) | null;
+	/** The round runs as a host's subagent and runs itself to its PR; null: it does not (the kit's text). */
+	subagentRound: SubagentRound | null;
 	inbox: QuestionInbox | null;
 	commands: Record<string, Command>;
 	models: Models;
@@ -186,6 +202,8 @@ export const seams: Seams = {
 	workspaceHandoff: null,
 	// The kit names no reviewer host; an env that has one (a tool that starts an agent) prints it.
 	reviewerHandoff: null,
+	// A host that runs a round as its subagent (T3: plugin/t3-round.ts) says how it runs itself to its PR.
+	subagentRound: null,
 	// Optional async question transport. Replies are saved by `wf inbox`, ruled on by `wf decide`.
 	inbox: null,
 	// wf subcommands the env adds: name → (argv) => void.
