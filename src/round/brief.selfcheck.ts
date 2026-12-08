@@ -32,6 +32,7 @@ check('a build handoff retains the correction-only next action and points unreso
 check('an assess brief ends by naming ASSESSMENT.md', handoffText('assess', 'bug-reports/r', 'A').includes('ASSESSMENT.md'));
 check('a class A agree brief names TICKET.md', handoffText('agree', 'bug-reports/r', 'A').includes('TICKET.md'));
 check('a class B agree brief names AGREEMENT.md', handoffText('agree', 'bug-reports/r', 'B').includes('AGREEMENT.md'));
+check('#275 live smoke 2: a class A agree and build handoff ask for the T2 walk, before the assessment would', ['agree', 'build'].every((p) => handoffText(p, 'bug-reports/r', 'A').includes('`bug-reports/r/TICKET.md` needs a `- **T2 walk.**` bullet')) && !handoffText('assess', 'bug-reports/r', 'A').includes('T2 walk') && !handoffText('build', 'bug-reports/r', 'B').includes('T2 walk'));
 check('a brief wf next is not working is refused with the line', (briefGap(['build'], 'wait user: blocked') ?? '').includes('not working'));
 check('a brief for a phase wf next is not working is refused out of turn', (briefGap(['build'], 'work assess: run `wf brief assess`') ?? '').includes('not working'));
 check('the current work packet is accepted', briefGap(['build'], 'work build: run `wf brief build`') === null && briefGap(['assess'], 'work assess: run `wf brief assess`') === null);

@@ -41,8 +41,14 @@ export type ReviewUI = {
 	/** Open the committed merge-base diff; unbound UI decisions remain feedback, not gate approval. */
 	reviewDiff?: (o: { worktree: string; base: string }) => DiffReviewResult;
 };
-/** The person's verdict on an inbox review, read from their reply that names the sent review message. */
-export type InboxReviewVerdict = { readonly reply: string; readonly verdict: 'approved' | 'changes-requested'; readonly text: string };
+/**
+ * The person's verdict on an inbox review, read from their reply that names the sent review message.
+ * `reviewed`: what the Inbox stores with the review message itself, so wf can bind the verdict to this
+ * round and this diff without trusting REVIEW.md (#275 re-review 2, H1): the Inbox thread's name, and the
+ * hash of what was sent (Plannotator: guide.input_sha256 = sha256 of "guide", the guide's JSON and the
+ * patch, joined by NUL; measured 2026-12-08). null where the Inbox gave none.
+ */
+export type InboxReviewVerdict = { readonly reply: string; readonly verdict: 'approved' | 'changes-requested'; readonly text: string; readonly reviewed: { readonly threadName: string | null; readonly inputSha256: string | null } };
 /**
  * T2 and checkpoint reviews in the person's inbox. wf sends the diff it computed itself, with a guide
  * the agent wrote, and reads the verdict back only from the person's reply to that exact message: the
@@ -97,6 +103,50 @@ export type NativePresentation = {
  * `branch` is the host's metadata, not proof of Git's current branch.
  */
 export type SessionWorkspace = { kind: 'bound'; path: string; branch: string | null; attached?: boolean } | { kind: 'unavailable'; why: string };
+/**
+ * What a wait asks of a round that runs itself (next.ts roundWait), from its state, not its wording:
+ * `inbox`: every question is in the person's Inbox (`questions`: q3, q4), so the round ends its turn;
+ * `send`: wf can send it, with `commands`, before the round ends its turn; `act`: the line asks the round
+ * to read a reply and record it first; `stuck`: wf has no route to the person for it (#275 review, 2),
+ * `needsInbox` when the person's Inbox would be the route and is not reachable here (re-review 2, M1).
+ */
+export type RoundWait =
+	| { kind: 'inbox'; questions: string }
+	| { kind: 'send'; commands: string[] }
+	| { kind: 'act' }
+	| { kind: 'stuck'; needsInbox?: true };
+/**
+ * What a round that runs as a host's subagent is told, so it runs itself to its open PR: it starts its own
+ * fresh assessor and T2 agent and answers its parent only when the PR is open, when it is stuck, and after
+ * the merge (T3: plugin/t3-round.ts). `thread` is the calling session's host thread: `wf new` records it as
+ * the round's (state.round_thread) when it adopts the host's checkout, and only that thread gets the round's
+ * lines; an assessor or T2 agent the round started gets its own (#275 review, 5).
+ */
+/** Why a review in the chat is refused in a host's subagent (review.ts; #275 re-review L1, M2). */
+export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'unconfirmed' | 'own';
+export type SubagentRound = {
+	/** The thread the environment names (T3CODE_THREAD_ID): which lines to print. */
+	thread: string;
+	/** The thread the host says this session's credentials belong to, or null when it cannot say: who
+	 * approves a T2 and who claims a round (T3: plugin/t3-workspace.ts readT3CallerThread; #275 re-review 2, M2). */
+	confirmedThread: () => Promise<string | null>;
+	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
+	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). `wait`:
+	 * what a `wait` line asks of the round, null for any other instruction. */
+	next: (o: { say: string; worktree: string; branch: string; head: string | null; wf: string; base: string; agentT2: string | null; reviewInbox: boolean; wait: RoundWait | null }) => string | null;
+	/** The handoff that ends `wf brief assess` for a reader that is not the round: the assessor it started. */
+	assessHandoff: (o: { folder: string | null; assessmentFile: string }) => string;
+	/** The T2 agent's steps that `WF_NO_OPEN=1 wf review` prints for a final review on an agentT2Bases base. */
+	t2AgentSteps: (o: { wf: string; branch: string; base: string; file: string; agentT2: string }) => string;
+	/** Why `WF_NO_OPEN=1 wf review` is refused here: a checkpoint (the person's), a base that keeps the
+	 * person's T2 (`agentT2` null), a round that records no thread of its own, or a caller that runs or ran
+	 * the round (`own`). */
+	t2Refusal: (o: { wf: string; branch: string; base: string; agentT2: string | null; why: T2RefusalWhy }) => string;
+	/** How the session that runs the round claims it (`wf claim`): under a `wf next` instruction in a round
+	 * that records no thread, and (`building`) to a thread that is not the recorded one but runs the round's
+	 * build commands, which then may not approve its T2 (`roundThread`: the recorded one, or null). */
+	unclaimed: (o: { wf: string; roundThread?: string | null; building?: boolean }) => string;
+};
 export type Command = (argv: string[]) => unknown;
 // One `gh` call for the remote wf delivers to: argv, the folder to run it in, and what it printed.
 // The kit's default shells out to gh; a delivery test plugs a faithful fake so a retry can be proven
@@ -129,6 +179,8 @@ export type Seams = {
 	/** How this host starts the fresh reviewer `work assess` asks for, printed under that line; null when the
 	 * host has nothing beyond the kit's "another session, harness or subagent". Never runs the reviewer. */
 	reviewerHandoff: ((o: { worktree: string; branch: string; brief: string }) => string | null) | null;
+	/** The round runs as a host's subagent and runs itself to its PR; null: it does not (the kit's text). */
+	subagentRound: SubagentRound | null;
 	inbox: QuestionInbox | null;
 	commands: Record<string, Command>;
 	models: Models;
@@ -186,6 +238,8 @@ export const seams: Seams = {
 	workspaceHandoff: null,
 	// The kit names no reviewer host; an env that has one (a tool that starts an agent) prints it.
 	reviewerHandoff: null,
+	// A host that runs a round as its subagent (T3: plugin/t3-round.ts) says how it runs itself to its PR.
+	subagentRound: null,
 	// Optional async question transport. Replies are saved by `wf inbox`, ruled on by `wf decide`.
 	inbox: null,
 	// wf subcommands the env adds: name → (argv) => void.

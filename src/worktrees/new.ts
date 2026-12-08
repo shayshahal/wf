@@ -248,8 +248,13 @@ export async function runNew(argv: string[]) {
 	mkdirSync(join(path, folder), { recursive: true });
 	const notes = newRound({ worktree: path, folder, port });
 	const openedBy = seams.opener?.() ?? null;
+	// A subagent that adopts its own host checkout is the session that runs the round (state.round_thread):
+	// the thread T3 confirms from its credentials, else the environment's. Any round a T3 subagent makes is
+	// a T3 round (`t3`), adopted or not (#275 re-review 2, M3).
+	const roundThread = adoption && seams.subagentRound ? (await seams.subagentRound.confirmedThread()) ?? seams.subagentRound.thread : null;
+	const t3 = Boolean(seams.subagentRound);
 	// An adopted round's `adopted` is already in the state (adoptCheckout's first write); the merge keeps it.
-	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
+	writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(roundThread ? { round_thread: roundThread } : {}), ...(t3 ? { t3: true as const } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
 	if (reopen && dupes.length) {
 		const decisions = (folder: string) => ['AGREEMENT.md', 'TICKET.md', 'PLAN.md'].flatMap((file) => {
 			if (records) return decisionsOf(showEarlier(path, `${folder}/${file}`));

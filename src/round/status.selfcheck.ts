@@ -1,5 +1,5 @@
 // status.selfcheck.ts — node status.selfcheck.ts → exit 0 when green.
-// Two fake worktrees, stubbed list + gh via inject, assert mine-first ordering and the ← YOU marker.
+// Two fake worktrees, stubbed list + gh via inject, assert mine-first ordering and the ← waiting on you marker.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -33,8 +33,8 @@ const rows = await collectRows({ paths: [mid, old, bare, mine], readState: (p) =
 check('mine-waiting row sorts first', rows[0].path === mine, rows.map((r) => r.path).join(','));
 check('longest-waiting sorts before newer within a group', rows[1].path === old && rows[2].path === mid, rows.map((r) => r.path).join(','));
 check('stateless worktree sorts last as —', rows.at(-1)!.path === bare && formatRow(rows.at(-1)!).endsWith('—'));
-check('first row carries the ← YOU marker', formatRow(rows[0], now).includes('← YOU'));
-check('other rows carry no marker', !formatRow(rows[1], now).includes('← YOU'));
+check('first row carries the ← waiting on you marker', formatRow(rows[0], now).includes('← waiting on you'));
+check('other rows carry no marker', !formatRow(rows[1], now).includes('← waiting on you'));
 check('PR column shows number + decision + failing CI', formatRow(rows[0], now).includes('#42 approved ✗ci'), formatRow(rows[0], now));
 check('missing PR shows -', formatRow(rows[1], now).includes(' · -'), formatRow(rows[1], now));
 check('age renders hours', formatAgeSince('2026-09-17T14:00:00.000Z', now) === '1h', formatAgeSince('2026-09-17T14:00:00.000Z', now));

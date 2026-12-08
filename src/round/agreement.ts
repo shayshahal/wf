@@ -39,7 +39,7 @@ export function agreementPath(toplevel: string, klass: RoundClass | null | undef
 
 // Pure: the body of `## <name>` in `text`, or null. One section reader for the agreement's parts.
 export function section(text: string | null | undefined, name: string): string | null {
-	const m = new RegExp(`^## ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec((text ?? '').replace(/\r\n/g, '\n'));
+	const m = new RegExp(`^## ${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[ \\t]*\\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec((text ?? '').replace(/\r\n?/g, '\n'));
 	return m ? m[1] : null;
 }
 
@@ -80,7 +80,7 @@ function agreedBulletBlocks(body: string, label: string): { rows: number[]; line
 }
 
 function agreedBulletLines(text: string | null | undefined, label: string): string[] {
-	const normalized = (text ?? '').replace(/\r\n/g, '\n');
+	const normalized = (text ?? '').replace(/\r\n?/g, '\n');
 	return agreedBulletBlocks(section(normalized, 'Agreed') ?? normalized, label).flatMap((block) => block.lines);
 }
 
@@ -205,7 +205,7 @@ export const caseFiles = (c: Pick<VerificationCase, 'files'> | null | undefined)
 
 // Pure: `Class:` in an agreement, or null. A declared class can only upgrade the measured one.
 export function agreementClass(text: string | null | undefined): RoundClass | null {
-	const m = /^Class:[ \t]*([ABC])\b/m.exec((text ?? '').replace(/\r\n/g, '\n'));
+	const m = /^Class:[ \t]*([ABC])\b/m.exec((text ?? '').replace(/\r\n?/g, '\n'));
 	return m ? (m[1] as RoundClass) : null;
 }
 
@@ -261,12 +261,12 @@ export function agreementGap(text: string | null | undefined, klass: RoundClass 
 
 // Pure: ASSESSMENT.md's `Verdict:` line — clean | repair | blocked — or null.
 export function assessmentVerdict(text: string | null | undefined): string | null {
-	return /^Verdict:[ \t]*(clean|repair|blocked)\b/m.exec((text ?? '').replace(/\r\n/g, '\n'))?.[1] ?? null;
+	return /^Verdict:[ \t]*(clean|repair|blocked)\b/m.exec((text ?? '').replace(/\r\n?/g, '\n'))?.[1] ?? null;
 }
 
 // Pure: the HEAD the assessment measured (its `head:` line), or null on a file from before the field.
 export const assessmentHead = (text: string | null | undefined): string | null => {
-	const m = /^head:[ \t]*(\S+)[ \t]*$/m.exec((text ?? '').replace(/\r\n/g, '\n'));
+	const m = /^head:[ \t]*(\S+)[ \t]*$/m.exec((text ?? '').replace(/\r\n?/g, '\n'));
 	return m ? m[1] : null;
 };
 

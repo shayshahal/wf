@@ -19,7 +19,7 @@ import { agreementFile, agreementGap, agreementPath, agreementSha, AGREEMENT_REV
 import { agreementApprovalBinding } from '../gates/review-format.ts';
 import { people, proofNamingGap } from '../project.ts';
 import { roundFile, readState, writeState, WF_STATE_VERSION } from './state.ts';
-import type { RoundClass, State } from './state.ts';
+import type { RoundClass, State, T2Approval } from './state.ts';
 import { stepHistory } from './friction.ts';
 import { changedFiles, isRoundPaperwork } from '../gates/check.ts';
 import { assessmentContentSha } from './agreement.ts';
@@ -27,6 +27,7 @@ import { deliveredCommandGap } from './delivered-round.ts';
 import { correctionGate, correctionStateSha, outstandingCorrections } from './corrections.ts';
 import { shouldStopRoundServers } from './round-servers.ts';
 import { stopWorktreeServers } from '../worktrees/serve.ts';
+import { someNames } from './records.ts';
 
 // #138: judge root proof files at both handoffs, while the capture's owner can still repair it.
 function proofHandoffGap(toplevel: string, state: State): string | null {
@@ -42,8 +43,9 @@ function proofHandoffGap(toplevel: string, state: State): string | null {
 
 /** All build handoff gates, shared by direct step and next's recovery before it mutates state. */
 export function assessmentHandoffGap(toplevel: string, state: State): string | null {
+	// changedFiles leaves out a records folder wf set aside (#275 smoke: it counted, several hundred names in one line).
 	const dirty = changedFiles(toplevel).filter((f) => !isRoundPaperwork(f, state.folder ?? null));
-	if (dirty.length) return `commit the implementation before handoff: ${dirty.join(', ')}`;
+	if (dirty.length) return `commit the implementation before handoff: ${someNames(dirty, 10)}`;
 	// The handoff itself is mechanical: a committed tree and named proof. The project's protected-oracle
 	// rule is enforced at delivery (deliver.ts), where it reads the base the shipping branch carries.
 	const proof = proofHandoffGap(toplevel, state);
@@ -91,7 +93,8 @@ export function appendDecision(agreementText: string, text: string, date = new D
 }
 
 /** Transition the round under its gates; next may resume a cleared handoff without replacing its baseline. */
-export async function runStep(argv: string[], { quiet = false, buildReason, resumeAssessment, expectedCorrections }: { quiet?: boolean; buildReason?: State['build_reason']; resumeAssessment?: true; expectedCorrections?: string } = {}) {
+// `t2Approval`: the approval `wf review --done` recorded, which alone moves a round to step pr (#275 re-review 3, H1).
+export async function runStep(argv: string[], { quiet = false, buildReason, resumeAssessment, expectedCorrections, t2Approval }: { quiet?: boolean; buildReason?: State['build_reason']; resumeAssessment?: true; expectedCorrections?: string; t2Approval?: T2Approval } = {}) {
 	const flag = (name: string) => {
 		const i = argv.indexOf(`--${name}`);
 		return i >= 0 ? argv[i + 1] : null;
@@ -153,6 +156,10 @@ export async function runStep(argv: string[], { quiet = false, buildReason, resu
 				const correction = correctionGate(current);
 				if (correction) throw new StepGateError(correction);
 			}
+			// Step pr is the T2 approval: only `wf review --done` records it, after its checks. A `wf step pr`
+			// from the command line skipped them (#275 re-review 3, H1: a T3 round whose approval --done refused
+			// moved itself to pr, and deliver published it).
+			if (step === 'pr' && !t2Approval) throw new StepGateError(`step pr is T2's approval: run \`wf review ${round} --done\`, which records the verdict and moves the round there`);
 			reasonlessBuild = step === 'build' && !buildReason && !outstandingCorrections(current).length;
 			const delivered = deliveredCommandGap(current, ['step', ...argv]);
 			if (delivered) throw new StepGateError(delivered);
@@ -192,6 +199,8 @@ export async function runStep(argv: string[], { quiet = false, buildReason, resu
 				: {};
 			return {
 				...baseline,
+				// The approval goes with step pr; any step back drops it, so an older approval never carries.
+				t2_approval: step === 'pr' ? t2Approval : undefined,
 				build_reason: step === 'build' ? buildReason ?? (outstandingCorrections(current).length ? current.build_reason ?? null : null) : null,
 				wf_version: WF_STATE_VERSION,
 				round, class: klass, base, step, since,

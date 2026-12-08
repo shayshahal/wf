@@ -15,7 +15,7 @@ import { contractPaths } from '../project.ts';
 import type { RemovalStep, SessionWorkspace } from '../seams.ts';
 import { adoptionGap, baseAction, checkoutGone, firstFile, hostOwnedRecord, adoptsOwnCheckout, protectedBranch, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout, upstreamIsBase } from './adopt.ts';
 import type { CheckoutFacts } from './adopt.ts';
-import { hostOwnedPlanGap } from './reap.ts';
+import { adoptedBranchLine, hostOwnedPlanGap } from './reap.ts';
 import { slugForBranch } from './worktree.ts';
 
 // ── pure arms ────────────────────────────────────────────────────────────────
@@ -31,6 +31,8 @@ assert.match(why(verdict({ kind: 'bound', path: tmpdir(), branch: 'x' })), /proj
 assert.match(why(verdict(t3(WF_ROOT))), /the shell is in .*but this session is bound to/);
 assert.match(why(verdict(t3(tmpdir()), facts({ main: tmpdir() }))), /main checkout/);
 assert.match(why(verdict(t3(tmpdir()), facts({ current: null }))), /detached/);
+assert.match(why(verdict(t3(tmpdir(), 't3/abc'), facts({ current: null }))), /HEAD is detached; adoption needs the branch the host created, t3\/abc: run git switch t3\/abc, then wf new again/, 'the refusal names the host\'s branch (#275 smoke)');
+assert.match(why(verdict(t3(tmpdir(), null), facts({ current: null }))), /the session host names no branch/);
 assert.match(why(verdict(t3(tmpdir()), facts({ current: 'dev' }))), /base or deploy branch; it is never renamed/);
 assert.match(why(verdict(t3(tmpdir(), 'main'), facts({ current: 'main' }))), /base or deploy branch/, 'main is a deploy branch, not adoptable');
 assert.match(why(verdict(t3(tmpdir(), 'trunk'), facts({ current: 'trunk', defaultBranch: 'trunk' }))), /base or deploy branch/, 'the remote default branch too');
@@ -204,24 +206,29 @@ const hostCheckout = (name: string, branch: string, from = 'dev') => {
 	git(clone, 'worktree', 'add', '-q', '-b', branch, path, from);
 	return path;
 };
-type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean };
+// `thread`: the session is a T3 subagent with this thread id (its round's lines key on it, #275 review 5).
+// `cut`: the fixture's createWorktree cuts a real worktree (git worktree add) instead of stopping there.
+type Options = { setupFails?: boolean; failStep?: boolean; force?: boolean; ignoresKeep?: boolean; thread?: string; cut?: boolean };
 // T3 credentials are stripped: the binding is the fixture's, never this session's real one.
 const hermetic = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('T3_')));
-function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false }: Options = {}) {
+function cli(cwd: string, argv: string[], binding: SessionWorkspace | null, { setupFails = false, failStep = false, force = true, ignoresKeep = false, thread, cut = false }: Options = {}) {
 	rmSync(record, { force: true });
 	const source = `import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { run } from ${url('src/run.ts')};
+import { t3SubagentRound } from ${url('src/plugin/t3-round.ts')};
 const record = (line) => appendFileSync(${JSON.stringify(record)}, JSON.stringify(line) + '\\n');
 await run(${JSON.stringify(argv)}, {
  sessionWorkspace: () => Promise.resolve(${JSON.stringify(binding)}),
  setupCheckout: ({ path, branch, port }) => { record({ setup: { path, branch, port } }); if (${setupFails}) throw new Error('fixture: setup failed'); },
- createWorktree: ({ branch }) => { record({ create: branch }); throw new Error('fixture: no worktree is cut here'); },
+ createWorktree: ({ branch, base, path }) => { record({ create: branch }); if (!${cut}) throw new Error('fixture: no worktree is cut here'); execFileSync('git', ['worktree', 'add', '-q', '-b', branch, path, base], { stdio: 'pipe' }); return { path, branch }; },
  removalPlan: (o) => [
   { label: 'stop owned servers', removes: [], run: () => record({ plan: o }) },
   { label: 'drop database', removes: [], run: () => { if (${failStep} && !existsSync(${JSON.stringify(join(root, 'failed-once'))})) { writeFileSync(${JSON.stringify(join(root, 'failed-once'))}, ''); throw new Error('fixture: database busy'); } record({ dropped: o.slug }); } },
   ...(${ignoresKeep} ? [{ label: 'rm -rf worktree', rm: o.path }] : []),
  ],
  commands: { probe: () => console.log('COMMAND_REACHED') },
+ ...(${JSON.stringify(thread ?? null)} ? { subagentRound: t3SubagentRound({ T3CODE_THREAD_ID: ${JSON.stringify(thread ?? '')} }) } : {}),
 });`;
 	const env = { ...hermetic, HOME: home, USERPROFILE: home, WF_FORCE_REAP: force ? '1' : '0' };
 	const result = spawnSync(process.execPath, ['--input-type=module', '-e', source], { cwd, env, encoding: 'utf8', timeout: 120_000 });
@@ -291,19 +298,36 @@ try {
 	// Plain wf new from the session's own fresh host checkout adopts it, as --here does (2026-12-06:
 	// it was refused, asking for --here), and says so once.
 	const plainHost = hostCheckout('t3-plain', 'chore/plain-thing');
-	const plain = cli(plainHost, ['new', 'fix/x-2-plain', '--class', 'A'], t3(plainHost, 'chore/plain-thing'));
+	const subagentThread = 'thread:delegated-task:command%3Amcp%3Afixture%3Adelegate-task%3Around';
+	const plain = cli(plainHost, ['new', 'fix/x-2-plain', '--class', 'A'], t3(plainHost, 'chore/plain-thing'), { thread: subagentThread });
 	assert.equal(plain.status, 0, plain.out);
 	assert.equal(plain.stdout.match(/adopting this checkout, as with --here/g)?.length, 1, plain.out);
 	assert.match(plain.stdout, /renamed branch chore\/plain-thing → fix\/x-2-plain/);
 	assert.match(plain.stdout, /checkout adopted/);
 	assert.equal(branchOf(plainHost), 'fix/x-2-plain');
 	assert.equal(state(plainHost).adopted.from, 'chore/plain-thing');
+	// A T3 subagent that adopts its own checkout is the thread that runs the round (#275 review, 5).
+	assert.equal(state(plainHost).round_thread, subagentThread);
+	assert.equal(state(plainHost).t3, true);
 	assert.ok(!plain.lines.some((l) => l.create), 'no worktree cut');
 	assert.equal(existsSync(join(clone, '.claude', 'worktrees')), false, 'no worktree cut');
 	// A checkout with uncommitted changes is work of its own (it may orchestrate rounds elsewhere): plain
 	// wf new cuts a worktree as before, and leaves it alone.
 	writeFileSync(join(fresh, 'scratch.txt'), 'x');
 	reachedCreation(cli(fresh, ['new', 'fix/x-2-dirty', '--class', 'A'], t3(fresh)), 'fix/x-2-dirty');
+	// #275 re-review L2: a subagent's wf new that cuts a worktree instead of adopting its own checkout does
+	// not run the round from that thread, so it records no round thread there.
+	const cutBy = cli(fresh, ['new', 'fix/x-2-subcut', '--class', 'A'], t3(fresh), { thread: 'thread:delegated-task:command%3Amcp%3Afixture%3Adelegate-task%3Acoordinator', cut: true });
+	assert.equal(cutBy.status, 0, cutBy.out);
+	assert.doesNotMatch(cutBy.stdout, /adopting this checkout/, cutBy.out);
+	const cutPath = git(fresh, 'worktree', 'list', '--porcelain').split('\n').filter((l) => l.startsWith('worktree ')).map((l) => l.slice(9)).find((p) => existsSync(join(p, '.wf/state.json')) && JSON.parse(readFileSync(join(p, '.wf/state.json'), 'utf8')).round === 'fix/x-2-subcut');
+	assert.ok(cutPath, cutBy.out);
+	assert.equal(state(cutPath).round_thread, undefined, 'no round thread for a worktree the subagent cut');
+	assert.equal(state(cutPath).t3, true, 'but it is a T3 round: its approvals follow the T3 rules whatever a later environment says (#275 re-review 2, M3)');
+	assert.equal(existsSync(join(fresh, '.wf/state.json')), false, 'nor in the subagent\'s own checkout');
+	git(fresh, 'worktree', 'remove', '--force', cutPath);
+	git(fresh, 'branch', '-D', 'fix/x-2-subcut');
+	rmSync(join(clone, '.claude', 'worktrees'), { recursive: true, force: true });
 	rmSync(join(fresh, 'scratch.txt'));
 	// The override cuts one on purpose (#261), and cannot be combined with --here.
 	reachedCreation(cli(fresh, ['new', 'fix/x-2-cut', '--class', 'A', '--new-worktree'], t3(fresh)), 'fix/x-2-cut');
@@ -377,6 +401,8 @@ try {
 	assert.match(adopted.stdout, /already bound here: run wf next/);
 	assert.doesNotMatch(adopted.stdout, /existing_worktree|BIND_EXISTING/);
 	assert.equal(branchOf(fresh), round);
+	assert.equal(state(fresh).round_thread, undefined, 'a session that is not a T3 subagent records no round thread');
+	assert.equal(state(fresh).t3, undefined, 'nor a T3 marker');
 	assert.equal(git(fresh, 'rev-parse', 'HEAD'), git(clone, 'rev-parse', 'origin/dev'));
 	const saved = state(fresh);
 	assert.equal(saved.round, round);
@@ -480,7 +506,12 @@ try {
 	assert.equal(branchOf(fresh), round, 'the branch stays');
 	assert.match(reaped.stdout, /checkout .* kept — the session host created it/);
 	assert.match(reaped.stdout, /kept copy: .* archived by an earlier reap of this round/, 'a retried reap names the earlier archive, not "none"');
-	assert.match(reaped.stdout, /local branch fix\/x-1-adopt: kept/);
+	// #275 live smoke 2, note 4: why the branch stays, and the one command that deletes it.
+	const branchLine = reaped.stdout.split(/\r?\n/).find((l) => l.startsWith('local branch fix/x-1-adopt:')) ?? '';
+	assert.match(branchLine, /^local branch fix\/x-1-adopt: not deleted — wf new renamed the session host's branch to it, and git will not delete a branch checked out in the host's checkout .*\. To delete it now \(the round was reaped unfinished: its commits go with the branch; the checkout is done\): git -C ".*" switch --detach && git -C ".*" branch -D fix\/x-1-adopt$/, reaped.stdout);
+	assert.equal(spawnSync('git', ['-C', clone, 'branch', '-D', round], { encoding: 'utf8' }).status !== 0, true, 'git refuses it while the host has it checked out');
+	// Live smoke 3, note 1: the words follow the round's state; a merged round's line says the PR is merged.
+	assert.match(adoptedBranchLine('fix/m', 'C:\\h\\c', true), /^local branch fix\/m: not deleted — .* checkout C:\/h\/c\. To delete it now \(the PR is merged; the checkout is done\): git -C "C:\/h\/c" switch --detach && git -C "C:\/h\/c" branch -D fix\/m$/);
 	const archive = join(home, '.cache', 'wf-reaped', slugForBranch(round));
 	assert.equal(JSON.parse(readFileSync(join(archive, '.wf/state.json'), 'utf8')).adopted.from, 'chore/probe-thing');
 	const ledger = readFileSync(join(home, '.cache', 'wf-reaped', 'ROUNDS.md'), 'utf8').split('\n').filter((l) => l.startsWith('- '));

@@ -26,13 +26,19 @@ const invoke = (args: string[], { noOpen = false, available = true } = {}) => {
 import { plug } from ${url('src/seams.ts')};
 import { runReview } from ${url('src/gates/review.ts')};
 import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 plug({
   reviewUI: { available: () => true, annotate: () => null, reviewDiff: () => { console.log('DIFF_OPEN'); return { kind: 'dismissed' }; } },
   reviewInbox: {
     available: () => ${available},
     guideHandoff: (o) => 'GUIDE_HANDOFF ' + JSON.stringify(o),
     send: async (o) => { appendFileSync(${JSON.stringify(sends)}, JSON.stringify(o) + '\\n'); return { ref: 'msg_' + o.key.slice(-6), url: 'http://inbox/#' + o.key.slice(-6) }; },
-    verdict: async ({ ref }) => { const f = ${JSON.stringify(verdictFile)}; if (!existsSync(f)) return null; const v = JSON.parse(readFileSync(f, 'utf8')); return v.of === ref ? v.found : null; },
+    // What the Inbox stores with the review it was sent: its thread, and guide.input_sha256 (Plannotator's hash).
+    verdict: async ({ ref }) => {
+      const f = ${JSON.stringify(verdictFile)}; if (!existsSync(f)) return null; const v = JSON.parse(readFileSync(f, 'utf8')); if (v.of !== ref) return null;
+      const sentReview = readFileSync(${JSON.stringify(sends)}, 'utf8').trim().split('\\n').map((l) => JSON.parse(l)).find((o) => 'msg_' + o.key.slice(-6) === ref);
+      return { ...v.found, reviewed: sentReview ? { threadName: sentReview.thread, inputSha256: createHash('sha256').update(['guide', JSON.stringify(sentReview.guide), sentReview.patch].join('\\0')).digest('hex') } : { threadName: null, inputSha256: null } };
+    },
   },
 });
 await runReview(${JSON.stringify(['fix/r', '--checkpoint', '--base', 'main', ...args])}, { stack: async () => 'no live stack in review fixture' });

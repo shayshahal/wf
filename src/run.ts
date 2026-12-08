@@ -41,7 +41,7 @@ export const wantsHelp = (argv: string[]) => argv[0] === 'help' || argv.some((a)
 async function usage() {
 	const { commands } = await import('./project.ts');
 	const own = Object.keys({ ...commands, ...seams.commands });
-	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
+	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|claim|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
 }
 
 export async function run(argv: string[], pieces: Partial<Seams> = {}) {
@@ -108,6 +108,14 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	if (cmd === 'step') {
 		const { runStep } = await import('./round/step.ts');
 		await runStep(rest);
+		// The build's handoff, typed by the session that built: a T3 thread other than the round's is
+		// recorded as a builder (claim.ts; #275 re-review 3, M1). Not wf next's own steps: an assessor runs those.
+		if (rest[0] === 'assess') {
+			const { noteBuilderThread } = await import('./round/claim.ts');
+			const { toplevelOf } = await import('./round/state.ts');
+			const line = await noteBuilderThread(toplevelOf());
+			if (line) console.error(line);
+		}
 	} else if (cmd === 'new') {
 		const { runNew } = await import('./worktrees/new.ts');
 		await runNew(rest);
@@ -156,6 +164,9 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	} else if (cmd === 'reap') {
 		const { runReap } = await import('./worktrees/reap.ts');
 		await runReap(rest);
+	} else if (cmd === 'claim') {
+		const { runClaim } = await import('./round/claim.ts');
+		await runClaim(rest);
 	} else if (cmd === 'records') {
 		const { runRecords } = await import('./round/records-command.ts');
 		await runRecords(rest);

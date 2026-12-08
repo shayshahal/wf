@@ -5,6 +5,7 @@ import { basename } from 'node:path';
 import type { NativePresentation, Seams } from '../seams.ts';
 import { decisionSheetGuidance } from '../round/presentation.ts';
 import { readT3BoundWorkspace } from './t3-workspace.ts';
+import { t3SubagentRound } from './t3-round.ts';
 
 /**
  * In a T3 thread that names itself (T3CODE_THREAD_ID), what expects the person's reply goes through wf, so the
@@ -31,11 +32,13 @@ const insideT3Session = (env: NodeJS.ProcessEnv) => Boolean(
 );
 
 /** Select portable host capabilities without changing the round's configured entry or machine. */
-export function t3SessionSeams(env: NodeJS.ProcessEnv): Pick<Seams, 'presentation' | 'sessionWorkspace' | 'workspaceHandoff'> {
+export function t3SessionSeams(env: NodeJS.ProcessEnv): Pick<Seams, 'presentation' | 'sessionWorkspace' | 'workspaceHandoff' | 'subagentRound'> {
 	return {
 		presentation: t3Presentation(env),
 		sessionWorkspace: insideT3Session(env) ? () => readT3BoundWorkspace(env) : null,
 		workspaceHandoff: t3WorkspaceHandoff(env),
+		// 2026-12-08: a round in a T3 subagent runs itself to its open PR (t3-round.ts).
+		subagentRound: insideT3Session(env) ? t3SubagentRound(env) : null,
 	};
 }
 

@@ -447,14 +447,20 @@ export const questionInbox: QuestionInbox = createQuestionInbox({ command: plann
 export function verdictOn(content: Json, ref: string): InboxReviewVerdict | null {
 	const { thread } = content;
 	if (!isRecord(thread) || !Array.isArray(thread.messages)) throw new InboxError('unexpected-reply', 'read_thread answered without a thread and its messages');
-	if (!thread.messages.some((m: unknown) => isRecord(m) && m.id === ref)) throw new InboxError('unexpected-reply', `read_thread's thread does not contain review ${ref}`);
+	const sent = (thread.messages as unknown[]).find((m): m is Json => isRecord(m) && m.id === ref);
+	if (!sent) throw new InboxError('unexpected-reply', `read_thread's thread does not contain review ${ref}`);
+	// What the Inbox stores with the review itself (a full read, measured 2026-12-08 on Plannotator's store):
+	// its thread name, and the guide record's input_sha256 = sha256("guide" NUL guide JSON NUL patch).
+	// guide.source names the Inbox project's checkout, not the round's: it is not read.
+	const threadName = typeof sent.thread_name === 'string' ? sent.thread_name : typeof thread.thread_name === 'string' ? thread.thread_name : null;
+	const inputSha256 = isRecord(sent.guide) && typeof sent.guide.input_sha256 === 'string' ? sent.guide.input_sha256 : null;
 	let latest: InboxReviewVerdict | null = null;
 	for (const m of thread.messages as unknown[]) {
 		if (!isRecord(m) || !isRecord(m.author) || m.author.kind !== 'person' || !isRecord(m.review_verdict) || m.review_verdict.of !== ref) continue;
 		const { verdict } = m.review_verdict;
 		if (verdict !== 'approved' && verdict !== 'changes_requested') throw new InboxError('unexpected-reply', `reply ${String(m.id)} carries an unknown review verdict ${JSON.stringify(verdict)}`);
 		if (typeof m.id !== 'string' || typeof m.body !== 'string') throw new InboxError('unexpected-reply', 'read_thread answered a verdict reply without an id and body');
-		latest = { reply: m.id, verdict: verdict === 'approved' ? 'approved' : 'changes-requested', text: m.body };
+		latest = { reply: m.id, verdict: verdict === 'approved' ? 'approved' : 'changes-requested', text: m.body, reviewed: { threadName, inputSha256 } };
 	}
 	return latest;
 }

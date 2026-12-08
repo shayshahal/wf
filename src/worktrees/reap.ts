@@ -433,6 +433,15 @@ export function hostOwnedPlanGap(steps: readonly RemovalStep[], path: string): s
 	return null;
 }
 
+/**
+ * Pure: what reap says about an adopted round's branch. `wf new` renamed the host's branch to the round's,
+ * and git will not delete a branch checked out in a worktree, so wf cannot; the line says why, plainly,
+ * and the one command that does it (#275 live smoke 2, note 4: the reap left the branch with no word on how).
+ */
+// `merged`: the round's PR merged (state.step merged); a forced reap of an unfinished round says so instead
+// of "the PR is merged" (#275 live smoke 3, note 1).
+export const adoptedBranchLine = (branch: string, checkout: string, merged: boolean) => `local branch ${branch}: not deleted — wf new renamed the session host's branch to it, and git will not delete a branch checked out in the host's checkout ${checkout.replace(/\\/g, '/')}. To delete it now (${merged ? 'the PR is merged' : 'the round was reaped unfinished: its commits go with the branch'}; the checkout is done): git -C "${checkout.replace(/\\/g, '/')}" switch --detach && git -C "${checkout.replace(/\\/g, '/')}" branch -D ${branch}`;
+
 const hostOwnedLine = (path: string, branch: string, file: string | null) => `${path} is the session host's checkout (adopted as ${branch} by wf new --here; ${file ? `recorded in ${file}` : 'recorded in its .wf/state.json'}); it is not wf's to remove: remove it from the host (T3: the thread's worktree) once no session needs it`;
 
 /**
@@ -548,7 +557,7 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 		console.log(settled.error ? `uncommitted paperwork: left as it was (${settled.error}); the host keeps a checkout with uncommitted changes`
 			: settled.left.length ? `uncommitted paperwork: back to the branch's commit, except ${settled.left.join(', ')} (no identical copy, or not paperwork); the host keeps a checkout with uncommitted changes`
 			: 'uncommitted paperwork: back to the branch\'s commit (the kept copy has it); the checkout is clean');
-		console.log(`local branch ${branch}: kept — it is checked out in the session host's checkout; it goes when the host removes that checkout, or delete it by hand after`);
+		console.log(adoptedBranchLine(branch, path, state.step === 'merged'));
 		console.log(reapSummary({ slug, dest: join(homedir(), '.cache', 'wf-reaped', slug), ...(kept ?? { files: [], committed: [] }), archivedEarlier: kept === null, folder: state.folder, worktree: path, worktreeGone: false, hostOwned: true }));
 		return 0;
 	} finally { held.release(); }

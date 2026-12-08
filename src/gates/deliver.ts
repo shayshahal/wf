@@ -42,6 +42,7 @@ import { readState, resolveRoundBase, roundOf, toplevelOf, writeState, WF_STATE_
 import { runStep } from '../round/step.ts';
 import type { Gh, GhResult } from '../seams.ts';
 import type { State } from '../round/state.ts';
+import { t2RecordGap } from './agent-t2.ts';
 
 // GitHub refuses a PR body over 65,536 characters (JX-1221, 2026-10-08: PLAN.md 61,331 + VALIDATION.md
 // 6,260 + commits, "Body is too long" at `gh pr create`). The budget keeps a margin under it; .length
@@ -373,12 +374,16 @@ export function prBody({ ticket, agreement, commitLines, assessment, agreementPa
 // verdict stale: deliver pushes HEAD, so a restored working tree is not enough (#106). The final review
 // is the unscoped one; a checkpoint verdict copied into REVIEW.md carries `scope: checkpoint` and is
 // refused here (a checkpoint can never authorize delivery).
-export function t2Gap(state: State | null, reviewText: string | null, current?: ContentIdentity) {
+// In a T3 round (`inT3Session`: a T3 subagent calls) the approval must also be the one `wf review --done`
+// recorded, and still pass who-may-approve (agent-t2.ts t2RecordGap; #275 re-review 3, H1).
+export function t2Gap(state: State | null, reviewText: string | null, current?: ContentIdentity, o: { inT3Session?: boolean } = {}) {
 	const corrections = correctionGate(state);
 	if (corrections) return corrections;
 	if (state?.step !== 'pr' || readVerdict(reviewText ?? '') !== 'approved') return 'T2 has not approved this round. deliver publishes the PR, so it comes after `wf review <branch> --done` with verdict: approved';
 	const boundScope = reviewScopeBinding(reviewText ?? '').scope;
 	if (boundScope) return `REVIEW.md's verdict is scoped ${boundScope} — only the final review (no scope) approves delivery; a checkpoint approval does not authorize publishing`;
+	const recorded = t2RecordGap(state, reviewText ?? '', { inT3Session: o.inT3Session ?? false });
+	if (recorded) return recorded;
 	// The binding is the same check `wf review --done` made; `current` absent is the pure verdict-only
 	// arm a caller not at the delivery boundary uses.
 	return current ? approvalContentGap(reviewText ?? '', current, state?.approval_carry) : null;
@@ -1027,7 +1032,7 @@ async function runLockedDelivery(toplevel: string) {
 		console.error(`wf deliver: ${foreign}`);
 		process.exit(2);
 	}
-	const t2 = t2Gap(state, reviewText, identityNow());
+	const t2 = t2Gap(state, reviewText, identityNow(), { inT3Session: Boolean(seams.subagentRound) });
 	if (t2) {
 		console.error(`wf deliver: ${t2}`);
 		process.exit(2);

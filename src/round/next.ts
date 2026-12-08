@@ -22,18 +22,19 @@ import { join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { addQuestion, blockedQuestion, openRevisions, recoverProjections } from './ask.ts';
 import { inboxNextLine, refreshT1 } from './inbox.ts';
-import { isT1, t1WaitLine } from '../gates/agree-inbox.ts';
+import { isT1, t1State, t1WaitLine } from '../gates/agree-inbox.ts';
 import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, AGREEMENT_FILE, AGREEMENT_REVIEW_FILE, ASSESSMENT_FILE, assessmentGap, assessmentHead, assessmentVerdict, caseFiles, consequential, hasT2Walk, notAskedForGap, REVIEW_FILE, t2WalkRecipeGap, verificationCases } from './agreement.ts';
-import { contractPaths as contractPathsFile, trackerCompletionGap } from '../project.ts';
+import { contractPaths as contractPathsFile, prBaseOf, trackerCompletionGap } from '../project.ts';
+import { agentT2Rule } from '../gates/agent-t2.ts';
 import { classFromFiles } from '../gates/classify.ts';
 import { anticipatedPaths, TICKET_FILE } from './agreement.ts';
 import { changedFiles } from '../gates/check.ts';
 import { currentBranch, headSha } from '../git-head.ts';
-import { lastField, readVerdict } from '../gates/review-format.ts';
+import { lastField, readVerdict, replacementCharWarning } from '../gates/review-format.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { seams } from '../seams.ts';
-import type { Seams } from '../seams.ts';
-import { readState, resolveRoundBase, toplevelOf, writeState } from './state.ts';
+import type { RoundWait, Seams } from '../seams.ts';
+import { readState, resolveRoundBase, sendInDoubt, toplevelOf, writeState } from './state.ts';
 import type { Question, RoundClass, State } from './state.ts';
 import { stepHistory } from './friction.ts';
 import { assessmentHandoffGap, higherClass, runStep } from './step.ts';
@@ -134,7 +135,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 		}
 		if (phase === 'assess' && s.step === 'review') effects.push({ step: ['assess'] });
 		const fresh = phase === 'assess' ? ' — a fresh independent reviewer context is required: another session, harness or subagent, never the session that built the work' : '';
-		return act(`work ${phase}: run \`${wf} brief ${phase}\` in this worktree and do exactly what it prints${fresh}${again ? ` (again: ${again})` : ''}`);
+		return act(`work ${phase}: run \`${wf} brief ${phase}\` in this worktree and do exactly what it prints${fresh}${again ? ` (${again})` : ''}`);
 	};
 	const open = s.questions ?? [];
 
@@ -294,7 +295,7 @@ export function nextAction(s: Snapshot, purpose: 'next' | 'brief' = 'next'): { s
 				// touching an old report must not make it a new assessment.
 				if (s.step !== 'review') effects.push({ step: ['assess'] });
 			}
-			return work('assess', s.files.assessment ? 'the assessment has not changed since handoff; judge the new evidence even at the same HEAD' : `write ${assessmentFile} for this handoff`);
+			return work('assess', s.files.assessment ? `a new assessment of this handoff: ${assessmentFile} is still the report from before it — replace it with your own, even at the same HEAD` : `write ${assessmentFile} for this handoff`);
 		}
 		const gap = assessmentGap(s.files.assessment);
 		if (gap) return work('assess', gap);
@@ -427,6 +428,59 @@ export function snapshotOf(toplevel: string): Snapshot {
 // A private expected abort inside writeState: no stale side-effect reaches persisted authority.
 class NextCorrectionRace extends Error {}
 
+/**
+ * Pure: what a `wait` line asks of a round that runs itself, from the round's open questions rather than the
+ * line's words (#275 review, 2: a question `wf next` recorded itself, an assessment ruling or a max-repairs
+ * one, is recorded but not sent, and only a separate line named `wf inbox`). null for any other instruction
+ * and for the open PR (its own line). `inbox`: wf can send to the person's Inbox here.
+ */
+export function roundWait(say: string, o: { questions: Question[]; t1Sha: string | null; inbox: boolean; wf: string; branch: string }): RoundWait | null {
+	if (!say.startsWith('wait ') || say.startsWith('wait user: PR ')) return null;
+	const { questions, wf, branch } = o;
+	if (!questions.length) {
+		// No question is open: only an unsent T1 and an unregistered BLOCKED.md question have a route to the person.
+		if (o.inbox && say.startsWith('wait user: T1 ')) return { kind: 'send', commands: [`${wf} agree ${branch}`] };
+		if (o.inbox && say.startsWith('wait user: blocked — ')) return { kind: 'send', commands: [`${wf} ask --blocked`, `${wf} inbox`] };
+		if (!o.inbox && /^wait user: (T1 |blocked — )/.test(say)) return { kind: 'stuck', needsInbox: true };
+		return { kind: 'stuck' };
+	}
+	if (questions.some((q) => q.to !== 'user')) return { kind: 'stuck' };
+	if (!o.inbox) return { kind: 'stuck', needsInbox: true };
+	const commands = new Set<string>();
+	let act = false;
+	for (const q of questions) {
+		if (isT1(q)) {
+			const state = t1State(q, o.t1Sha);
+			if (state.kind === 'no-verdict') act = true;
+			else if (state.kind === 'record' || (state.kind === 'unsent' && sendInDoubt(q))) commands.add(`${wf} inbox`);
+			else if (state.kind === 'unsent' || state.kind === 'stale') commands.add(`${wf} agree ${branch}`);
+		} else if (q.inbox?.reply) act = true;
+		else if (!q.inbox) commands.add(`${wf} inbox`);
+	}
+	if (act) return { kind: 'act' };
+	if (commands.size) return { kind: 'send', commands: [...commands] };
+	return { kind: 'inbox', questions: questions.map((q) => `q${q.n}`).join(', ') };
+}
+
+/**
+ * A subagent round's lines under any instruction (seams.subagentRound), or null. Only in the thread that runs
+ * the round (state.round_thread): its assessor and T2 agent are subagents too, and a line telling them to
+ * start a T2 agent or send T2 would file it under their thread (#275 review, 5). They take the place of the
+ * host's reviewer line: a round that starts its own assessor needs no other host's route to one.
+ */
+export function subagentRoundLines(say: string, o: { worktree: string; branch: string; head: string | null; entry: string; base: string | null | undefined; roundThread: string | null | undefined; wait: RoundWait | null; reviewInbox: () => boolean }, round: Seams['subagentRound']): string | null {
+	if (!round) return null;
+	// A round that records no thread (made before wf recorded one, or adopted by no subagent) tells a
+	// subagent how to claim it (#275 re-review M2). Another thread than the recorded one is the round's
+	// assessor or T2 agent, which gets only its own text (review 5); a session that resumes the round in a
+	// new thread claims it as the round skill says.
+	if (!o.roundThread) return round.unclaimed({ wf: wfEntryCommand(o.entry) });
+	if (round.thread !== o.roundThread) return null;
+	const agentT2 = agentT2Rule(o.base);
+	// The Inbox is asked only where its answer is used: the person's T2.
+	return round.next({ say, worktree: o.worktree.replace(/\\/g, '/'), branch: o.branch, head: o.head, wf: wfEntryCommand(o.entry), base: prBaseOf(o.base), agentT2, reviewInbox: /^review: T2/.test(say) && !agentT2 && o.reviewInbox(), wait: o.wait });
+}
+
 /** Pure: the host's reviewer line under a `work assess` instruction, or null for any other instruction. */
 export function reviewerHandoffLine(say: string, o: { worktree: string; branch: string; entry: string }, handoff: Seams['reviewerHandoff']): string | null {
 	if (!handoff || !/^work assess:/.test(say)) return null;
@@ -502,9 +556,21 @@ export async function runNext() {
 		else if (stopped.kind === 'stopped') console.error(`wf serve: released idle server tree ${stopped.pid}`);
 	}
 	console.log(say);
-	const reviewer = reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
+	// The round's records with a character lost in an encoding: said, and read on (#275 live smoke 3, note 3).
+	for (const [name, text] of [['the agreement', snapshot.files.agreement], [ASSESSMENT_FILE, snapshot.files.assessment], [REVIEW_FILE, snapshot.files.review], ['BLOCKED.md', snapshot.files.blocked]] as const) {
+		const lost = replacementCharWarning(name, text);
+		if (lost) console.error(`wf next: ${lost}`);
+	}
+	const reviewInbox = () => Boolean(seams.reviewInbox && process.env.WF_NO_OPEN !== '1' && seams.reviewInbox.available());
+	const wait = seams.subagentRound ? roundWait(say, { questions: current?.questions ?? [], t1Sha: snapshot.t1.sha, inbox: Boolean(seams.inbox) && process.env.WF_NO_OPEN !== '1', wf: wfEntryCommand(snapshot.entry), branch: snapshot.branch }) : null;
+	const subagent = subagentRoundLines(say, { worktree: toplevel, branch: snapshot.branch, head: snapshot.head, entry: snapshot.entry, base: current?.base, roundThread: current?.round_thread, wait, reviewInbox }, seams.subagentRound);
+	// The claimed round thread starts its own assessor; any other thread keeps the host's reviewer line.
+	const claimed = Boolean(seams.subagentRound && current?.round_thread && seams.subagentRound.thread === current.round_thread);
+	const reviewer = claimed ? null : reviewerHandoffLine(say, { worktree: toplevel, branch: snapshot.branch, entry: snapshot.entry }, seams.reviewerHandoff);
 	if (reviewer) console.log(reviewer);
 	// The wait line is what the person owes, told verbatim; how to reach them goes on its own line.
 	const inbox = /^wait /.test(say) ? inboxNextLine(current, Boolean(seams.inbox)) : null;
 	if (inbox) console.log(inbox);
+	// Last: what a subagent round does with the instruction and the lines above it.
+	if (subagent) console.log(subagent);
 }

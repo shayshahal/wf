@@ -189,6 +189,9 @@ holds everything wf knows about it, and `index.ts` there is the only file the re
   `.wf/logs/baseline-redbase.log`; failed retention preserves the scratch for recovery.
   Readiness does not certify login, scenario data or test outcomes.
 - its round folder, base branch, round branches, people, contract-paths file, tracker note
+- `agentT2Bases`: the round bases (the PR's base branch; `*` matches within one path segment) where an independent agent may do
+  the final T2 instead of the person (`src/gates/agent-t2.ts`). Every other base keeps the person's
+  T2. JewelryX: `refactor/business-transactions` only (Shay, 2026-12-07); `dev` stays with Shay
 - `records`: the repository its round folders live in, or null while they live in the product repo
   (below)
 - `guidance`: the folder of its notes for agents, in its own repo. A note whose frontmatter has
@@ -216,6 +219,13 @@ paths as before.
   `Round-Record: <repo>@<sha>:<slug>` and the PR body a `Round record:` link.
 - T2's approval stays one `tree:` hash: the product without the rounds folder, with the round's own
   record grafted back at its folder, which is the hash the same bytes made in the repository.
+- A plain rounds folder already in the checkout is taken in; what the records repository already has
+  is kept aside in `.<rounds>-wf-aside-*`, which git ignores and no handoff counts as the round's change.
+  A checkout of the records repository that wf did not make is left in place and refused with its cause:
+  a session host makes one in each new thread when the project folder holds its own clone of the records
+  repository (T3 treats it as a nested repository, and refuses a shared child's turn once wf moves it;
+  live smoke of #275, 2026-12-08). Keep such a clone out of the host (T3: `"ignoreRepositories":
+  ["bug-reports"]` in the project folder's `t3.json`), or make the project folder's copy a wf mount.
 - `wf reap` refuses while the mount holds an unpublished record commit, keeps the mount's uncommitted
   files in `~/.cache/wf-reaped`, and removes the mount.
 - `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a
@@ -473,6 +483,89 @@ the human gate. Automatic verdict import needs an upstream session-owned snapsho
 Pi's enabled Inbox integration wakes the sending session; after a session ends, `wf inbox` in
 the round's worktree retrieves its replies. The kit without a transport, or an unavailable CLI,
 falls back to asking directly and `wf decide`. No runtime packages are needed.
+
+## A round in a T3 subagent
+
+A coordinating T3 session starts a round as a `delegate_task` subagent with its own worktree. Since
+2026-12-08 wf tells the round how to run itself to its open PR, so the coordinator is no longer in its
+critical path. wf says it only to the T3 thread that runs the round: the delegated thread
+(`T3CODE_THREAD_ID` starts `thread:delegated-task:`, with T3's credentials) whose own checkout `wf new`
+adopted, recorded as `round_thread` in `.wf/state.json` (`src/plugin/t3-round.ts`). The assessor and T2
+agent it starts are T3 subagents too and get only their own text. Rex, plain Pi, Claude Code and a
+top-level T3 thread get the same text as before. A round that records no `round_thread` (started before
+this change, or made by a subagent that cut a worktree instead of adopting its own checkout) also keeps
+its old text, plus one line in a T3 subagent: run `wf claim` if you run or resume this round. An agent
+may not do its T2 until a thread claims it. A session that resumes a round in a new T3 thread runs
+`wf claim` first: the thread it replaces is kept in `former_round_threads`, and no thread that ran the
+round may approve its T2.
+
+wf's output is not the round's task, and T3 tells a child to start no subagents unless its task says so.
+The coordinator's round brief therefore keeps one line: "this task allows you to start the assessor and
+T2 agents wf tells you to". The rest of `jx-race-audit/round-runs-itself.md` is what wf now says.
+
+| `wf next` says | The round in a T3 subagent |
+|---|---|
+| `work assess:` | starts a fresh assessor itself (`delegate_task`, role `review`, isolation `shared`, mode `async`), its task given whole with the brief command and HEAD, unless one it started for this HEAD still runs; a new one after each repair; ends its turn with `round <branch>: assessor running — nothing for you`; the assessor's completion wakes it |
+| `review: T2` | on a base in `agentT2Bases`: starts a fresh T2 agent the same way (`… T2 agent running …`); elsewhere: sends T2 to the person's Inbox with `wf review` (`… T2 waiting on the person's Inbox …`) |
+| other `wait` | what the round's open questions say, not the line's words: every question in the Inbox → ends its turn with `round <branch>: waiting on the person's Inbox (q3) — nothing for you`; recorded but not sent → `wf inbox` (T1: `wf agree`), then `wf next` again; a reply to record → records it; no route to the person (a question for someone else, no Inbox, a held round, a repro decision, …) → answers the parent with the line |
+| `wait user: PR …` | with the merge card named in the line: answers the parent once (what was built, what the assessments and T2 found, the PR URL and head, the exact `wf next`); without it: tells the parent nothing will wake the round after the merge |
+| `done:` | answers the parent once more after the merge is reconciled; leaves the reap to the parent |
+
+`wf brief assess` read by any other delegated thread ends with the assessor's handoff: it built none of
+the work, fixes nothing, starts no agents, sends nothing to the person (a question goes in its report as
+`Verdict: blocked`), checks its report with one `wf next` and ends its turn with its verdict.
+`WF_NO_OPEN=1 wf review` (the final review) in a delegated thread gives the T2 agent its steps on an
+agent-T2 base: judge the same material as the person, write the comments, a
+`t2-by: agent <thread>, project rule …` line and the verdict in REVIEW.md, run `wf review --done`,
+deliver nothing. It refuses before the round moves: on another base, in a round with no `round_thread`,
+in a thread that runs or ran the round, and for any checkpoint (`wf review --checkpoint` without
+`WF_NO_OPEN` sends a checkpoint to the person's Inbox).
+
+What wf enforces, and against whom. wf guards against an agent that cooperates but makes mistakes or
+takes a shortcut: it reuses a stale reply, approves its own work, points at the wrong round, or acts on
+a line meant for another session. wf does not promise to stop a hostile agent that forges files or
+environment variables in its own worktree: `.wf/state.json`, REVIEW.md, `.wf/review/` and the
+environment are all the agent's to write.
+
+Enforced, against that threat:
+- an assessment must name the current HEAD and be a new report after each build or repair;
+- a T2 approval is bound to the implementation it judged and needs a finished assessment; deliver
+  needs that approval. Only `wf review --done` moves a round to step pr (a `wf step pr` from the
+  command line is refused), and it records what it checked (`t2_approval` in `.wf/state.json`: the
+  person's Inbox reply, the T2 agent's confirmed thread, or the chat outside T3, with the approved
+  content). In a T3 round deliver requires that record for REVIEW.md's approval and checks who
+  approved again;
+- an approval is the person's Inbox reply only when wf recorded it under the review it sent
+  (`inbox-review: <ref>`), and the Inbox, read again at `wf review --done`, still gives that reply with
+  that verdict. What the Inbox stores with the review binds it, not REVIEW.md's lines: its thread must
+  be `wf review <round>`, and its `guide.input_sha256` must equal the hash of the guide wf kept for
+  that review (`.wf/review/guide.<ref>.json`) and the round's diff now. A reply to an earlier diff of the
+  round (before a repair) or to another round's review is refused, at its import and at every `--done`
+  in a T3 round. A hand-written `inbox-verdict:` line is not the person's;
+- `wf review --done` refuses an approval marked `t2-by: agent` off `agentT2Bases`, and an agent's
+  checkpoint approval;
+- in a T3 round it refuses every approval that is not the person's Inbox reply, except an agent's T2
+  on an `agentT2Bases` base (`src/gates/agent-t2.ts`). A T3 round is one run from a T3 subagent, or one
+  whose state says it runs in T3 (`round_thread`, or `t3: true`, which `wf new` writes for any round it
+  makes in a T3 subagent, adopted or not), whatever a later caller's environment says. The agent's T2
+  needs a recorded `round_thread`, the `t2-by:` line, and a caller whose thread T3 itself confirms
+  (`orchestrator_capabilities` answers with the thread the session's T3 credentials belong to), that
+  the `t2-by:` line names, and that has never run the round (`round_thread`, `former_round_threads`)
+  nor its build commands (`wf brief agree`, `wf brief build`, `wf step assess`: `builder_threads`). A
+  thread that runs build commands without being the round's is told to `wf claim` the round;
+- a T3 round with no Inbox, or with its code review off or unreachable, has no other route: `wf review`
+  says the person's Inbox with code review is needed, and nothing in the environment bypasses it;
+- REVIEW.md and ASSESSMENT.md are read with any line ending (LF, CRLF, a lone CR), and a record wf
+  reads that holds U+FFFD (a character lost in an encoding) is warned about.
+
+Said, not enforced:
+- that the assessor and the T2 agent built none of the work, and that each repair gets a new assessor:
+  wf cannot tell which context wrote ASSESSMENT.md or REVIEW.md;
+- anything a hostile agent forges: a fake `T3_MCP_URL` server or another thread's T3 credentials, a
+  rewritten `.wf/state.json` (its `round_thread`, `former_round_threads`, `builder_threads`, `t3` or
+  `t2_approval`, or its `step`), or a guide file and REVIEW.md section matched to a reply;
+- rounds made before `t3: true` existed (2026-12-08) that record no `round_thread`: with the T3
+  environment cleared, wf takes them for rounds outside T3.
 
 ## Self-checks
 

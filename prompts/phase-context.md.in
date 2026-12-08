@@ -4,9 +4,7 @@
   workspace. Run `wf notes` once in this context. Do what its workspace-binding guidance says before
   you work. Keep the configured entry that the commands below use. A shell cwd alone does not bind
   the file tools.
-- **Saved inputs.** Read `{{folder}}/TICKET.md` for the request, thread, attachments and scope.
-  Read the whole working document `{{folder}}/{{file}}` for verification, evidence and recorded
-  decisions. Follow its log and capture links. Agreement creates the records that are missing.
+- **Saved inputs.** {{savedInputs}} Follow its log and capture links. Agreement creates the records that are missing.
   Build and assessment use the records that exist. The excerpts below help you orient. They do not
   replace the files or their sources.
 - **Instruction scope.** Do only the {{phase}} work below. The earlier phase procedures are not

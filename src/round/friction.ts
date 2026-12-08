@@ -80,10 +80,10 @@ export function frictionLine({ state, checksLog, eventsLog, reviewText, end }: {
 	const refusals = jsonLines<{ cmd: string; msg: string; kind?: unknown }>(eventsLog);
 	// A refusal wf made before it read the round — argv it will not take, a worktree with no round in it
 	// — is not the round's business, and counting it as wf stepping in inflated the record (BJEW-461,
-	// 2026-10-06: 3 of its 7 were `usage: wf decide [--q <n>]` and `invalid step ""`). Counted apart,
-	// and left out of the messages after the colon, which should say what wf ruled about the round.
+	// 2026-10-06: 3 of its 7 were `usage: wf decide [--q <n>]` and `invalid step ""`). Not counted at all:
+	// a usage error is the caller's slip, not wf stepping in (#275 live smoke 2, note 7: `wf reap` with no
+	// branch printed its usage, and the reap's own record counted the call).
 	const about = refusals.filter((r) => r.kind !== 'caller');
-	const away = refusals.length - about.length;
 	const verdicts = [...(reviewText ?? '').matchAll(/^verdict:\s*(\S+)\s*$/gm)].map((m) => m[1]).filter((v) => v !== 'pending');
 	const pushRefused = (reviewText?.match(/refused by the project's pre-push hook/g) ?? []).length;
 	const questions = (state?.answered?.length ?? 0) + (state?.questions?.length ?? 0);
@@ -93,11 +93,29 @@ export function frictionLine({ state, checksLog, eventsLog, reviewText, end }: {
 		history.length ? timeInSteps(history, end).join(', ') : 'steps not recorded',
 		`visits: ${visitsPerStep(state?.history).join(', ') || 'none'}`,
 		`checks ${checks.length} (${checks.filter((c) => c.result !== 'green').length} red${environment ? `, ${environment} environment` : ''})${unstable ? `, repro unstable ${unstable}` : ''}`,
-		`wf refused ${refusals.length}${away ? ` (${away} not about the round)` : ''}${about.length ? `: ${[...new Set(about.map((r) => `${r.cmd}: ${r.msg}`.slice(0, 120)))].slice(0, 3).join('; ')}` : ''}`,
+		refusedPart(about.map((r) => atWord(`${r.cmd}: ${r.msg}`, 160))),
 		`questions ${questions}`,
 		`T2 ${verdicts.length - pushRefused} (${verdicts.filter((v) => v === 'changes-requested').length - pushRefused} changes-requested), push refused ${pushRefused}`,
 	];
 	return `- ${parts.join(' | ')}`;
+}
+
+// Pure: `text` cut to at most `max` characters at a word boundary, marked with an ellipsis (#275 live smoke 3,
+// note 6: the record cut a refusal mid-word, "the `t2-by: agent <thread>,").
+export function atWord(text: string, max: number): string {
+	const flat = text.replace(/\s+/g, ' ').trim();
+	if (flat.length <= max) return flat;
+	const cut = flat.slice(0, max - 1);
+	const space = cut.lastIndexOf(' ');
+	return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:—-]+$/, '')}…`;
+}
+
+// Pure: the record's refusal part: the refusals about the round, the first three different messages, then
+// how many more (live smoke of #275, 2026-12-08: the count is of what the line lists).
+export function refusedPart(about: readonly string[]): string {
+	const unique = [...new Set(about)];
+	const listed = unique.length ? `: ${unique.slice(0, 3).join('; ')}${unique.length > 3 ? `; and ${unique.length - 3} other message${unique.length - 3 === 1 ? '' : 's'}` : ''}` : '';
+	return `wf refused ${about.length}${listed}`;
 }
 
 // Pure: the .wf/events.log line for a wf command that exited non-zero in a round. `wf check` is left

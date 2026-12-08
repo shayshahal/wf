@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // status.ts — wf status [--json|--inspect]: one table row per git worktree:
-// round · class · step · waiting_on · age · PR#/state · stack <url>|:port ✓|✗. waiting_on=shay first, marked ← YOU.
+// round · class · step · waiting_on · age · PR#/state · stack <url>|:port ✓|✗. waiting_on=shay first, marked ← waiting on you.
 // `--inspect` adds, for each round, what is on it now (#114): the agreement, the in-flight diff
 // (staged + unstaged + untracked), the last check evidence, the facts and the session/artifact refs.
 // `wf status --all` is the morning screen instead: every worktree that holds a round,
@@ -29,7 +29,8 @@ type BasePortFor = (branch: string) => number | Promise<number>;
 type ProbeStack = (port: number) => boolean | Promise<boolean>;
 type SlugFor = (branch: string) => string | Promise<string>;
 
-export const WF_YOU_MARKER = '← YOU';
+// Live smoke of #275 (2026-12-08): "← YOU" read as "your round"; the row waits on the person.
+export const WF_YOU_MARKER = '← waiting on you';
 
 export function formatAgeSince(since: string | undefined, now = Date.now()): string {
   const m = Math.max(0, Math.round((now - Date.parse(since as string)) / 60000));

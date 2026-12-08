@@ -41,6 +41,13 @@ export const baseBranch: string = 'dev';
 export const roundBranches: string[] = ['fix/*', 'feat/*'];
 // Release branches rounds are also built on (a ticket labelled v1.1); wf new looks for earlier work on them too.
 export const releaseBranches: string[] = ['v[0-9]*'];
+// The round bases (the branch a round's PR goes into, a glob, without origin/) whose final T2 an
+// independent agent may do instead of the person (src/gates/agent-t2.ts). Every other base keeps the
+// person's T2. Shay's ruling of 2026-12-07 for the refactor's rounds, «do 1 for the t2 change»: an
+// agent that built none of the round reads the diff, the agreement and ASSESSMENT.md and records the
+// verdict; Shay merges the PR into the refactor branch and reviews it at his checkpoints. Rounds into
+// dev keep his own T2.
+export const agentT2Bases: string[] = ['refactor/business-transactions'];
 // Each round's folder is <roundsDir>/<slug> (the project's bug-reports/README.md).
 export const roundsDir: string = 'bug-reports';
 // The repository the round folders live in, seen at <roundsDir>/ in every checkout (src/round/records.ts),

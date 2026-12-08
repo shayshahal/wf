@@ -13,6 +13,8 @@ from the wf root for the visual presentation (show, don't narrate; ASD-STE100).
 The builder can agree and implement in the current context. The assessment needs a fresh reviewer
 context that did not build the implementation.
 - Use an available subagent, another session or another harness.
+- A round that runs as a subagent starts its own assessor, as the host lines of `wf next` say. Each
+  assessment gets a new assessor, also after a repair.
 - These do not establish independence: an agent name, a different model, a rewritten report.
 - If no independent context is available, save this handoff. Report that blocker.
 
@@ -146,3 +148,40 @@ Done when the verdict is recorded on the actual material that you showed, and th
 - The final T2 approves the delivery through `wf deliver`. That command rechecks freshness and
   reconciles the remote effects. It rebases onto a moved base. Only an identical patch keeps the
   approval.
+
+### Agent T2
+
+The person does T2. The project can name round bases where an independent agent can do the final
+T2 instead (`agentT2Bases` in the project's `index.ts`). On every other base, T2 stays with the
+person. A checkpoint review always stays with the person.
+
+The T2 agent:
+- did not build the round and did not write its assessments
+- runs `WF_NO_OPEN=1 wf review <branch>` in the worktree of the round, and does what it prints
+- judges the same material as the person: the diff, the agreement, the assessment, the evidence and
+  what is not measured
+- writes its comments, a `t2-by:` line that names itself and the project rule, and its verdict in
+  `REVIEW.md`, then runs `wf review <branch> --done`
+- does not deliver, post or merge
+
+An approval is the person's Inbox reply only when wf recorded it under the review it sent
+(`inbox-review:`), and the Inbox still gives that reply at `wf review --done`, for a review filed under
+`wf review <round>` of the round's diff now. Never write an `inbox-verdict:` line yourself.
+
+`wf review --done` refuses these approvals:
+- an approval with a `t2-by: agent` line on a base that the project does not name
+- an agent's approval of a checkpoint
+- in a T3 round (a host's subagent, or a round that records its thread), an approval that is not the
+  person's Inbox reply, on a base that the project does not name, and for every checkpoint
+- in a T3 round, on a named base: an approval without the `t2-by:` line, one in a round that records
+  no thread (`wf claim` records one), one whose thread T3 does not confirm, one whose `t2-by:` line
+  names another thread, and one from a session that runs or ran the round or ran its build commands
+
+Only `wf review --done` moves the round to delivery: never run `wf step pr` yourself.
+
+A T3 round with the Inbox's code review off has no route for T2: the person turns it on, then the round
+runs `wf review`.
+
+wf guards against an agent that makes mistakes or takes a shortcut, not against one that forges the
+round's files or environment. wf cannot tell which context wrote a verdict. That the T2 agent built
+none of the round is the responsibility of the session that starts it.

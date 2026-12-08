@@ -110,7 +110,10 @@ export function adoptionGap({ binding, facts, branch }: { binding: SessionWorksp
 	if (binding.attached !== true) return refused(`this session is bound to the project root (${binding.path}), not a checkout of its own; --here never makes the project's root checkout a round. Run wf new <branch> without --here for a new worktree`);
 	if (!samePath(facts.top, binding.path)) return refused(`the shell is in ${facts.top}, but this session is bound to ${binding.path}; run wf new --here from the bound checkout (a shell cd does not move the session)`);
 	if (facts.main && samePath(facts.top, facts.main)) return refused(`${facts.top} is the repository's main checkout; a round never runs in it`);
-	if (facts.current === null) return refused('HEAD is detached; adoption needs the branch the host created');
+	// The host's own name for the branch is the way back (live smoke of #275, 2026-12-08: the line named none).
+	if (facts.current === null) return refused(binding.branch
+		? `HEAD is detached; adoption needs the branch the host created, ${binding.branch}: run git switch ${binding.branch}, then wf new again`
+		: 'HEAD is detached, and the session host names no branch for this checkout; adoption needs the branch the host created: switch to it, then run wf new again');
 	if (protectedBranch(facts.current, facts.defaultBranch)) return refused(`this checkout is on ${facts.current}, a base or deploy branch; it is never renamed into a round`);
 	if (protectedBranch(branch, facts.defaultBranch)) return refused(`${branch} is a base or deploy branch; name the round's own branch`);
 	// A half-done adoption of this same branch: the record was written right after the rename, and setup,
