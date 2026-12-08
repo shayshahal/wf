@@ -232,9 +232,12 @@ paths as before.
   `wf ticket none` marks the round ticketless (no tracker note, nothing for `wf post`), whatever its id
   or branch names. JewelryX takes only `JX-<n>` keys, and refuses `none` on a `fix/*` branch, whose
   commit-msg hook needs a key in every subject. Each change is kept (`ticket_changes`) and shown in
-  REVIEW.md's header and the PR body. Refused once T2 approved (step pr on), or once the PR, the merge,
-  the round record or the tracker note exists. It says when TICKET.md's heading, which titles the PR,
-  still names the old ticket.
+  REVIEW.md's header and the PR body. Before `wf review` any change is taken; while T2 reviews or has
+  approved it is refused. Once the PR is open or merged, and nothing has reached the tracker (no
+  `(posted)` section, no `post_completion`), `none` moves the unposted note to `.wf/unposted-notes/`
+  and a corrected key (one for one) re-keys it; `wf ticket` prints the line to add to the PR's
+  description. Once anything was posted, or while a merge is under way, it is refused. It says when
+  TICKET.md's heading, which titles the PR, still names the old ticket.
 - `wf records` mounts (or refreshes) the records in any checkout, a round or not: the one command a
   teammate runs. `wf records seed <ref> [--dry-run]` copies a commit's record files into the records
   repository (adds only); `wf records move` moves an open round's folder out of its branch, carrying a
