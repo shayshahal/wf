@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WF_ROOT } from '../../src/paths.ts';
 import { basePortForBranch } from '../../src/worktrees/worktree.ts';
-import { installShim, SHIM_CMD, SHIM_SH, REPRO_CONFIG, REPRO_GLOBAL_SETUP, reproConfig, verifyStackEnv, VERIFY_SKILL, writeReproConfig } from './round.ts';
+import { installShim, linkVerifySkill, SHIM_CMD, SHIM_SH, REPRO_CONFIG, REPRO_GLOBAL_SETUP, reproConfig, verifyStackEnv, VERIFY_SKILL, writeReproConfig } from './round.ts';
 
 let failures = 0;
 const check = (name: string, cond: unknown, detail = '') =>
@@ -207,6 +207,27 @@ check('agreementCaseGap is what the agreement gap asks', agreementCaseGap({ bran
   git('checkout', '-q', '-b', 'fix/from-rel');
   check('release round: judged against the project base, the release oracle edit is refused', guard()?.includes('verification/a.spec.ts') === true);
   check('release round: judged against its own base (rel), nothing is refused', protectedFilesGap(repo, 'rel') === null);
+  rmSync(repo, { recursive: true, force: true });
+}
+
+// The verify skill's links go with their worktree (2026-12-09: on Windows `git worktree remove` left
+// each junction's folder behind). A relative symlink is removed with the checkout; the skill stays.
+{
+  const repo = mkdtempSync(join(tmpdir(), 'wf-verify-link-'));
+  const git = (...args: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.email=a@b', '-c', 'user.name=a', ...args], { stdio: 'pipe' });
+  git('init', '-q', '-b', 'dev');
+  mkdirSync(join(repo, VERIFY_SKILL), { recursive: true });
+  writeFileSync(join(repo, VERIFY_SKILL, 'SKILL.md'), 'x');
+  writeFileSync(join(repo, '.gitignore'), '.pi/\n.claude/\n.agents/\n');
+  git('add', '.');
+  git('commit', '-q', '-m', 'base');
+  const tree = `${repo}-wt`;
+  git('worktree', 'add', '-q', '--detach', tree);
+  const linked = linkVerifySkill(tree);
+  check('verify skill: linked into the three skill folders', linked.length === 3 && existsSync(join(tree, '.claude', 'skills', 'verify-jewelryx', 'SKILL.md')), linked.join(', '));
+  git('worktree', 'remove', tree);
+  check('verify skill: git worktree remove leaves no folder behind', !existsSync(tree));
+  check('verify skill: the skill itself is intact', existsSync(join(repo, VERIFY_SKILL, 'SKILL.md')));
   rmSync(repo, { recursive: true, force: true });
 }
 
