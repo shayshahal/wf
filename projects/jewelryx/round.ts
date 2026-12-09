@@ -1,7 +1,7 @@
 // projects/jewelryx/round.ts — what a new JewelryX round gets besides its folder (index.ts newRound).
 import { existsSync, lstatSync, mkdirSync, readFileSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import type { Origins } from './index.ts';
 import type { RemovalStep } from '../../src/seams.ts';
 
@@ -30,6 +30,19 @@ export function unlinkCompetingSkills(worktree: string): string[] {
 // project. Linked here, in Shay's worktrees only, not by link-tools: that would show the team a
 // second "verify B2B" skill next to v1's (the plan's Constraint). A base without it links nothing.
 export const VERIFY_SKILL = 'docs/agents/verify-jewelryx';
+
+// A relative directory symlink, as the project's link-tools makes (jeweleryx #1233): `git worktree
+// remove` on Windows cannot delete a junction, so each removed worktree left its skill folders behind
+// (18 of them under ~/work/wt on 2026-12-09). Windows without Developer Mode or admin rights refuses
+// a symlink (EPERM); a junction needs neither, so it is the fallback.
+function linkDirectory(target: string, link: string): void {
+	try {
+		symlinkSync(relative(dirname(link), target), link, 'dir');
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== 'EPERM') throw error;
+		symlinkSync(target, link, 'junction');
+	}
+}
 export function linkVerifySkill(worktree: string): string[] {
 	const target = join(worktree, VERIFY_SKILL);
 	if (!existsSync(target)) return [];
@@ -38,7 +51,7 @@ export function linkVerifySkill(worktree: string): string[] {
 		const link = join(worktree, dir, 'verify-jewelryx');
 		if (existsSync(link)) continue;
 		mkdirSync(join(worktree, dir), { recursive: true });
-		symlinkSync(target, link, 'junction'); // as link-tools does: a junction needs no admin rights on Windows
+		linkDirectory(target, link);
 		linked.push(`${dir}/verify-jewelryx`);
 	}
 	return linked;
