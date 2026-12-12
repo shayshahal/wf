@@ -54,9 +54,17 @@ adopts it too; `--new-worktree` cuts a separate worktree on purpose.
   directory (`wf-host-owned/`) before the rename. A failure after the rename is resumed by running the same
   command again.
 - Reap of an adopted round stops what the round started, runs teardown, archives the record and removes
-  `.wf/`. The checkout and branch stay (the host made them, and Git cannot delete a checked-out branch);
-  remove them through the host. No reap removes a recorded host checkout: not a repeat reap, a forced one, a
-  journal recovery, a moved checkout (found by its branch), or a machine plan. Each plan step declares what
+  `.wf/`. Inside a T3 thread (its MCP credentials in the environment) reap then archives every active T3
+  thread whose worktree is that checkout, children first (an archived thread cannot receive messages, so T3
+  does not recreate the checkout), runs `git worktree remove` without `--force`, deletes a merged round's
+  branch and forgets the record (src/worktrees/host-checkout.ts, src/plugin/t3-threads.ts). A refused
+  archive, a dirty tree or a folder a live session holds (Windows) stops it with what to run again; the
+  round's own reap keeps its checkout for the coordinator's `wf reap <branch>`; `wf reap --released` does
+  every released checkout (dry unless `WF_FORCE_REAP=1`). T3's `worktreeSettledAfterDays` is not used: it
+  removes a settled round that still waits on its merge (2026-12-12).
+- Outside T3 the checkout and branch stay (the host made them, and Git cannot delete a checked-out branch);
+  remove them through the host. There, no reap removes a recorded host checkout: not a repeat reap, a forced
+  one, a journal recovery, a moved checkout (found by its branch), or a machine plan. Each plan step declares what
   it removes (`removes`, `seams.ts`); reap refuses a step that removes the checkout, or a folder holding it,
   or declares nothing. The guard fails closed on an omission, not on a false declaration.
 - If the host removed the checkout first, `wf reap <branch>` still releases the stack, database and routes

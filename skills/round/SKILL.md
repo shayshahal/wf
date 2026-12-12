@@ -27,7 +27,8 @@ binding rules for start, resume and cleanup.
   `--here` does. Do not cut a second worktree beside it: this session can never be bound to that
   one. `--new-worktree` cuts one on purpose, for a round another session will run. If the host
   removes that checkout before the reap, `wf reap <branch>` still releases the round's stack and
-  database. Reap never removes the checkout.
+  database. Reap from a T3 thread archives the host's threads on the checkout and removes it once the
+  round is released; elsewhere it leaves the checkout to the host.
 - Keep the entry that created the worktree. `wf status --inspect` and the entry refusals name it.
 - A different harness can use the same entry.
 - A different machine configuration is not automatically interchangeable.

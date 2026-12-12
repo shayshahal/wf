@@ -257,7 +257,8 @@ export function recordHostOwned(path: string, record: Omit<HostOwned, 'path'>, c
 	return file;
 }
 
-function hostOwnedRecords(common: string): HostOwnedEntry[] {
+/** Every host-owned record in the repository's common Git directory. */
+export function hostOwnedRecords(common: string): HostOwnedEntry[] {
 	const dir = join(common, HOST_OWNED);
 	let names: string[];
 	try { names = readdirSync(dir).filter((name) => name.endsWith('.json')); } catch {
