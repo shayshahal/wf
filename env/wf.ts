@@ -1,8 +1,9 @@
 // env/wf.ts — Shay's wf: the kit (../src/run.ts) with his machine plugged into its seams (../src/seams.ts):
 // worktrunk and its hooks, the one MongoDB the worktrees' databases share, portless, plannotator,
-// rex, and self-update from shayshahal/wf. ~/bin/wf and worktrunk's hooks run it
+// rex, herdr, and self-update from shayshahal/wf. ~/bin/wf and worktrunk's hooks run it
 // through env/wf.mjs; the team's plugin runs the kit's own ../wf.mjs (kit and env plan, 2026-09-27).
 import { run } from '../src/run.ts';
+import { herdrWorkspaceHandoff, runHerdrWorkspaces } from './adapters/herdr-workspaces.ts';
 import { sessionOpener } from './adapters/opener.ts';
 import { processCwds } from './adapters/processes.ts';
 import { rexReviewerHandoff, rexWorkspaceHandoff, runRexWorkspaces } from './adapters/rex-workspaces.ts';
@@ -25,7 +26,8 @@ export async function runEnvWf(entry: string, argv: string[]) {
 
 	const env = { ...process.env };
 	const models = piModelsForProvider(env.PI_PROVIDER);
-	const workspaceHandoff = rexWorkspaceHandoff(env);
+	// Herdr first: a Herdr terminal inside a Rex pane is still driven through Herdr's spaces (Shay, 2026-12-12).
+	const workspaceHandoff = herdrWorkspaceHandoff(env) ?? rexWorkspaceHandoff(env);
 	const reviewerHandoff = rexReviewerHandoff(env);
 	await run(argv, {
 		entry,
@@ -41,6 +43,7 @@ export async function runEnvWf(entry: string, argv: string[]) {
 		...(reviewerHandoff ? { reviewerHandoff } : {}),
 		processCwds,
 		commands: {
+			herdr: runHerdrWorkspaces,
 			rex: runRexWorkspaces,
 			hook: async (a) => (await import('./hook.ts')).runHook(a),
 			update: async () => (await import('./update.ts')).runUpdate(),
