@@ -519,8 +519,6 @@ try {
 	assert.match(adoptedBranchLine('fix/m', 'C:\\h\\c', true), /^local branch fix\/m: not deleted — .* checkout C:\/h\/c\. To delete it now \(the PR is merged; the checkout is done\): git -C "C:\/h\/c" switch --detach && git -C "C:\/h\/c" branch -D fix\/m$/);
 	const archive = join(home, '.cache', 'wf-reaped', slugForBranch(round));
 	assert.equal(JSON.parse(readFileSync(join(archive, '.wf/state.json'), 'utf8')).adopted.from, 'chore/probe-thing');
-	const ledger = readFileSync(join(home, '.cache', 'wf-reaped', 'ROUNDS.md'), 'utf8').split('\n').filter((l) => l.startsWith('- '));
-	assert.equal(ledger.length, 1, `one friction line across the failed and the retried reap: ${ledger.join(' | ')}`);
 	// The reap marks the record released; it stays while the checkout exists.
 	assert.ok(recordOf(fresh)?.reaped, 'the record is marked reaped');
 	// A second reap, forced, from another session (the parent, bound to the project root) and from a

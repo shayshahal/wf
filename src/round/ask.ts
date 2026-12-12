@@ -20,10 +20,9 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { refuseCaller } from '../refusal.ts';
 import { appendDecision, agreementPathOf } from './step.ts';
-import { stepHistory } from './friction.ts';
 import { people } from '../project.ts';
 import { revisionSha } from './agreement.ts';
-import { readState, roundFile, toplevelOf, writeState } from './state.ts';
+import { readState, roundFile, stepHistory, toplevelOf, writeState } from './state.ts';
 import type { Question, State } from './state.ts';
 import { isAssessmentRulingSource } from './agreement.ts';
 import { isT1 } from '../gates/agree-inbox.ts';

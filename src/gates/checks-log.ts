@@ -1,4 +1,4 @@
-// checks-log.ts — the checks.log protocol, shared by its producer and the step/status/friction readers.
+// checks-log.ts — the checks.log protocol, shared by its producer and the step/status readers.
 // The three readers previously carried their own partial schema and JSONL loop. Keep legacy sparse
 // records and append order here; workflow decisions still belong to the commands that use them.
 
