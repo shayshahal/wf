@@ -40,13 +40,15 @@ export const t1Thread = (round: string) => `wf agree ${round}`.slice(0, 120);
  * beside the message; `unasked` the additions no source asked for (JX-1367: each decided at T1 on its own);
  * `replaces` the sha of a T1 this one replaces, when the material changed after it was sent.
  */
-export function t1Body(o: { round: string; agreement: string; sha: string; material: string; unasked: readonly string[]; replaces: string | null }): string {
+export function t1Body(o: { round: string; agreement: string; sha: string; material: string; unasked: readonly string[]; replaces: string | null; decisions?: readonly string[] }): string {
+	const decided = o.decisions ?? [];
 	const name = o.material.split(/[\\/]/).pop();
 	return [
 		`T1 for \`${o.round}\`: the agreed material of its ${o.agreement} is attached as [${name}](${o.material.replace(/\\/g, '/')}). Comment on its lines there, or say it in your reply.`,
 		...(o.replaces === null ? [] : ['', o.replaces === o.sha
 			? `This asks T1 again: your reply to the earlier one picked neither ${T1_APPROVE} nor ${T1_CHANGES}.`
 			: `This replaces the T1 sent for agreement-sha \`${short(o.replaces)}\`: the agreed material changed since.`]),
+		...(decided.length ? ['', 'Decisions, biggest first:', ...decided.map((d, i) => `${i + 1}. ${d}`), '', `Read down until you disagree. A reply of the number and the letter of an alternative (\`2B\`) asks for changes: it keeps the decisions above it, takes alternative B for that one, and leaves the ones below it as unread.`] : []),
 		...(o.unasked.length ? ['', 'Not asked for by any source — decide each one here:', ...o.unasked.map((item) => `- ${item}`)] : []),
 		'',
 		':::question',
@@ -66,8 +68,15 @@ export function t1Body(o: { round: string; agreement: string; sha: string; mater
 /** Pure: the verdict the person picked on the T1 card, from their reply, or null when they picked neither. */
 export function t1Verdict(reply: QuestionReply | undefined): T1Verdict | null {
 	const picked = reply?.answers?.find((a) => a.selected.length === 1)?.selected[0];
-	return picked === T1_APPROVE ? 'approved' : picked === T1_CHANGES ? 'changes-requested' : null;
+	if (picked === T1_APPROVE) return 'approved';
+	if (picked === T1_CHANGES) return 'changes-requested';
+	// A `2B` reply (t1Body) asks for changes. Only a card pick approves; words never do.
+	const words = [...(reply?.answers ?? []).flatMap((a) => a.selected), reply?.text ?? ''];
+	return words.some((w) => DECISION_REPLY.test(w)) ? 'changes-requested' : null;
 }
+
+/** `2B`, `Other: 3c`, `Answer: 1B — shorter text`: the first decision the person disagrees with, and the alternative they want. */
+export const DECISION_REPLY = /^\s*(?:(?:other|answer)\s*:\s*)?\d{1,2}[a-z]\b/im;
 
 /**
  * Pure: what the T1 question `q` asks of the round now, given the agreed material's current sha.

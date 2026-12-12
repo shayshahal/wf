@@ -14,7 +14,7 @@ import { openInEditor, opensWindows } from '../worktrees/editor.ts';
 import { resolveWorktree } from '../worktrees/worktree.ts';
 import { roundWorkspaceGap } from '../worktrees/session-workspace.ts';
 import { agreementApprovalBinding, appendDatedSection, devUrlsFor, foldFeedbackLine, readVerdict, renderHeader, renderSkeleton, VERDICTS } from './review-format.ts';
-import { agreementGap, agreementPath, agreementSha, AGREEMENT_REVIEW_FILE, consequential, concisenessGap, notAskedFor, notAskedForGap, section, t2WalkRecipeGap } from '../round/agreement.ts';
+import { agreementGap, agreementPath, agreementSha, AGREEMENT_REVIEW_FILE, consequential, concisenessGap, decisions, notAskedFor, notAskedForGap, section, t2WalkRecipeGap } from '../round/agreement.ts';
 import { seams } from '../seams.ts';
 import { readState, roundFile, writeState } from '../round/state.ts';
 import type { Question, State } from '../round/state.ts';
@@ -162,7 +162,7 @@ export async function runAgree(argv: string[]): Promise<void> {
 		if (!existsSync(file) || agreementApprovalBinding(readFileSync(file, 'utf8')).agreementSha !== sha) {
 			appendDatedSection(file, renderSkeleton({ round, klass, agreementSha: sha, urls: devUrlsFor(worktree) }));
 		}
-		return sendT1(inbox, { worktree, round, sha, file, agreement: agreement.split(/[\\/]/).pop() ?? 'AGREEMENT.md', extract: toAnnotate, unasked });
+		return sendT1(inbox, { worktree, round, sha, file, agreement: agreement.split(/[\\/]/).pop() ?? 'AGREEMENT.md', extract: toAnnotate, unasked, decisions: consequential(klass) ? decisions(text) : [] });
 	}
 	if (seams.presentation) {
 		// Native tools belong to the calling session. Prepare the bound record without inventing a verdict.
@@ -214,7 +214,7 @@ export function closeOpenT1(state: State, sha: string, answer: string, now = new
  * choice) is withdrawn as superseded, and the new message lands in the thread of the last one sent and
  * closes its card (`supersedes`), so the person never answers material that is gone.
  */
-export function askT1(state: State, worktree: string, o: { sha: string; round: string; agreement: string; material: string; unasked: readonly string[] }, now = new Date().toISOString()): { state: State; question: Question; reused: boolean } {
+export function askT1(state: State, worktree: string, o: { sha: string; round: string; agreement: string; material: string; unasked: readonly string[]; decisions?: readonly string[] }, now = new Date().toISOString()): { state: State; question: Question; reused: boolean } {
 	const open = (state.questions ?? []).filter(isT1);
 	const same = open.find((q) => t1ShaOf(q) === o.sha && t1State(q, o.sha).kind !== 'no-verdict');
 	if (same) return { state, question: same, reused: true };
@@ -224,7 +224,7 @@ export function askT1(state: State, worktree: string, o: { sha: string; round: s
 	const replaced = sentCards.at(-1) ?? null;
 	const added = addQuestion(next, { to: 'user', text: t1QuestionText(o.sha), source: t1Source(o.sha) }, now);
 	const asked = added.questions.at(-1)!;
-	const body = t1Body({ round: o.round, agreement: o.agreement, sha: o.sha, material: o.material, unasked: o.unasked, replaces: replaced ? t1ShaOf(replaced) : null });
+	const body = t1Body({ round: o.round, agreement: o.agreement, sha: o.sha, material: o.material, unasked: o.unasked, decisions: o.decisions, replaces: replaced ? t1ShaOf(replaced) : null });
 	const envelope = askEnvelope(worktree, asked, { body, subject: `T1: ${o.round}`, ...(replaced?.inbox ? { replyTo: replaced.inbox.ref } : { thread: t1Thread(o.round) }), attachments: [o.material] });
 	const question: Question = { ...asked, inbox_message: replaced?.inbox ? { ...envelope, supersedes: sentCards.map((q) => q.inbox!.ref) } : envelope };
 	return { state: { ...added, questions: [...added.questions.slice(0, -1), question] }, question, reused: false };
@@ -232,7 +232,7 @@ export function askT1(state: State, worktree: string, o: { sha: string; round: s
 
 // T1 in the person's Inbox: record the question, send it, and say where it is. A reply already in is
 // read first, and may be T1's verdict.
-async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string; sha: string; file: string; agreement: string; extract: string; unasked: readonly string[] }): Promise<void> {
+async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string; sha: string; file: string; agreement: string; extract: string; unasked: readonly string[]; decisions: readonly string[] }): Promise<void> {
 	const { worktree, round, sha, file } = o;
 	// A T1 this send replaces whose last send ended without an answer may be in the Inbox with no ref to
 	// close its card by. Retry it first: under its key the Inbox answers with the message if it landed (and
@@ -256,7 +256,7 @@ async function sendT1(inbox: QuestionInbox, o: { worktree: string; round: string
 	copyFileSync(o.extract, material);
 	const asked = { question: null as Question | null, reused: false };
 	writeState(worktree, (s) => {
-		const result = askT1(s, worktree, { sha, round, agreement: o.agreement, material, unasked: o.unasked });
+		const result = askT1(s, worktree, { sha, round, agreement: o.agreement, material, unasked: o.unasked, decisions: o.decisions });
 		Object.assign(asked, result);
 		return result.state;
 	});

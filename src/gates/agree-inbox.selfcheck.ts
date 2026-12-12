@@ -48,6 +48,16 @@ assert.equal(t1Verdict(reply([])), null, 'Other, or a note only: no pick');
 assert.equal(t1Verdict(reply(['Approve', 'Changes requested'])), null);
 assert.equal(t1Verdict(undefined), null);
 
+// ── decisions first: listed biggest first, a `2B` reply asks for changes, words never approve
+const listed = t1Body({ round: 'fix/r', agreement: 'AGREEMENT.md', sha: SHA, material: 'm', unasked: [], replaces: null, decisions: ['keep one ledger row per movement', 'credit on approval, not on payment'] });
+assert.match(listed, /^Decisions, biggest first:\n1\. keep one ledger row per movement\n2\. credit on approval, not on payment$/m);
+assert.match(listed, /`2B`/);
+assert.doesNotMatch(t1Body({ round: 'fix/r', agreement: 'AGREEMENT.md', sha: SHA, material: 'm', unasked: [], replaces: null }), /Decisions, biggest first/, 'no Choice bullet, no list');
+assert.equal(t1Verdict(reply([], '2B')), 'changes-requested');
+assert.equal(t1Verdict(reply(['Other: 3c — keep the old label'])), 'changes-requested');
+assert.equal(t1Verdict(reply(null, 'Answer: 1B')), 'changes-requested');
+assert.equal(t1Verdict(reply([], 'looks fine, 2 tests')), null, 'a number without a letter is not a decision reply');
+
 // ── what the question asks now
 assert.equal(t1State(q(), SHA).kind, 'unsent');
 assert.equal(t1State(q({ inbox: { ref: 'msg_1', url: 'u' } }), SHA).kind, 'waiting');
