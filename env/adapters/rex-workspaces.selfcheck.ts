@@ -49,7 +49,7 @@ if (basename(process.execPath).toLowerCase().startsWith('rex')) {
  fail();
 }
 `);
-	const env = { ...process.env, REX_BLOCK: 'block:fixture', PATH: `${bin}${delimiter}${process.env.PATH}`, NODE_OPTIONS: `--import=${pathToFileURL(peer).href}` };
+	const env = { ...process.env, HC_TERMINAL_ID: '', REX_BLOCK: 'block:fixture', PATH: `${bin}${delimiter}${process.env.PATH}`, NODE_OPTIONS: `--import=${pathToFileURL(peer).href}` };
 	const invoke = (argv: string[], extra: NodeJS.ProcessEnv = {}, target = entry) => spawnSync(process.execPath, [target, ...argv], { cwd: repo, env: { ...env, ...extra }, encoding: 'utf8', timeout: 30_000 });
 	const output = (result: ReturnType<typeof invoke>) => `${result.stdout}\n${result.stderr}`;
 	check('pure: label, discovery parse and the Rex-terminal test', () => {

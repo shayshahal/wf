@@ -8,10 +8,11 @@
 // label is also how a lost `window new` reply is reconciled: discovery after the call either sees the
 // tab or it does not. Renaming the tab makes the next open create a new one, never a wrong reuse.
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
 import { basename } from 'node:path';
-import { listWorktrees, worktreePathKey } from '../../src/worktrees/worktree-registry.ts';
 import type { WorktreeEntry } from '../../src/worktrees/worktree-registry.ts';
+import { registeredCheckout, roundAgentName, roundAgentPrompt } from './round-agent.ts';
+
+export { roundAgentName };
 import type { Seams } from '../../src/seams.ts';
 import { t3WorkspaceHandoff } from '../../src/plugin/t3code.ts';
 
@@ -68,25 +69,9 @@ function discover(session: string, label: string, cwd: string): { kind: 'tabs'; 
 	return tabs ? { kind: 'tabs', tabs } : refused('wf rex: invalid session view. No tab opened.');
 }
 
-// Git owns path and branch authority. Only an existing, registered, non-bare checkout is opened.
-function registeredCheckout(cwd: string, path: string): { kind: 'checkout'; entry: WorktreeEntry } | RexFailure {
-	let physical: string;
-	try { physical = realpathSync.native(path); }
-	catch { return refused('wf rex: target checkout does not exist. No tab opened.'); }
-	let trees: WorktreeEntry[];
-	try { trees = listWorktrees(cwd); }
-	catch { return refused('wf rex: cannot read Git checkout registration. No tab opened.'); }
-	try {
-		const key = worktreePathKey(physical);
-		const entry = trees.find((t) => worktreePathKey(t.path) === key);
-		if (!entry || entry.bare) return refused('wf rex: target must be an existing registered non-bare checkout of this repository. No tab opened.');
-		return { kind: 'checkout', entry: { ...entry, path: physical } };
-	} catch { return refused('wf rex: checkout path identity is unavailable. No tab opened.'); }
-}
-
 /** Open or reuse a background tab for an existing checkout; never creates, removes or focuses. */
 export function openRexCheckout(input: { cwd: string; path: string }): RexOpenResult {
-	const checkout = registeredCheckout(input.cwd, input.path);
+	const checkout = registeredCheckout(input.cwd, input.path, 'wf rex', 'No tab opened.');
 	if (checkout.kind !== 'checkout') return checkout;
 	const path = checkout.entry.path;
 	const label = rexTabLabel(checkout.entry);
@@ -149,12 +134,6 @@ export function rexReviewerHandoff(env: NodeJS.ProcessEnv): Seams['reviewerHando
 	};
 }
 
-/** Pure: a `rex_agent` name for the agent of the round in a checkout, from its folder name, within rex_agent's name rule. */
-export function roundAgentName(path: string): string {
-	const slug = (path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
-	return `round-${slug || 'wf'}`.slice(0, 32).replace(/-+$/, '');
-}
-
 /**
  * The handoff inside Rex: an agent that starts in the checkout, with the plain shell tab second. A
  * round's agent must start there: wf refuses next/serve/seed/check from a session bound elsewhere, and
@@ -174,7 +153,7 @@ export function rexWorkspaceHandoff(env: NodeJS.ProcessEnv): Seams['workspaceHan
 			cwd,
 			placement: 'float',
 			closeWhenDone: true,
-			prompt: `You run the wf round in this worktree (${cwd}). Read .wf/state.json for its entry and round folder, then the round folder's TICKET.md, then run wf next (wfk next) from this worktree and do what it prints. Stay in this worktree.`,
+			prompt: roundAgentPrompt(cwd),
 		};
 		return [
 			...(native ? [native(path)] : []),

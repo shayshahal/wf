@@ -119,7 +119,7 @@ and resume rather than claiming to run after exit.
   - `src/selfcheck.ts` runs every selfcheck and tsc; `src/boundary.selfcheck.ts` fails if the kit
     reaches into `env/`
 - `env/`: Shay's machine, which the kit never imports: worktrunk and its hooks (`env/hook.ts`,
-  `env/worktrees.ts`), self-update (`env/update.ts`), plannotator and Rex (`env/adapters/`), and
+  `env/worktrees.ts`), self-update (`env/update.ts`), plannotator, Rex and Herdr (`env/adapters/`), and
   per project where the worktrees' databases live (JewelryX: one MongoDB) and portless
   (`env/projects/`).
   `env/projects/jewelryx/rework.ts` measures how much of each change's code is changed again within N days, and by
