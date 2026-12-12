@@ -15,6 +15,7 @@ import { dirname, join, resolve } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { roundsDir, trackerCompletionGap } from '../project.ts';
 import { writeCloneLaunch } from './new.ts';
+import { t3ThreadArchiver } from '../plugin/t3-threads.ts';
 import { readState } from '../round/state.ts';
 import { mergedImplementationGap } from '../round/delivered-round.ts';
 import { isMounted, mountChanges, mountTracked, unmountRecords, unpublishedRecords } from '../round/records.ts';
@@ -27,7 +28,9 @@ import { readWorkspaceCleanup, runWorkspaceCleanup } from './workspace-cleanup.t
 import { reapWorkspaceGap } from './session-workspace.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { runRemovalStep } from './removal.ts';
-import { checkoutGone, forgetFailedLine, forgetHostOwned, hostOwnedRecord, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout } from './adopt.ts';
+import { canRemoveHostCheckout, clearResidue, removeHostCheckout } from './host-checkout.ts';
+import type { HostCheckoutDeps } from './host-checkout.ts';
+import { checkoutGone, forgetFailedLine, forgetHostOwned, hostOwnedRecord, hostOwnedRecords, pruneHostOwned, recordHostOwned, recordKeptBecause, sameCheckout } from './adopt.ts';
 import type { HostOwnedEntry } from './adopt.ts';
 
 // Pure: the uncommitted round paperwork in `git status --porcelain --untracked-files=all` output.
@@ -129,7 +132,9 @@ function filesUnder(dir: string, within = ''): string[] {
 export function reapSummary({ slug, dest, files, committed, folder, worktree, worktreeGone, hostOwned = false, archivedEarlier = false }: { slug: string; dest: string; files: string[]; committed: string[] | null; folder: string | undefined; worktree: string; worktreeGone: boolean; hostOwned?: boolean; archivedEarlier?: boolean }): string {
 	const evidence = files.filter((f) => roundEvidenceFile(f, folder ?? null)).length;
 	return [
-		hostOwned
+		hostOwned && worktreeGone
+			? `reaped ${slug}: checkout ${worktree}: removed — the session host created it (adopted with wf new --here); wf archived the host's threads on it, then removed it`
+			: hostOwned
 			? `reaped ${slug}: checkout ${worktree}: kept — the session host created it (adopted with wf new --here); the host removes it (T3: its storage cleanup, once the PR is merged and the checkout is clean), or remove it from the host once no session needs it`
 			: `reaped ${slug}: worktree ${worktree}: ${worktreeGone ? 'deleted' : 'NOT deleted (still there)'}`,
 		archivedEarlier ? `kept copy: ${dest} — archived by an earlier reap of this round that stopped at a later step` : files.length ? `kept copy: ${dest} — ${files.length} file(s): ${evidence} round evidence (never committed: proof/, run output, captures), ${files.length - evidence} other (uncommitted paperwork, round record)` : 'kept copy: none (nothing uncommitted or ignored to keep)',
@@ -246,6 +251,10 @@ function adoptedRoundHere(): string | null {
 }
 
 export async function runReap(argv: string[]) {
+	if (argv.includes('--released')) {
+		process.exitCode = await reapReleased();
+		return;
+	}
 	const branch = argv.find((a) => !a.startsWith('-')) ?? adoptedRoundHere();
 	if (!branch) {
 		console.error('usage: wf reap <branch>   (WF_FORCE_REAP=1 to actually run)');
@@ -441,9 +450,10 @@ const hostOwnedLine = (path: string, branch: string, file: string | null) => `${
  * Reap whatever kind of host-owned target `wf reap` named: a live adopted round (`reapAdopted`), a
  * checkout whose round was already reaped (refused: nothing of wf's is left in it), or a recorded
  * checkout the host already removed (`reapOrphan`: release the stack and the project's resources,
- * which otherwise leak — PR #260 review). Never removes the checkout. Returns the exit code.
+ * which otherwise leak — PR #260 review). Removes the checkout only from a T3 thread, after the round is
+ * released (`removeReleasedCheckout`); everywhere else it never does. Returns the exit code.
  */
-async function reapHostOwned({ branch, path, owned, recovering, journal, common, trees, lock }: { branch: string; path: string; owned: HostOwnedEntry; recovering: boolean; journal: string; common: string; trees: ReturnType<typeof listWorktrees>; lock: string }): Promise<number> {
+async function reapHostOwned({ branch, path, owned, recovering, journal, common, trees, lock, archive }: { branch: string; path: string; owned: HostOwnedEntry; recovering: boolean; journal: string; common: string; trees: ReturnType<typeof listWorktrees>; lock: string; archive?: HostCheckoutDeps['archive'] }): Promise<number> {
 	if (recovering) {
 		console.error(`wf reap: nothing removed — the removal journal ${journal} for ${branch} names ${path}, but ${hostOwnedLine(path, owned.branch, owned.file)}. Remove that journal once you have checked it`);
 		return 1;
@@ -453,6 +463,14 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 	if (!existsSync(path) || checkoutGone(path, trees.map((tree) => tree.path))) {
 		if (owned.reaped) {
 			// Released already, by the reap that archived the round: nothing of the round is left to free.
+			// What a stopped removal left behind (an empty folder a live process held) goes now, if this session removes checkouts.
+			const residue = existsSync(path);
+			const left = canRemoveHostCheckout() ? clearResidue(path) : null;
+			if (residue && left === null && !existsSync(path)) console.log(`checkout ${path}: git had dropped it; the folders it left are deleted`);
+			if (left !== null) {
+				console.error(`wf reap: stopped — the checkout ${path} is gone from git, but its folder is still there: ${left}. A live session or terminal has it open. The record stays; close what holds it, then run wf reap ${owned.branch} again`);
+				return 1;
+			}
 			console.log(`reaped ${slug} already (${owned.reaped}); the session host has since removed ${path}; ${forgetRecord(owned, owned.file, trees)}`);
 			return 0;
 		}
@@ -463,6 +481,17 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 		return reapOrphan({ branch: owned.branch, path, slug, tools, owned, common, trees, force: reapRuns(process.env, null), lock });
 	}
 	const state = readState(path);
+	if (!state && owned.reaped && sameCheckout(owned.path, path) && canRemoveHostCheckout()) {
+		// Released by an earlier reap (its record says so), and this session can archive the host's threads:
+		// the checkout goes now (the 27 that sat under t3-* for want of this, 2026-12-12).
+		const held = acquireProcessLock(lock);
+		if (held.kind === 'refused') { console.error(`wf reap: ${held.why}`); return 1; }
+		try {
+			const outcome = await removeReleasedCheckout({ branch: owned.branch, path, owned, file: owned.file, common, archive });
+			if (outcome === 'removed') console.log(removedBranchLine(owned.branch, common));
+			return outcome === 'stopped' ? 1 : 0;
+		} finally { held.release(); }
+	}
 	if (!state) {
 		// A plain worktree on a reaped host branch is found through that branch (#262 re-review N-a): the
 		// record names the host's old path, and this worktree keeps it while it holds the branch.
@@ -481,7 +510,66 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 		console.error(`wf reap: ${completionGap}; nothing removed. WF_FORCE_REAP=1 intentionally discards unfinished tracker work`);
 		return 2;
 	}
-	return reapAdopted({ branch: owned.branch, path, slug, state, owned, force: reapRuns(process.env, state), lock });
+	return reapAdopted({ branch: owned.branch, path, slug, state, owned, force: reapRuns(process.env, state), lock, removal: canRemoveHostCheckout() ? { common, archive } : null });
+}
+
+/**
+ * Archive the host's threads on a released checkout, remove it, and forget its record. Prints what it did;
+ * a stop says why and what to run again, and leaves the checkout and the record. 'kept' is not a failure:
+ * this shell or thread is inside the checkout, and the message names who should run the reap.
+ */
+async function removeReleasedCheckout({ branch, path, owned, file, common, archive }: { branch: string; path: string; owned: HostOwnedEntry; file: string | null; common: string; archive?: HostCheckoutDeps['archive'] }): Promise<'removed' | 'kept' | 'stopped'> {
+	const result = await removeHostCheckout({ path, command: `wf reap ${branch}`, common, ...(archive ? { deps: { archive } } : {}) });
+	if (result.kind === 'removed') {
+		for (const line of result.lines) console.log(line);
+		console.log(forgetRecord({ ...owned, path }, file, listWorktrees()));
+		return 'removed';
+	}
+	if (result.kind === 'kept') {
+		console.log(`checkout ${path}: kept — ${result.why}`);
+		return 'kept';
+	}
+	console.error(`wf reap: stopped — ${result.why}`);
+	return 'stopped';
+}
+
+// Once the checkout is gone git no longer holds the branch, so `branch -D` works; only a merged round's
+// is deleted by wf itself (branchStep). What is said for a branch wf keeps: the one command.
+const removedBranchLine = (branch: string, common: string) => `local branch ${branch}: kept — its checkout is gone, so git can delete it now: git --git-dir="${common.replace(/\\/g, '/')}" branch -D ${branch}`;
+
+/**
+ * `wf reap --released`: remove every host-owned checkout whose round an earlier reap already released and
+ * that is still there. Dry unless WF_FORCE_REAP=1, as every sweep of wf's. Threads are read from the host
+ * once for all of them (t3ThreadArchiver). Returns the exit code: 1 when any checkout stopped.
+ */
+async function reapReleased(): Promise<number> {
+	const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { encoding: 'utf8' }).trim();
+	let trees = listWorktrees();
+	const todo = hostOwnedRecords(common).filter((record) => record.reaped && existsSync(record.path) && !checkoutGone(record.path, trees.map((tree) => tree.path)) && !existsSync(join(record.path, '.wf', 'state.json')));
+	if (!todo.length) { console.log('wf reap --released: no released host checkout is left'); return 0; }
+	if (!canRemoveHostCheckout()) {
+		console.error(`wf reap --released: ${todo.length} released checkout(s) wait, but this session has no T3 thread credentials to archive their threads with; run it from a T3 thread. Nothing removed`);
+		return 1;
+	}
+	if (process.env.WF_FORCE_REAP !== '1') {
+		for (const record of todo) console.log(`would: archive the T3 threads on ${record.path} and remove it (${record.branch})`);
+		console.log(`(dry run: ${todo.length} checkout(s). WF_FORCE_REAP=1 wf reap --released does it)`);
+		return 0;
+	}
+	const archiver = t3ThreadArchiver();
+	const tally = { removed: 0, kept: 0, stopped: 0 };
+	for (const record of todo) {
+		console.log(`--- ${record.branch}: ${record.path}`);
+		const journal = join(common, `wf-reap-${createHash('sha256').update(record.branch).digest('hex')}.json`);
+		trees = listWorktrees();
+		const before = existsSync(record.path);
+		const code = await reapHostOwned({ branch: record.branch, path: record.path, owned: record, recovering: false, journal, common, trees, lock: `${journal}.lock`, archive: (p) => archiver.archiveOn(p) });
+		if (code !== 0) tally.stopped++;
+		else if (before && !existsSync(record.path)) tally.removed++;
+		else tally.kept++;
+	}
+	console.log(`wf reap --released: ${tally.removed} removed, ${tally.kept} kept, ${tally.stopped} stopped (a stopped one says why and what to run)`);
+	return tally.stopped ? 1 : 0;
 }
 
 // Marks that an adopted round's record was already archived, so a retried reap after a failed step
@@ -496,7 +584,7 @@ const ARCHIVED = 'reap-archived';
  * it (`git branch -D` refuses). Each step is repeat-safe and `.wf/` goes last, so a failed reap is
  * retried by running it again. Returns the exit code.
  */
-export async function reapAdopted({ branch, path, slug, state, owned, force, lock }: { branch: string; path: string; slug: string; state: State; owned: HostOwnedEntry; force: boolean; lock: string }): Promise<number> {
+export async function reapAdopted({ branch, path, slug, state, owned, force, lock, removal = null }: { branch: string; path: string; slug: string; state: State; owned: HostOwnedEntry; force: boolean; lock: string; removal?: { common: string; archive?: HostCheckoutDeps['archive'] } | null }): Promise<number> {
 	const steps = await removalPlan({ branch, path, slug, pid: process.pid, checkout: 'keep' });
 	const planGap = hostOwnedPlanGap(steps, path);
 	if (planGap) { console.error(`wf reap: nothing removed — ${planGap}`); return 1; }
@@ -505,7 +593,7 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 	if (!force) {
 		for (const step of steps) console.log(`would: ${step.rm ? `rm -rf ${step.rm}` : step.run ? step.label : `${step.cmd} ${step.args!.join(' ')}`}`);
 		console.log(`would: take ${slug}'s entries out of the clone's .claude/launch.json`);
-		console.log(`would: archive the round record and remove ${join(path, '.wf')}; keep the checkout and branch ${branch} (the session host owns them)`);
+		console.log(`would: archive the round record and remove ${join(path, '.wf')}; ${removal ? `then archive the session host's T3 threads on the checkout and remove it (git worktree remove, no --force)` : `keep the checkout and branch ${branch} (the session host owns them)`}`);
 		console.log('(dry run: the round is not merged. WF_FORCE_REAP=1 wf reap does it anyway)');
 		return 0;
 	}
@@ -549,8 +637,20 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 		console.log(settled.error ? `uncommitted paperwork: left as it was (${settled.error}); the host keeps a checkout with uncommitted changes`
 			: settled.left.length ? `uncommitted paperwork: back to the branch's commit, except ${settled.left.join(', ')} (no identical copy, or not paperwork); the host keeps a checkout with uncommitted changes`
 			: 'uncommitted paperwork: back to the branch\'s commit (the kept copy has it); the checkout is clean');
-		console.log(adoptedBranchLine(branch, path, state.step === 'merged'));
-		console.log(reapSummary({ slug, dest: join(homedir(), '.cache', 'wf-reaped', slug), ...(kept ?? { files: [], committed: [] }), archivedEarlier: kept === null, folder: state.folder, worktree: path, worktreeGone: false, hostOwned: true }));
+		let gone = false;
+		if (removal) {
+			// The record is marked reaped and `.wf/` is gone: a stop here is rerun as a plain `wf reap <branch>`.
+			const outcome = await removeReleasedCheckout({ branch, path, owned, file, common: removal.common, archive: removal.archive });
+			if (outcome === 'stopped') return 1;
+			gone = outcome === 'removed';
+		}
+		if (gone) {
+			// The branch was checked out in the checkout, so wf could not delete it; now it can, for a merged round (as an ordinary reap does).
+			const step = branchStep(state, branch, removal!.common);
+			const deleted = step ? await runRemovalStep(step) : null;
+			console.log(deleted?.ok ? branchKeptLine(state, branch, true) : step ? `local branch ${branch}: ${deleted?.say}; ${removedBranchLine(branch, removal!.common)}` : removedBranchLine(branch, removal!.common));
+		} else console.log(adoptedBranchLine(branch, path, state.step === 'merged'));
+		console.log(reapSummary({ slug, dest: join(homedir(), '.cache', 'wf-reaped', slug), ...(kept ?? { files: [], committed: [] }), archivedEarlier: kept === null, folder: state.folder, worktree: path, worktreeGone: gone, hostOwned: true }));
 		return 0;
 	} finally { held.release(); }
 }

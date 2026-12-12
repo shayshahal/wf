@@ -31,7 +31,8 @@ class RedactedText {
 	toString(): string { return '[redacted]'; }
 }
 
-function t3Credentials(env: NodeJS.ProcessEnv) {
+/** The thread-scoped MCP endpoint and authorization from the environment, or null: not inside a T3 thread. */
+export function t3Credentials(env: NodeJS.ProcessEnv) {
 	if (env.T3_MCP_URL?.trim() && env.T3_MCP_BEARER_TOKEN?.trim()) {
 		return { endpoint: new RedactedText(env.T3_MCP_URL), authorization: new RedactedText(`Bearer ${env.T3_MCP_BEARER_TOKEN}`) };
 	}
@@ -41,7 +42,8 @@ function t3Credentials(env: NodeJS.ProcessEnv) {
 	return null;
 }
 
-type RpcReply = { kind: 'reply'; result: unknown };
+export type RpcReply = { kind: 'reply'; result: unknown };
+export type T3Credentials = NonNullable<ReturnType<typeof t3Credentials>>;
 function parseMcpEnvelope(value: unknown, id: number): RpcReply | T3WorkspaceUnavailable | null {
 	if (!isRecord(value) || value.jsonrpc !== '2.0') return unavailable('invalid JSON-RPC envelope');
 	// Streamable HTTP may interleave notifications before the response to our request.
@@ -129,7 +131,7 @@ export function readT3BoundWorkspace(env: NodeJS.ProcessEnv): Promise<T3BoundWor
 	return credentials ? readT3Workspace(credentials) : null;
 }
 
-async function readT3Workspace(credentials: NonNullable<ReturnType<typeof t3Credentials>>): Promise<T3BoundWorkspace | T3WorkspaceUnavailable> {
+async function readT3Workspace(credentials: T3Credentials): Promise<T3BoundWorkspace | T3WorkspaceUnavailable> {
 	const reply = await callT3Tool(credentials, 't3_worktree_status');
 	return reply.kind === 'unavailable' ? reply : parseT3Workspace(reply.result);
 }
@@ -150,8 +152,23 @@ export async function readT3CallerThread(env: NodeJS.ProcessEnv): Promise<string
 	return isRecord(status) && typeof status.parentThreadId === 'string' && status.parentThreadId.trim() ? status.parentThreadId.trim() : null;
 }
 
-async function callT3Tool(credentials: NonNullable<ReturnType<typeof t3Credentials>>, tool: string): Promise<RpcReply | T3WorkspaceUnavailable> {
-	const signal = AbortSignal.timeout(TIMEOUT_MS);
+/** One tools/call on an open session: the tool's reply, or why the transport could not deliver it. */
+export type T3ToolCall = (tool: string, args?: Json) => Promise<RpcReply | T3WorkspaceUnavailable>;
+
+async function callT3Tool(credentials: T3Credentials, tool: string): Promise<RpcReply | T3WorkspaceUnavailable> {
+	return withT3Session(credentials, TIMEOUT_MS, (call) => call(tool));
+}
+
+/**
+ * Open one MCP session with the thread's credentials (initialize, then the initialized notification),
+ * run `use` with a caller for tools/call on it, and leave the session open: never a DELETE, which could
+ * disconnect the live agent (the header's 2026-10-19 note). Calls may run concurrently: each gets its own
+ * JSON-RPC id and its own response. The whole session, handshake included, is bounded by `timeoutMs`.
+ * Archiving every thread on a checkout (t3-threads.ts) reads hundreds of threads, and a handshake per
+ * read would have been most of its time.
+ */
+export async function withT3Session<T>(credentials: T3Credentials, timeoutMs: number, use: (call: T3ToolCall) => Promise<T>): Promise<T | T3WorkspaceUnavailable> {
+	const signal = AbortSignal.timeout(timeoutMs);
 	try {
 		let sessionId: string | null = null;
 		const post = async (message: Json) => {
@@ -195,9 +212,14 @@ async function callT3Tool(credentials: NonNullable<ReturnType<typeof t3Credentia
 				reader.releaseLock();
 			}
 		}
-		const response = await post({ id: 2, method: 'tools/call', params: { name: tool, arguments: {} } });
-		if (!(response instanceof Response)) return response;
-		return await readMcpReply(response, 2);
+		let nextId = 2;
+		const call: T3ToolCall = async (tool, args = {}) => {
+			const id = nextId++;
+			const response = await post({ id, method: 'tools/call', params: { name: tool, arguments: args } });
+			if (!(response instanceof Response)) return response;
+			return await readMcpReply(response, id);
+		};
+		return await use(call);
 	} catch {
 		// Fetch/body/header errors can echo endpoints and credentials. Never expose their causes.
 		return unavailable(signal.aborted ? 'read timed out' : 'transport failed');
