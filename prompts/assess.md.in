@@ -43,6 +43,13 @@ findings in the assessment.
   repair findings. Do not edit the agreement. A capture alone does not require a live walk. But
   `none` needs a current reason.
 
+**Prove each repair finding.** A reviewer asked for problems finds problems, real or not, and the
+repairs then add code for cases no user meets (Lucas Meijer, AI Engineer 2026). So a behavior or
+intent finding that asks for repair carries its proof: a failing test, a script or a command with
+its output, or a capture, that shows a user or caller can reach it in this product. A standards
+finding names the rule and the `path:line` that breaks it. A finding without its proof goes under
+`## Notes`: the builder may act on it, and it does not make the verdict `repair`.
+
 The builder chooses the verification methods. Baseline comparisons, repetition and broad suites
 are tools for the hypothesis. They are not required in every case. For behavior that is not
 measured, say why, and say what evidence would resolve it. Use the available project capabilities
@@ -61,7 +68,8 @@ Write `{{folder}}/{{assessmentFile}}` whole:
   - `blocked`: only when the person must supply a decision or authority.
 - `head: <git rev-parse HEAD>` and `assessed-at: <current ISO timestamp>`.
 - Give the result and the next action first. Then give short findings or an evidence table: claim,
-  observed result, source, limit. Keep intent findings and design/standards findings separate.
+  observed result, source, limit. Each repair finding links its proof. Keep intent findings and
+  design/standards findings separate. Unproved findings go under `## Notes`.
   Link the supporting logs. Do not narrate the investigation. When a view makes a finding clearer,
   follow `{{wf}}/process/SHOW-ME.md` for views and generated UI. No per-line verdict grammar and no
   repair-response grammar is required.

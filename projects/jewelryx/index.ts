@@ -89,6 +89,9 @@ export function roundRecordFile(file: string): boolean {
 	if (name.startsWith('.')) return false;
 	return ROUND_CODE.test(name) || (parts.slice(0, -1).includes('repro') && REPRO_DATA.test(name));
 }
+// Test files beyond the usual tests/, e2e/ and *.spec.* (gates/diff-size.ts): the verification oracle,
+// its red proofs and its runner, which T2's size line counts with the tests, not the product.
+export const testPathPattern: RegExp | null = /^verification\//;
 // The project's contract paths (wf classify: a change under one is class B), in the round's worktree.
 export const contractPaths: string = 'docs/agents/contract-paths.txt';
 // The project's notes for agents, in the round's worktree: one with `globs:` reaches the brief of a
