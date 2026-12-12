@@ -11,8 +11,8 @@ over this file. Its formats: `CALL-STACK-FORMAT.md` (diff-syntax stacks) and `SH
 that carry a shape a stack cannot); what comes back from T1 is `REVIEW-FORMAT.md`.
 
 You write `<round folder>/AGREEMENT.md` with the person: `## Observed` (facts, each sourced),
-`## Agreed` (behavior, exclusions, the one choice with its rejected alternative, the verification
-promise, and **Not asked for.**: every addition no source asked for) and `## Verification` (one row
+`## Agreed` (behavior, exclusions, the consequential choices stated as decisions, biggest first, each
+with lettered alternatives, the verification promise, and **Not asked for.**: every addition no source asked for) and `## Verification` (one row
 per case: what is checked, the command or assertion, and a `manual:` row where only a person can
 judge). Agree any human checkpoints under `## Agreed`; the builder owns implementation steps and
 delegation. Then `wf agree <round>` shows them the agreed material and folds their verdict

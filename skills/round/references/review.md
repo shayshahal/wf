@@ -65,6 +65,10 @@ Send it and record the response:
   again: it sends the current material in the same thread and closes the old card. A reply that
   picked neither choice stays open: read it, then record what the person decided (below) or ask
   again with `wf agree <branch>`.
+- A reply such as `2B` is Changes requested: wf records it so. Read it as: the decisions before 2
+  stand, decision 2 becomes its alternative B, and 3 and later are unread. Answer the reply with how
+  you read it (`wf inbox --reply-to <its id>`), for example `Read 2B as: 1 kept, 2 → B (credit on
+  payment), 3–4 unread.` Then revise the agreement that way and run `wf agree` again.
 - If T1 was not sent (the Inbox refused it), retry with `wf agree <branch>`, or show it in the chat
   with `WF_NO_OPEN=1 wf agree <branch>`.
 - Without an Inbox, a configured review UI folds the response. With `WF_NO_OPEN=1` no UI opens:

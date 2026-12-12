@@ -117,6 +117,12 @@ export function walkLines(text: string | null | undefined, key: RegExp): string[
 
 const NONE_WITH_REASON = /^none\s*(?:—|[-:])\s*\S/i;
 
+/** The `**Choice.**` decisions, in the agreement's order (biggest first), as T1 lists them. Lucas Meijer
+ * (AI Engineer 2026): a person nearly always takes the recommendation, so the agent states each one as a
+ * decision and the person reads down until they disagree, instead of weighing options per question. */
+export const decisions = (text: string | null | undefined): string[] =>
+	agreedBulletLines(text, 'Choice').map((line) => line.replace(/^\d+[.)]\s*/, '')).filter((line) => line && !NONE_WITH_REASON.test(line));
+
 /** The `**Not asked for.**` items: what the agreement adds that no source asked for — the ticket, the
  * spec it cites, or a ruling of the person's. Empty for `none — <why>`, and when the bullet is absent.
  * 2026-10-18, JX-1367: the ticket asked to hold VAT with the bid; the agreement also put a new

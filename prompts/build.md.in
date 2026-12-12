@@ -48,6 +48,12 @@ Implement the agreement at `{{folder}}/{{file}}`.
   renewed agreement: a new behavior, a consequential contract or persistence choice, a dropped
   agreed item.
 - Record each newly found contract path under `paths:` in the ticket's `## Scope`. Then run `wf next`.
+- Before the handoff, read your whole diff once as its reviewer would. Simplify what you can, reuse
+  code that should be shared, delete code that is now dead and leftovers of earlier attempts, and
+  undo the shortcuts you took. Then compare the size of the diff, production code and tests apart,
+  with the size the task should have: a large production diff for a small ask is a reason to look
+  again. One pass on a finished body of work keeps a codebase from filling with leftovers; agents
+  rarely do it unasked (Lucas Meijer, AI Engineer 2026).
 - For a real decision or missing authority: write `{{folder}}/BLOCKED.md` with a `Question:` that
   has context. Register it with `wf ask --blocked`. Follow the questions procedure above.
 - Prepare the `**T2 walk.**` in the working document. Validate it again against the current

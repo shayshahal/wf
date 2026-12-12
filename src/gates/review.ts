@@ -17,6 +17,7 @@ import { roundWorkspaceGap } from '../worktrees/session-workspace.ts';
 import { appendDatedSection, replacementCharWarning, approvalBinding, approvalContentGap, beforeAfterLines, captionFor, devUrlsFor, inboxReviewSection, lastField, needsFreshReviewHeader, proofPairs, readVerdict, renderHeader, renderSkeleton, reviewScopeBinding, scopedApprovalGap, verdictReviewSection } from './review-format.ts';
 import { approvalIdentity, approvalPaperworkExcluded, trackerNotePath } from './content-identity.ts';
 import { foreignApprovalGap } from './foreign-paperwork.ts';
+import { diffSizeLine } from './diff-size.ts';
 import type { ContentIdentity } from './content-identity.ts';
 import { seams } from '../seams.ts';
 import { manualCheck } from './check.ts';
@@ -295,7 +296,8 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
   if (previous === null || readVerdict(previous) !== null || (needsFreshReviewHeader(previousBinding, contentSha, headSha) || lastField(previous, 'base') !== base) || (pendingInbox && !inbox)) {
     appendDatedSection(file, renderSkeleton(headerFields));
   }
-  console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)`);
+  const size = diffSizeLine(worktree, base);
+  console.log(`review comparison: ${base}...HEAD (merge-base; committed changes only)${size ? `\n${size}` : ''}`);
   // The T2 agent's steps take the place of the person's presentation (plugin/t3-round.ts).
   if (chatInSubagent && agentT2 && !checkpoint) {
     console.log(chatInSubagent.t2AgentSteps({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), file, agentT2 }));
@@ -309,6 +311,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
         ? `Checkpoint review of \`${round}\`. Approve lets the build go on; it never approves delivery.`
         : `T2 review of \`${round}\`. Approve approves this round for delivery: wf opens its pull request.`,
       `Comparison: \`${base}...HEAD\` (committed changes only).`,
+      ...(size ? [`Size: ${size.slice('size: '.length)}. Production code and tests apart: a large production diff for a small ask is a reason to look closer.`] : []),
       ...[...assessment, ...manual].map((line) => `- ${line}`),
       ...(urls ? ['', 'Pages:', '```', urls, '```'] : []),
       ...shots.files.map((picture) => `![${basename(picture)}](${picture.replace(/\\/g, '/')})`),

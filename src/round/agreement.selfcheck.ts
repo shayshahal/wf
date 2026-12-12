@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { anticipatedPaths, withoutT2Walk } from './agreement.ts';
-import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, assessmentGap, assessmentHead, assessmentContentSha, assessmentRulingSource, isAssessmentRulingSource, assessmentVerdict, ASSESSMENT_FILE, caseFiles, consequential, concisenessGap, notAskedFor, notAskedForGap, section, verificationCases } from './agreement.ts';
+import { agreementClass, agreementFile, agreementGap, agreementPath, agreementSha, revisionSha, assessmentGap, assessmentHead, assessmentContentSha, assessmentRulingSource, isAssessmentRulingSource, assessmentVerdict, ASSESSMENT_FILE, caseFiles, consequential, concisenessGap, decisions, notAskedFor, notAskedForGap, section, verificationCases } from './agreement.ts';
 
 let failures = 0;
 const check = (name: string, cond: boolean, detail = '') =>
@@ -52,6 +52,9 @@ check('a bare none is a gap: it must say why', (notAskedForGap(UNASKED('- **Not 
 check('none with a reason passes and lists nothing', notAskedForGap(UNASKED('- **Not asked for.** none — the ticket names every change\n')) === null && notAskedFor(UNASKED('- **Not asked for.** none — the ticket names every change\n')).length === 0);
 const LISTED = UNASKED('- **Not asked for.**\n  - a held-total line on the bid form — the split legs must total it\n');
 check('each addition is listed on its own, and the T2 walk is not swallowed', notAskedForGap(LISTED) === null && JSON.stringify(notAskedFor(LISTED)) === JSON.stringify(['a held-total line on the bid form — the split legs must total it']));
+const CHOICES = UNASKED('- **Choice.**\n  1. one ledger row per movement · B: a row per leg\n  2. credit on approval · B: credit on payment\n');
+check('decisions: the Choice sub-bullets in order, numbers dropped', JSON.stringify(decisions(CHOICES)) === JSON.stringify(['one ledger row per movement · B: a row per leg', 'credit on approval · B: credit on payment']), JSON.stringify(decisions(CHOICES)));
+check('decisions: none with a reason lists nothing', decisions(UNASKED('- **Choice.** none — the ticket decides everything\n')).length === 0);
 check('files split from a case cell', caseFiles(cases[0]).join() === 'src/Page.svelte');
 
 // The material sha: what T1 approves. A progress edit to ## Verification or the addition of a

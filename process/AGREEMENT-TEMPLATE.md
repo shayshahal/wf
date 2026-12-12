@@ -29,7 +29,9 @@ The agreement is short enough to read at T1, and `wf agree` refuses one that is 
 ## Agreed
 - **Behavior.** <what changes>
 - **Excluding.** <what stays outside this round>
-- **Choice.** <consequential choice, rejected alternative and why>
+- **Choice.** <none — why, or the decisions, biggest first, one per sub-bullet:>
+  1. <what the round will do, stated as decided> · B: <an alternative> · C: <another>
+  2. <a decision that builds on 1> · B: <an alternative>
 - **Verification.** <what evidence will demonstrate success>
 - **Not asked for.** <additions no source requested and why, or none — reason>
 - **T2 walk.** <project open: target, then one setup: line per state the seed lacks, or none — reason>
@@ -44,6 +46,16 @@ The agreement is short enough to read at T1, and `wf agree` refuses one that is 
 ## Decisions
 <recorded rulings>
 ```
+
+## Decisions, not questions
+
+State each consequential choice as the decision you recommend, not as a question with options. Put
+the biggest first and the ones that build on it below. Give each one or two short alternatives,
+lettered from B. The reasons stay in `## Observed`, the ticket or a linked file. T1 lists the
+decisions in this order, and the person reads down until they disagree. They answer `2B`: keep 1,
+take alternative B for 2, and treat 3 and later as unread. Why: a person nearly always takes the
+recommendation, and reading every option of every question is what tires them (Lucas Meijer, AI
+Engineer 2026).
 
 ## The T2 walk
 
