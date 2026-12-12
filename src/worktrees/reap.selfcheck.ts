@@ -93,10 +93,9 @@ check('a deleted branch is said to be deleted', branchKeptLine({ step: 'merged' 
 check('an unmerged round\'s kept branch says why', branchKeptLine({ step: 'review' }, 'fix/x', false).includes('never reached step merged'));
 check('a worktree that was never a round says that instead', branchKeptLine(null, 'verification/x', false).includes('was not a round'));
 
-// The shared removal-step runner (reap.ts runs the plan with it; a baseline scratch tears itself down
-// with it, baseline-run.ts). Every step tolerates "already gone" and a failed step never aborts the
+// The shared removal-step runner (reap.ts runs the plan with it). Every step tolerates "already gone" and a failed step never aborts the
 // rest: reap must reach the folder removal and prune, whatever a database drop or a straggler sweep
-// did; a baseline scratch must always release its worktree.
+// did.
 const stepDir = mkdtempSync(join(tmpdir(), 'wf-removal-step-'));
 try {
   const sub = join(stepDir, 'sub');

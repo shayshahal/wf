@@ -1,6 +1,5 @@
-// removal.ts — run one step of a worktree's removal plan. `wf reap` prints the plan and runs it;
-// a baseline scratch (baseline-run.ts) tears its own worktree down with the same steps. Every step
-// tolerates "already gone": a re-run is a no-op, not an error. The outcome is structured: a scratch
+// removal.ts — run one step of a worktree's removal plan. `wf reap` prints the plan and runs it.
+// Every step tolerates "already gone": a re-run is a no-op, not an error. The outcome is structured: a
 // teardown must be able to refuse a green when a resource was not actually released (#133 review).
 import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';

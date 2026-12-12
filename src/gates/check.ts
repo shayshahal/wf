@@ -65,7 +65,7 @@ const contentOf = (toplevel: string, folder: string | null): string | undefined 
 	catch { return undefined; /* git cannot name the measured tree; fail closed below */ }
 };
 
-/** Run the project's affected checks optionally; no agreement row or baseline policy is executed. */
+/** Run the project's affected checks optionally; no agreement row is executed. */
 export async function runCheck(argv: string[] = []): Promise<void> {
 	if (argv.length) { console.error('wf check: affected checks take no arguments; run other project commands through your harness'); process.exitCode = 1; return; }
 	const toplevel = toplevelOf();

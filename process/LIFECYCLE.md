@@ -211,7 +211,7 @@ it on purpose with `--new-worktree`, above).
 
 ## Checks
 
-Checks (the isolated baseline runner included) use an owned supervisor, a 30-minute task timeout
+Checks use an owned supervisor, a 30-minute task timeout
 and the recovery records in `.wf/check-processes/`.
 - Cancellation releases the observed descendants before it returns a failed measurement.
 - A release that is not confirmed cannot supply green evidence.
