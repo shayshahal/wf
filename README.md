@@ -128,10 +128,7 @@ and resume rather than claiming to run after exit.
 - `prompts/*.md.in`: pristine templates for `agree`, `build` and `assess` (`wf prompt <phase>` prints them). The `.in` suffix also protects the first upgrade through an older installer's markdown anchoring.
 - `.claude-plugin/` + `claude/`: the optional Claude Code packaging (manifest, marketplace and helper profiles)
 - `agents/`: `round-worker` (optional bounded help), `codebase-locator` and `codebase-analyzer` (optional read-only discovery), `harness-fixer` (harness trouble, outside the round)
-- `process/`: lifecycle, classes, the agreement template (`AGREEMENT-TEMPLATE.md`), the views an agreement carries (`SHOW-ME.md`), review format, touchpoints, standards
-- `docs/plans/2026-09-17-workflow-v2.md`: the plan wf was built from (history; done)
-- `docs/research/papers-and-first-principles.md`: what wf is for, and the five papers read after it was built
-- `docs/research/show-me-maintainability-papers.html`: five papers on what happens to agent code after it merges, against wf (notes per paper in `docs/research/papers/`)
+- `process/`: lifecycle, classes, the agreement template (`AGREEMENT-TEMPLATE.md`), the views an agreement carries (`SHOW-ME.md`), review format
 
 Runtime templates name wf's files as `{{wf}}/…` and project notes as `{{project}}/…`.
 `wf prompt` / `wf brief` and `wf notes` fill in the current paths when read (`anchor.ts`); installation
@@ -334,7 +331,7 @@ contract, not a plugin registry or a universal workflow API.
 
 ## Install (Shay's machine, the kit with `env/`)
 
-The team installs the kit alone (docs/plans/2026-09-27-kit-and-env.md, step 5). Needs: git, node ≥ 22.18, [worktrunk](https://github.com/max-sixty/worktrunk) (`wt`), `gh`, pi and/or
+The team installs the kit alone. Needs: git, node ≥ 22.18, [worktrunk](https://github.com/max-sixty/worktrunk) (`wt`), `gh`, pi and/or
 Claude Code, plus what the project's `setup` runs (JewelryX: pnpm, uv, docker, portless).
 
 1. `git clone https://github.com/shayshahal/wf ~/work/wf`: the editing clone. Never run wf from it.

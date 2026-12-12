@@ -9,8 +9,7 @@ const SKILL_DIRS = ['.pi/skills', '.claude/skills', '.agents/skills'];
 
 // Shay's rounds run one flow, the round skill. The tools step runs link-tools, which links dev's
 // v1 orchestrators into every worktree, and both answer "start <id>". Its verify-b2b and verify-admin
-// claim the job of the project's verify-jewelryx (VERIFY_SKILL), which v2 uses instead (wf
-// docs/plans/2026-09-27-verification-skill.md, step 5e). The links are local and gitignored:
+// claim the job of the project's verify-jewelryx (VERIFY_SKILL), which v2 uses instead. The links are local and gitignored:
 // removing them here changes nobody else's machine, and the team keeps v1.
 const COMPETING_SKILLS = ['bug-fix-orchestrator', 'cr-implement-orchestrator', 'verify-b2b', 'verify-admin'];
 export function unlinkCompetingSkills(worktree: string): string[] {
