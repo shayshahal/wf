@@ -18,17 +18,3 @@ export function withModel(text: string, models: Models | null): string {
 		return models ? `model: ${models[effort]}${cr}` : cr;
 	});
 }
-
-// wf models: each level, its model on this machine (seams.models) and what the harness makes of it
-// (seams.resolveModel, when the machine can ask). These are optional profile hints, not phase
-// assignments. Exits 1 when a level matches no model the harness has.
-export function runModels(models: Models, resolve: ((model: string) => string | null) | null) {
-	let missing = false;
-	for (const e of EFFORTS) {
-		const resolved = resolve ? resolve(models[e]) : null;
-		if (resolve && !resolved) missing = true;
-		const said = !resolve ? 'the harness resolves it to the newest of that family the account can use' : resolved ?? 'NOTHING: no model the harness has matches it';
-		console.log(`${e.padEnd(7)} ${models[e].padEnd(24)} → ${said}`);
-	}
-	if (missing) process.exit(1);
-}

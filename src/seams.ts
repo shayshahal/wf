@@ -7,8 +7,6 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { snapshotProcesses, killOwnedProcesses } from './process-tree.ts';
 import { WF_ROOT } from './paths.ts';
-import { CLAUDE_CODE_MODELS } from './models.ts';
-import type { Models } from './models.ts';
 import type { ReviewFeedback } from './gates/review-format.ts';
 import type { QuestionReply } from './round/state.ts';
 
@@ -183,8 +181,6 @@ export type Seams = {
 	subagentRound: SubagentRound | null;
 	inbox: QuestionInbox | null;
 	commands: Record<string, Command>;
-	models: Models;
-	resolveModel: ((model: string) => string | null) | null;
 	// The remote CLI deliver inspects, creates, edits and merges PRs through: the kit's is `gh`.
 	gh: Gh;
 	opener: (() => Record<string, string> | null) | null;
@@ -244,12 +240,6 @@ export const seams: Seams = {
 	inbox: null,
 	// wf subcommands the env adds: name → (argv) => void.
 	commands: {},
-	// The model each effort level runs on (models.ts): what `wf next` names in a dispatch, and what
-	// an agent file's `effort:` becomes. The kit's are Claude Code's aliases.
-	models: CLAUDE_CODE_MODELS,
-	// (model) → the model the harness resolves it to, or null when it has none; `wf models` prints it.
-	// null: the harness cannot be asked (Claude Code resolves its aliases inside the session).
-	resolveModel: null,
 	// The kit's own remote CLI. A gh that fails is not an answer: deliver refuses rather than reading
 	// it as "no PR" and creating a second one for the same branch.
 	gh: (args, cwd) => {

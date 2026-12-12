@@ -1,6 +1,6 @@
 // run.ts — the dispatcher: run(argv, pieces). wf.mjs calls it with the kit's defaults, an env's
 // entry with its own pieces plugged into the seams (seams.ts).
-// Commands: next, brief, step, status, new, serve, check, models, classify, agree + review
+// Commands: next, brief, step, status, new, serve, check, classify, agree + review
 // (human touchpoints), the project's own (project.ts commands: JewelryX's seed, show) and the env's.
 import { plug, seams } from './seams.ts';
 import type { Command, Seams } from './seams.ts';
@@ -15,7 +15,7 @@ export const wantsHelp = (argv: string[]) => argv[0] === 'help' || argv.some((a)
 async function usage() {
 	const { commands } = await import('./project.ts');
 	const own = Object.keys({ ...commands, ...seams.commands });
-	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|models|deliver|ask|decide|correct|inbox|status|reap|records|claim|ticket|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
+	return `usage: wf <new|serve|next|brief|notes|skill|step|prompt|check|deliver|ask|decide|correct|inbox|status|reap|records|claim|ticket|classify|agree|review${own.map((c) => `|${c}`).join('')}> [...]`;
 }
 
 /** Pure: whether a command-line `wf step <name>` records its T3 thread as a builder of the round. */
@@ -62,7 +62,7 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	}
 	// Named human gates check their resolved target themselves, not the caller's current worktree.
 	// Keep this outside the Git/state catch: a binding reader failure is never "not in a git tree".
-	if (roundWorktree && !['status', 'classify', 'notes', 'models', 'new', 'reap', 'agree', 'review'].includes(cmd)) {
+	if (roundWorktree && !['status', 'classify', 'notes', 'new', 'reap', 'agree', 'review'].includes(cmd)) {
 		const { roundWorkspaceGap } = await import('./worktrees/session-workspace.ts');
 		const gap = await roundWorkspaceGap(roundWorktree);
 		if (gap) {
@@ -120,9 +120,6 @@ export async function run(argv: string[], pieces: Partial<Seams> = {}) {
 	} else if (cmd === 'check') {
 		const { runCheck } = await import('./gates/check.ts');
 		await runCheck(rest);
-	} else if (cmd === 'models') {
-		const { runModels } = await import('./models.ts');
-		runModels(seams.models, seams.resolveModel);
 	} else if (cmd === 'deliver') {
 		const { runDeliver } = await import('./gates/deliver.ts');
 		await runDeliver();

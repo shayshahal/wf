@@ -10,7 +10,6 @@ import { rexReviewerHandoff, rexWorkspaceHandoff, runRexWorkspaces } from './ada
 import { annotateFile, isPlannotatorPresent } from './adapters/plannotator.ts';
 import { questionInbox, reviewInbox } from './adapters/plannotator-inbox.ts';
 import { plannotatorReviewGuidance, reviewDiff } from './adapters/plannotator-review.ts';
-import { piModelsForProvider, resolvePi } from './models.ts';
 import * as jewelryx from './projects/jewelryx/index.ts';
 import { autoUpdate } from './update.ts';
 import { createWorktree, removalPlan, worktreesHome } from './worktrees.ts';
@@ -25,7 +24,6 @@ export async function runEnvWf(entry: string, argv: string[]) {
 	if (argv[0] !== 'hook' || argv[1] === 'install') autoUpdate(entry, argv);
 
 	const env = { ...process.env };
-	const models = piModelsForProvider(env.PI_PROVIDER);
 	// Herdr first: a Herdr terminal inside a Rex pane is still driven through Herdr's spaces (Shay, 2026-12-12).
 	const workspaceHandoff = herdrWorkspaceHandoff(env) ?? rexWorkspaceHandoff(env);
 	const reviewerHandoff = rexReviewerHandoff(env);
@@ -49,7 +47,5 @@ export async function runEnvWf(entry: string, argv: string[]) {
 			update: async () => (await import('./update.ts')).runUpdate(),
 		},
 		project: jewelryx.pieces,
-		models,
-		resolveModel: resolvePi,
 	});
 }
