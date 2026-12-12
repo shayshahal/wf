@@ -25,7 +25,6 @@ import { agreementPath, agreementT2WalkLines, assessmentGap, ASSESSMENT_FILE, TI
 import { randomUUID } from 'node:crypto';
 import { captureCorrection, correctionGate, outstandingCorrections } from '../round/corrections.ts';
 import { openQuestionGate } from '../round/ask.ts';
-import { stepHistory } from '../round/friction.ts';
 import { acquireProcessLock } from '../process-lock.ts';
 import { currentBranch, headSha } from '../git-head.ts';
 import { readVerdict, ticketChangeText, approvalBinding, approvalContentGap, lastField, reviewScopeBinding } from './review-format.ts';
@@ -38,7 +37,7 @@ import { foreignApprovalGap } from './foreign-paperwork.ts';
 import { checkMergedBase } from './merged-base-check.ts';
 import { mergedBaseLines } from './merged-base.ts';
 import type { DeliveryReceipt } from '../round/delivered-round.ts';
-import { readState, resolveRoundBase, roundOf, toplevelOf, writeState, WF_STATE_VERSION } from '../round/state.ts';
+import { readState, resolveRoundBase, roundOf, stepHistory, toplevelOf, writeState, WF_STATE_VERSION } from '../round/state.ts';
 import { runStep } from '../round/step.ts';
 import type { Gh, GhResult } from '../seams.ts';
 import type { State } from '../round/state.ts';

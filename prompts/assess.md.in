@@ -29,19 +29,14 @@ findings in the assessment.
   a product failure, a setup or runner failure, a check that did not run, a test that measures a
   proxy. Inspect the important assertions. Inspect live evidence where it fits. Do not repeat
   evidence that is usable only because a fresh reviewer reads it.
-- **UI changes.** Before and after PR images are required under `## UI evidence` in the working
-  document. Apply `{{wf}}/process/SHOW-ME.md#ui-changes-required-pr-images` to the actual UI diff.
-  A missing, stale, incomplete or inaccessible pair is a repair finding.
-  Check each referenced `proof/` file exists and shows the final UI. After delivery, run
-  `gh pr view <n> --json body` and confirm every image URL in the body is a
-  `github.com/user-attachments` URL. A local path there is a finding.
+- **UI changes.** Apply `{{wf}}/process/SHOW-ME.md#ui-changes-required-pr-images` to the actual UI
+  diff: it says what the `## UI evidence` pairs must be and what you check, before and after delivery.
 - **Design and standards.** Find consequential maintainability issues and broken project rules.
   Keep these findings separate from behavior and intent.
-- **T2 walk.** Validate the recorded recipe again against the current scenario. Use the
-  project-owned setup, readback and full reset. Judge a stale `none`, an unavailable readback or an
-  incomplete reset against the current evidence. The builder can repair these gaps: report them as
-  repair findings. Do not edit the agreement. A capture alone does not require a live walk. But
-  `none` needs a current reason.
+- **T2 walk.** Judge the recorded recipe (`{{wf}}/process/AGREEMENT-TEMPLATE.md#the-t2-walk`) against
+  the current scenario, with the project-owned setup, readback and full reset. A stale `none`, an
+  unavailable readback or an incomplete reset is a repair finding; do not edit the agreement. A capture
+  alone does not require a live walk, but `none` needs a current reason.
 
 **Prove each repair finding.** A reviewer asked for problems finds problems, real or not, and the
 repairs then add code for cases no user meets (Lucas Meijer, AI Engineer 2026). So a behavior or

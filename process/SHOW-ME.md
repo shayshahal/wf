@@ -69,6 +69,12 @@ with a short caption naming the scenario and conditions:
 Use image URLs accessible to the PR's reviewers after the worktree is removed: uploaded attachments
 or committed images linked at an immutable revision.
 
+In a round, keep the files as `<folder>/proof/before-<label>.png` and `after-<label>.png` (gitignored; do not
+commit them) and reference each one in the section as `![Before: <view>](proof/before-<label>.png)`. A local
+path alone is not enough for reviewers: `wf deliver` uploads each referenced `proof/` file with `gh --attach`
+and rewrites the reference. A caption names the viewport, direction, scenario and data; before and after
+must match.
+
 A recent `gh` (2.103.2 has it; `gh pr comment --help` must list `--attach`) uploads the images itself:
 `gh pr comment <n> --attach './before.png#Before: <view>' --attach './after.png#After: <view>'`, and
 `gh pr create --attach …` does the same. A body that references the file, `![Before: <view>](./before.png)`,
@@ -79,7 +85,10 @@ Local paths and ignored `proof/` files alone do not meet the requirement. `wf de
 section into the PR description, including on retry; keep it current in the working document.
 
 The builder supplies the pairs before assessment; the independent reviewer checks their coverage
-against the actual UI diff and treats missing, stale or inaccessible images as repair findings.
+against the actual UI diff, that each referenced `proof/` file exists and shows the final UI, and, after
+delivery, that every image URL in `gh pr view <n> --json body` is a `github.com/user-attachments` URL
+(a local path there is a finding). The reviewer treats missing, stale, incomplete or inaccessible images as
+repair findings.
 An unavailable capture or upload capability leaves the requirement unmet: record the limitation
 and recovery owner and keep the work pending. Non-UI changes need no image section.
 

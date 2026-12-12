@@ -132,7 +132,6 @@ try {
 	const allowed = removed(active, bound(repo));
 	assert.equal(allowed.queries, 1);
 	assert.ok(existsSync(join(home, '.cache/wf-reaped', slugForBranch(active.branch), '.wf/state.json')));
-	assert.ok(existsSync(join(home, '.cache/wf-reaped/ROUNDS.md')), 'surviving binding allows archival and teardown');
 
 	// A surviving workspace with a common string prefix is not nested inside the target.
 	const prefix = target();

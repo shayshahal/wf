@@ -13,7 +13,7 @@ The strongest direction is a small, trustworthy round runner over the project's 
 
 ## What it sets out to do, and whether it does it
 
-Sources: README.md; docs/research/papers-and-first-principles.md; skills/round/SKILL.md.
+Sources: README.md; the research papers (since removed from the repo); skills/round/SKILL.md.
 
 | Promise | Assessment |
 |---|---|

@@ -34,9 +34,8 @@ import { lastField, readVerdict, replacementCharWarning } from '../gates/review-
 import { wfEntryCommand } from '../paths.ts';
 import { seams } from '../seams.ts';
 import type { RoundWait, Seams } from '../seams.ts';
-import { readState, resolveRoundBase, sendInDoubt, toplevelOf, writeState } from './state.ts';
+import { readState, resolveRoundBase, sendInDoubt, stepHistory, toplevelOf, writeState } from './state.ts';
 import type { Question, RoundClass, State } from './state.ts';
-import { stepHistory } from './friction.ts';
 import { assessmentHandoffGap, higherClass, runStep } from './step.ts';
 import { assessmentContentSha, assessmentRulingSource } from './agreement.ts';
 import { followupRoundLine, mergedImplementationGap } from './delivered-round.ts';

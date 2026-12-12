@@ -56,20 +56,10 @@ Implement the agreement at `{{folder}}/{{file}}`.
   rarely do it unasked (Lucas Meijer, AI Engineer 2026).
 - For a real decision or missing authority: write `{{folder}}/BLOCKED.md` with a `Question:` that
   has context. Register it with `wf ask --blocked`. Follow the questions procedure above.
-- Prepare the `**T2 walk.**` in the working document. Validate it again against the current
-  scenario, also after an earlier build.
-  - Record the project's replayable open, setup and readback recipe, or
-    `none — <current limitation or why no live walk is needed>`.
-  - If a page that was not available can now be shown, update the old `none`.
-  - During verification, use the project-owned recipe and the full scenario reset. A helper
-    cleanup is not a rollback.
-  - Resolve setup and readback gaps before the handoff.
-  - Keep useful captures under `{{folder}}/proof/`. Give them clear before and after names.
-- For a UI change, before/after PR images are required. Follow
-  `{{wf}}/process/SHOW-ME.md#ui-changes-required-pr-images`. Capture the baseline before you edit.
-  Put the final pairs under `## UI evidence` in `{{folder}}/{{file}}` before assessment.
-  - Keep the files as `{{folder}}/proof/before-<label>.png` and `after-<label>.png`. They are gitignored.
-  - Reference each one in the section as `![Before: <view>](proof/before-<label>.png)`.
-    A local path alone is not enough for reviewers. `wf deliver` uploads each referenced `proof/` file
-    with `gh --attach` and rewrites the reference. Do not commit the images.
-  - A caption names the viewport, direction, scenario and data. Before and after must match.
+- Keep the `**T2 walk.**` in the working document current
+  (`{{wf}}/process/AGREEMENT-TEMPLATE.md#the-t2-walk`). Use the project-owned recipe and the full
+  scenario reset when you verify; resolve setup and readback gaps before the handoff.
+  Keep useful captures under `{{folder}}/proof/` with clear before and after names.
+- For a UI change, before/after PR images are required: follow
+  `{{wf}}/process/SHOW-ME.md#ui-changes-required-pr-images` (capture the baseline before you edit) and put
+  the final pairs under `## UI evidence` in `{{folder}}/{{file}}` before assessment.

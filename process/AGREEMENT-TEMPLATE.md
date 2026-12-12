@@ -123,5 +123,4 @@ A check-only round records the reproduction that the agent actually ran under `#
 - the setup and reset
 - the limits
 
-There is no fixed run count. wf does not interpret the assertion output. See
-[Human touchpoints](HUMAN-TOUCHPOINTS.md) for T1, optional checkpoints and T2.
+There is no fixed run count. wf does not interpret the assertion output. T1, optional checkpoints and T2 are in `skills/round/SKILL.md`.

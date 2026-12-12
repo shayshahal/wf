@@ -8,14 +8,13 @@
 // `wf reap <branch>`, it only printed its plan, and Claude Code's auto mode refused the flag.
 // Every step tolerates "already gone": a reap that is re-run is a no-op, not an error.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { createHash } from 'node:crypto';
 import { dirname, join, resolve } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { roundsDir, trackerCompletionGap } from '../project.ts';
 import { writeCloneLaunch } from './new.ts';
-import { frictionLine } from '../round/friction.ts';
 import { readState } from '../round/state.ts';
 import { mergedImplementationGap } from '../round/delivered-round.ts';
 import { isMounted, mountChanges, mountTracked, unmountRecords, unpublishedRecords } from '../round/records.ts';
@@ -90,10 +89,10 @@ export function settleKeptPaperwork(path: string, dest: string): { left: string[
 }
 
 // The round's own record in .wf/, which git never lists (wf excludes the folder): its state, with the
-// time it spent in each step, and the logs friction.ts reads. Reap dropped them, so no past round could
-// be measured but by its ROUNDS.md line (2026-10-03: the five reaped rounds had none). Not logs/: the
-// dev servers' output.
-export const ROUND_RECORD = ['state.json', 'checks.log', 'events.log'];
+// time it spent in each step. Reap dropped them, so no past round could be measured (2026-10-03: the five
+// reaped rounds had none). Not logs/: the dev servers' output. Old rounds may hold an events.log (the
+// refusal log, removed); it is left behind with the rest of .wf/.
+export const ROUND_RECORD = ['state.json', 'checks.log'];
 
 // Pure: everything in the round's proof/ folder, which the project may gitignore, so git status never
 // lists it. JX-268 (BJEW-562, 2026-10-07): the note was posted without the pictures (no JIRA_TOKEN in the
@@ -193,24 +192,6 @@ export function keepRoundPaperwork(path: string, slug: string, folder: string | 
 export function recordsUnpublishedGap(path: string): string | null {
 	const commits = unpublishedRecords(path);
 	return commits.length ? `${roundsDir}/ holds ${commits.length} record commit(s) the records repository does not have (${commits.slice(0, 3).join('; ')}): run wf deliver again to publish them` : null;
-}
-
-// The round's friction line (friction.ts), printed and added to ~/.cache/wf-reaped/ROUNDS.md, one
-// line per round, before the worktree and its .wf/ go.
-function recordFriction(path: string, state: State) {
-	const read = (f: string) => (existsSync(f) ? readFileSync(f, 'utf8') : '');
-	const line = frictionLine({
-		state,
-		checksLog: read(join(path, '.wf', 'checks.log')),
-		eventsLog: read(join(path, '.wf', 'events.log')),
-		reviewText: read(join(path, state?.folder ?? '', 'REVIEW.md')),
-		end: new Date().toISOString(),
-	});
-	const ledger = join(homedir(), '.cache', 'wf-reaped', 'ROUNDS.md');
-	mkdirSync(dirname(ledger), { recursive: true });
-	if (!existsSync(ledger)) appendFileSync(ledger, '# Rounds, one line each: time per step, agents per phase, checks, refusals, questions, T2s\n\n');
-	appendFileSync(ledger, `${line}\n`);
-	console.log(`round ${line.slice(2)}\n(added to ${ledger})`);
 }
 
 // Pure: whether reap runs its steps, or only prints them.
@@ -343,8 +324,8 @@ export async function runReap(argv: string[]) {
 		return;
 	}
 	const force = recovering || reapRuns(process.env, state);
-	// Paperwork first: when it cannot be listed, reap stops, and ROUNDS.md gets no line for a round
-	// that is still there (2026-10-04, a broken .git: the line was written, then reap stopped).
+	// Paperwork first: when it cannot be listed, reap stops before it archives a round that is still there
+	// (2026-10-04, a broken .git: the record was written, then reap stopped).
 	// Read before the worktree goes: the repository the branch lives in.
 	const gitDir = common;
 	const deleteBranch = branchStep(rememberedMerged ? { step: 'merged' } : state, branch, gitDir);
@@ -364,7 +345,6 @@ export async function runReap(argv: string[]) {
 		merged: rememberedMerged || state?.step === 'merged',
 		beforeStart: () => {
 			archive.kept = keepRoundPaperwork(path, slug, state?.folder);
-			if (state) recordFriction(path, state);
 			// Not a plan step: the recovery journal binds the plan's step names (projects/jewelryx stopCheckoutStack).
 			const unmounted = unmountRecords(path);
 			if (unmounted) console.log(unmounted);
@@ -504,8 +484,8 @@ async function reapHostOwned({ branch, path, owned, recovering, journal, common,
 	return reapAdopted({ branch: owned.branch, path, slug, state, owned, force: reapRuns(process.env, state), lock });
 }
 
-// Marks that an adopted round's record was already archived and its friction line written, so a
-// retried reap after a failed step does not add a second ROUNDS.md line.
+// Marks that an adopted round's record was already archived, so a retried reap after a failed step
+// does not archive it again.
 const ARCHIVED = 'reap-archived';
 
 /**
@@ -544,7 +524,6 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 		let kept: ReturnType<typeof keepRoundPaperwork> | null = null;
 		if (!existsSync(marker)) {
 			kept = keepRoundPaperwork(path, slug, state.folder);
-			recordFriction(path, state);
 			writeFileSync(marker, `${new Date().toISOString()}\n`);
 		}
 		// The mount is wf's, in a host's checkout too: it goes once its files are kept, and the host's checkout stays clean.
@@ -580,7 +559,7 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
  * An adopted round whose checkout the host removed before wf reaped it: its stack, database and
  * routes are still there. Run the plan for the gone path (process sweeps by path find the strays or
  * nothing), with the project's tools taken from a surviving checkout, or none (`tools` null). `.wf/`
- * went with the checkout, so nothing is archived and no friction line is written. Once every step is
+ * went with the checkout, so nothing is archived. Once every step is
  * done the record is marked reaped, so a repeat finds nothing to do, and deleted unless something
  * still keeps it (`recordKeptBecause`: a registration Git has not pruned, a file left in the folder).
  * A failed step keeps the record and names the step and its error.

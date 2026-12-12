@@ -611,3 +611,12 @@ export function entryGap(state: State | null, madeBy: string) {
 	if (!state?.made_by || state.made_by === madeBy) return null;
 	return `this round was made by the ${state.made_by}'s wf, and this is the ${madeBy}'s: ${state.entry ? `run it as ${wfCommand(state.entry)}` : 'use the configured entry that created this round'}`;
 }
+
+// Pure: state.history with `step` entered at `at`. A step run again (wf next's bookkeeping re-steps the
+// round) is the same stretch of time, not a new one. The first entry is the round's start: the ticket
+// change check reads it as its baseline (projects/jewelryx/ticket-changes.ts), and next.ts reads whether
+// the round has been to `assess`.
+export function stepHistory(history: State['history'], step: string, at: string): NonNullable<State['history']> {
+	const past = history ?? [];
+	return past.at(-1)?.step === step ? past : [...past, { step, at }];
+}

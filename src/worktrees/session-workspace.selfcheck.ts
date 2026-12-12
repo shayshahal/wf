@@ -137,7 +137,7 @@ try {
 	assert.equal(review.queries, 1);
 	assert.match(review.stdout, /checkpoint changes requested: back to build/);
 
-	for (const argv of [['help'], ['serve', '--help'], ['review', 'round/two', '-h'], ['status'], ['classify', '--json'], ['notes'], ['models'], ['hook'], ['update'], ['skill'], ['new'], ['reap'], ['serve', '--stop']]) {
+	for (const argv of [['help'], ['serve', '--help'], ['review', 'round/two', '-h'], ['status'], ['classify', '--json'], ['notes'], ['hook'], ['update'], ['skill'], ['new'], ['reap'], ['serve', '--stop']]) {
 		const result = cli(repo, argv, unavailable);
 		assert.equal(result.queries, 0, `${argv.join(' ')} must not query binding`);
 	}

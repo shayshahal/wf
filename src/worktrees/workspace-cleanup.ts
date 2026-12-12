@@ -69,7 +69,7 @@ export type WorkspaceCleanupInput = {
 	readonly merged: boolean;
 	/** Neutral callers supply acquisition identity. Round reap captures current identity under its lock. */
 	readonly directory?: string | null;
-	/** Fresh-only policy work (round archive/friction), under lock before publishing removal intent. */
+	/** Fresh-only policy work (round archive), under lock before publishing removal intent. */
 	readonly beforeStart?: () => void;
 	/** Repeat-safe caller bookkeeping after path removal, before clearing the journal, under lock. */
 	readonly beforeForget?: () => void;

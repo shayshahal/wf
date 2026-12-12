@@ -62,7 +62,7 @@ export function install(gitDir: string, rev: string) {
 		// Every wf agent into pi. Claude Code gets none: the plugin carries them, and a user-level
 		// agent outranks a plugin's of the same name (kit and env plan, step 6). Pi agent defaults
 		// inherit the caller: a global model pin crosses accounts (JX-810, 2026-10-13). The workflow
-		// selects no models; optional explicit helper choices may consult the account's wf models table.
+		// selects no models.
 		const agents = join(LIVE, 'agents');
 		const pi = join(homedir(), '.pi', 'agent', 'agents');
 		if (existsSync(pi)) for (const f of readdirSync(agents)) writeFileSync(join(pi, f), withModel(anchorToolPaths(readFileSync(join(agents, f), 'utf8'), LIVE, project), null));

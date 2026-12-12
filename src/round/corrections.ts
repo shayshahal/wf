@@ -7,9 +7,8 @@ import { approvalIdentity, trackerNotePath, worktreeContentSha } from '../gates/
 import { approvalContentGap, readVerdict, reviewScopeBinding } from '../gates/review-format.ts';
 import { parseArgs } from './ask.ts';
 import { followupRoundLine } from './delivered-round.ts';
-import { stepHistory } from './friction.ts';
 import { harnessSession } from './session.ts';
-import { readState, toplevelOf, writeState } from './state.ts';
+import { readState, stepHistory, toplevelOf, writeState } from './state.ts';
 import type { State } from './state.ts';
 
 /** The receiving agent attributes a source; this is provenance, not source authentication. */

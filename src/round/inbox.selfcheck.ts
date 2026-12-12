@@ -252,8 +252,6 @@ try {
 	assert.ok(openQuestionGate(readState(decisionDir)));
 	const invalid = cli(decisionDir, 'inbox', '--unexpected');
 	assert.equal(invalid.status, 2);
-	const refusal = readFileSync(join(decisionDir, '.wf/events.log'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
-	assert.equal(refusal.at(-1).kind, 'caller', 'bad inbox argv is not a round failure');
 	const decision = cli(decisionDir, 'decide', '--q', '1', reply.text);
 	assert.equal(decision.status, 0, decision.stderr);
 	assert.equal(readState(decisionDir)?.answered?.[0].inbox?.reply?.ref, 'r1');

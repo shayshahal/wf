@@ -3,7 +3,7 @@
 // How much of what each change added to JewelryX's packages/ is changed again within N days, and by
 // what: a fix, a revert, a sweep (a lint fix, or more than --sweep code files: formatting, a move) or other
 // work. Asked 2026-10-05, after five papers found agent code is reworked more than human code
-// (docs/research/show-me-maintainability-papers.html): does it happen to wf's rounds?
+// (the papers are no longer in the repo): does it happen to wf's rounds?
 // A change is one step of origin/dev's first-parent history: a PR merge or, before September, a
 // direct commit; its lines are its diff against the step before. A line's fate comes from
 // `git blame --reverse --first-parent`: the last step it existed in, so the step after changed it.
