@@ -70,6 +70,12 @@ export type InboxOptions = {
 	exitGraceMs: number;
 	/** The child's environment. Default: this process's, as it is at the call. */
 	env?: NodeJS.ProcessEnv;
+	/**
+	 * Told when a send started a thread of its own (the Inbox's `new_thread`, with its `thread_id`; a retry under the
+	 * same key says it again). Shay's env keeps such threads under his coordinator (env/coordinator.ts). It must return
+	 * at once; what it throws is dropped, never the send's.
+	 */
+	onThread?: (o: { worktree: string; thread: string }) => void;
 };
 
 // A Plannotator thread name is 1-120 characters on one line (INBOX_THREAD_NAME_MAX upstream). The
@@ -307,6 +313,17 @@ async function callToolAnswer(options: InboxOptions, operation: InboxOperation, 
 
 // ── what send_message and read_thread return
 
+/** Tell options.onThread about a thread the send started. send_message and submit_guide both answer `thread_id` and
+ * `new_thread` (packages/server/inbox-mcp.ts and inbox-guides.ts, Plannotator 0.29.31). */
+function startedThread(options: InboxOptions, worktree: string, content: Json): void {
+	if (!options.onThread || content.new_thread !== true || typeof content.thread_id !== 'string') return;
+	try {
+		options.onThread({ worktree, thread: content.thread_id });
+	} catch {
+		// The listener logs its own failures; the message is in the Inbox, and the send has succeeded.
+	}
+}
+
 function parseSent(content: Json): { ref: string; url: string } {
 	const { message_id: ref, url } = content;
 	if (typeof ref !== 'string' || !ref || typeof url !== 'string' || !url) {
@@ -410,7 +427,9 @@ export function createQuestionInbox(options: InboxOptions): QuestionInbox {
 			// same key. The idempotency key makes a retried post answer with the first message, never a second.
 			const answer = await callToolAnswer(options, 'post', envelope.worktree, 'send_message', sendMessageArgs(envelope));
 			const notice = wakeNotice(options.env ?? process.env, answer.text, 'read the reply with wf inbox');
-			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
+			const sent = parseSent(answer.structured);
+			startedThread(options, envelope.worktree, answer.structured);
+			return { ...sent, ...(notice ? { notice } : {}) };
 		},
 		messageIdGap,
 		async read({ worktree, ref }) {
@@ -433,7 +452,8 @@ function plannotatorInboxCommand(operation: InboxOperation): InboxCommand {
 }
 
 // 30 s: a call starts the Inbox in the background when it is stopped, which takes seconds, not tens.
-export const questionInbox: QuestionInbox = createQuestionInbox({ command: plannotatorInboxCommand, timeoutMs: 30_000, exitGraceMs: 1000 });
+export const questionInboxOptions: InboxOptions = { command: plannotatorInboxCommand, timeoutMs: 30_000, exitGraceMs: 1000 };
+export const questionInbox: QuestionInbox = createQuestionInbox(questionInboxOptions);
 
 // ── T2 reviews in the Inbox (Plannotator 0.29+, Settings → Capabilities → Code review)
 //
@@ -484,7 +504,9 @@ export function createReviewInbox(options: InboxOptions & { available: () => boo
 			const answer = await callToolAnswer(options, 'review', worktree, 'submit_guide', { guide, patch, body, review: true, subject, thread, idempotency_key: key, project_path: worktree });
 			// The verdict is a reply too: in a T3 thread the person must be signed in for it to wake this thread.
 			const notice = wakeNotice(options.env ?? process.env, answer.text, 'read the verdict with the wf review --done command printed above');
-			return { ...parseSent(answer.structured), ...(notice ? { notice } : {}) };
+			const sent = parseSent(answer.structured);
+			startedThread(options, worktree, answer.structured);
+			return { ...sent, ...(notice ? { notice } : {}) };
 		},
 		async verdict({ worktree, ref }) {
 			return verdictOn(await callTool(options, 'verdict', worktree, 'read_thread', { message_id: ref, format: 'full', project_path: worktree }), ref);
@@ -518,4 +540,5 @@ function inboxCodeReviewOn(): boolean {
 }
 
 // 120 s: a review's patch can be megabytes, and a call may first start the Inbox in the background.
-export const reviewInbox: ReviewInbox = createReviewInbox({ command: plannotatorInboxCommand, timeoutMs: 120_000, exitGraceMs: 1000, available: inboxCodeReviewOn });
+export const reviewInboxOptions: InboxOptions & { available: () => boolean } = { command: plannotatorInboxCommand, timeoutMs: 120_000, exitGraceMs: 1000, available: inboxCodeReviewOn };
+export const reviewInbox: ReviewInbox = createReviewInbox(reviewInboxOptions);

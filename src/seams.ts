@@ -180,6 +180,9 @@ export type Seams = {
 	/** The round runs as a host's subagent and runs itself to its PR; null: it does not (the kit's text). */
 	subagentRound: SubagentRound | null;
 	inbox: QuestionInbox | null;
+	/** Told when the round at `worktree` changed its step or who it waits on, or was reaped; null: nobody listens.
+	 * Called after the change is on disk. It must return at once and never throw into the round (noteRoundChanged). */
+	roundChanged: ((worktree: string) => void) | null;
 	commands: Record<string, Command>;
 	// The remote CLI deliver inspects, creates, edits and merges PRs through: the kit's is `gh`.
 	gh: Gh;
@@ -238,6 +241,9 @@ export const seams: Seams = {
 	subagentRound: null,
 	// Optional async question transport. Replies are saved by `wf inbox`, ruled on by `wf decide`.
 	inbox: null,
+	// (worktree) → a listener for a round's step, wait and reap, outside the round (Shay's: env/coordinator.ts keeps
+	// the round's Inbox threads under his coordinator). The kit has none.
+	roundChanged: null,
 	// wf subcommands the env adds: name → (argv) => void.
 	commands: {},
 	// The kit's own remote CLI. A gh that fails is not an answer: deliver refuses rather than reading
@@ -258,4 +264,13 @@ export const seams: Seams = {
 
 export function plug(pieces: Partial<Seams>) {
 	Object.assign(seams, pieces);
+}
+
+/** Tell the env's listener (seams.roundChanged) that the round at `worktree` moved. A listener's failure is never the round's. */
+export function noteRoundChanged(worktree: string): void {
+	try {
+		seams.roundChanged?.(worktree);
+	} catch {
+		// The listener keeps its own log (env/coordinator.ts); a round's command never fails or slows on it.
+	}
 }

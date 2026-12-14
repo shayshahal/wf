@@ -11,6 +11,7 @@ import { linkSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { join } from 'node:path';
 import { baseBranch, roundsDir } from '../project.ts';
 import { wfCommand } from '../paths.ts';
+import { noteRoundChanged } from '../seams.ts';
 import { postCompletionGap } from './post-completion.ts';
 import type { PostCompletion } from './post-completion.ts';
 import { deliveryReceiptGap } from './delivered-round.ts';
@@ -573,6 +574,8 @@ export function writeState(toplevel: string, update: StateUpdater): State {
 	if (writing.has(key)) throw new Error(`wf: writeState is already running for ${toplevel}; an updater must not write state (issue #107)`);
 	mkdirSync(join(toplevel, '.wf'), { recursive: true });
 	writing.add(key);
+	let written: State;
+	let moved = false;
 	try {
 		const release = acquireStateLock(toplevel);
 		try {
@@ -586,14 +589,18 @@ export function writeState(toplevel: string, update: StateUpdater): State {
 			// old wf must refuse a correction admitted before the agent has run next (#150).
 			if ((state.corrections?.length || state.merge_attempt || state.pr_repair || state.post_completion) && (state.wf_version === undefined || state.wf_version === 2 || state.wf_version === 3 || state.wf_version === 4 || state.wf_version === 5)) state.wf_version = WF_STATE_VERSION;
 			writeStateFileAtomically(toplevel, state);
-
-			return state;
+			written = state;
+			moved = before?.step !== state.step || (before?.waiting_on ?? null) !== (state.waiting_on ?? null);
 		} finally {
 			release();
 		}
 	} finally {
 		writing.delete(key);
 	}
+	// Outside the lock: a listener reads the state it was told about (env/coordinator.ts sets the round's Inbox
+	// status line from the step and the wait, 2026-12-14).
+	if (moved) noteRoundChanged(toplevel);
+	return written;
 }
 
 // The round id and folder a prompt substitutes. Falls back to the branch when
