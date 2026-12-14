@@ -590,7 +590,8 @@ export function writeState(toplevel: string, update: StateUpdater): State {
 			if ((state.corrections?.length || state.merge_attempt || state.pr_repair || state.post_completion) && (state.wf_version === undefined || state.wf_version === 2 || state.wf_version === 3 || state.wf_version === 4 || state.wf_version === 5)) state.wf_version = WF_STATE_VERSION;
 			writeStateFileAtomically(toplevel, state);
 			written = state;
-			moved = before?.step !== state.step || (before?.waiting_on ?? null) !== (state.waiting_on ?? null);
+			moved = before?.step !== state.step || (before?.waiting_on ?? null) !== (state.waiting_on ?? null)
+				|| before?.pr_handoff?.url !== state.pr_handoff?.url || before?.delivery?.url !== state.delivery?.url;
 		} finally {
 			release();
 		}
@@ -598,7 +599,7 @@ export function writeState(toplevel: string, update: StateUpdater): State {
 		writing.delete(key);
 	}
 	// Outside the lock: a listener reads the state it was told about (env/coordinator.ts sets the round's Inbox
-	// status line from the step and the wait, 2026-12-14).
+	// status line from the step and the wait, and attaches the round's PR to its threads once published, 2026-12-14).
 	if (moved) noteRoundChanged(toplevel);
 	return written;
 }

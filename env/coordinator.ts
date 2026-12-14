@@ -15,6 +15,11 @@
 // COORDINATOR_AGENT_RATES, Plannotator 0.29.31) is logged and tried again later, never thrown. Adopted threads never
 // count toward the coordinator's open-thread or daily-start caps (those are for `start` and `send`).
 // Without ~/.config/wf/coordinator.json ({ "session": "<host>:<id>", "thread": "msg_…" }) nothing happens.
+// Once the round's PR is published (state.pr_handoff), the drain also attaches it to each thread (`plannotator inbox
+// pulls add`), so the coordinator lists the thread In review rather than Stuck while the PR is open: an open PR
+// outranks an agent the Inbox thinks ended (coordinator-groups.ts, 0.29.31; Shay, 2026-12-14). Only an agent in the
+// thread may change its PRs (`not_in_thread`), so this call runs as the session that posted the thread, recorded when
+// it was posted. It only adds: a PR closed unmerged stays on the thread.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -43,6 +48,12 @@ export type ThreadEntry = {
 	/** The round's name (state.round) when the thread was posted: a later round in the same checkout is another. */
 	round: string | null;
 	added: string;
+	/** The Inbox session that posted the thread (`t3:<thread>`, `pi:<id>`): the one that may attach the round's PR. */
+	poster?: string | null;
+	/** The round's PR wf attached to the thread, as owner/repo#N. */
+	pr?: string;
+	/** A PR wf could not attach and no longer tries to, and why; the coordinator's own calls go on. */
+	pr_skipped?: { ref: string; why: string };
 	adopted?: string;
 	/** The status line the coordinator shows now, as wf last set it. */
 	line?: string;
@@ -80,17 +91,35 @@ export function worktreeKey(path: string, platform: NodeJS.Platform = process.pl
 
 /** The round in a worktree now: its name, step and wait; gone (no round record: reaped); or unreadable. */
 export type RoundNow =
-	| { kind: 'live'; round: string | null; step: string | null; waiting: string | null }
+	| { kind: 'live'; round: string | null; step: string | null; waiting: string | null; pr?: string | null }
 	| { kind: 'gone' }
 	| { kind: 'unreadable'; why: string };
 
 export function roundNow(worktree: string): RoundNow {
 	try {
 		const s = readState(worktree);
-		return s ? { kind: 'live', round: s.round ?? null, step: s.step ?? null, waiting: s.waiting_on ?? null } : { kind: 'gone' };
+		return s ? { kind: 'live', round: s.round ?? null, step: s.step ?? null, waiting: s.waiting_on ?? null, pr: pullRef(s.pr_handoff?.url ?? s.delivery?.url ?? null) } : { kind: 'gone' };
 	} catch (e) {
 		return { kind: 'unreadable', why: e instanceof Error ? e.message : String(e) };
 	}
+}
+
+/** A GitHub PR url (DeliveryReceipt.url) as the Inbox's ref, owner/repo#N; null for anything else. */
+export function pullRef(url: string | null): string | null {
+	const m = url ? /^https:\/\/github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)$/.exec(url) : null;
+	return m ? `${m[1]}/${m[2]}#${m[3]}` : null;
+}
+
+/** The Inbox session a send from this environment is filed under: the T3 thread first, as inboxSessionEnv names it. */
+export function posterSession(env: NodeJS.ProcessEnv): string | null {
+	const t3 = env.T3CODE_THREAD_ID?.trim();
+	if (t3) return `t3:${t3}`;
+	const tag = env.PLANNOTATOR_SESSION_TAG?.trim();
+	if (tag && tag.includes(':')) return tag;
+	const pi = env.PI_SESSION_ID?.trim();
+	if (pi) return `pi:${pi}`;
+	const codex = env.CODEX_THREAD_ID?.trim();
+	return codex ? `codex:${codex}` : null;
 }
 
 // The Inbox cuts a status line at 120 characters (COORDINATOR_CAPS.status_line).
@@ -102,25 +131,32 @@ const clip = (line: string) => (line.length > LINE_MAX ? `${line.slice(0, LINE_M
  * the one open-questions.py wrote, so the coordinator's list reads the same before and after the move. null: the
  * round's record cannot be read now, so nothing changes.
  */
-export function wantedOf(e: ThreadEntry, now: RoundNow): { line: string; done: boolean } | null {
+export type Wanted = { line: string; done: boolean; pr?: string | null };
+export function wantedOf(e: ThreadEntry, now: RoundNow): Wanted | null {
 	if (now.kind === 'unreadable') return null;
 	const name = e.round ?? (now.kind === 'live' ? now.round : null) ?? 'round';
 	if (now.kind === 'gone' || (e.round !== null && now.round !== null && now.round !== e.round)) return { line: clip(`${name}: reaped; nothing waits on you`), done: true };
 	if (now.step === 'merged') return { line: clip(`${name}: merged; nothing waits on you`), done: true };
-	return { line: clip(`${name}: step ${now.step ?? 'not set'}; ${now.waiting === 'user' ? 'waits on you' : 'nothing waits on you'}`), done: false };
+	return { line: clip(`${name}: step ${now.step ?? 'not set'}; ${now.waiting === 'user' ? 'waits on you' : 'nothing waits on you'}`), done: false, pr: now.pr ?? null };
 }
 
-/** One coordinator verb wf runs: only these three. */
-export type CoordinatorCall = { verb: 'adopt' | 'done'; thread: string } | { verb: 'status'; thread: string; line: string };
+/** One call wf runs: the coordinator's three verbs, and attaching the round's PR as the thread's own poster. */
+export type CoordinatorCall =
+	| { verb: 'adopt' | 'done'; thread: string }
+	| { verb: 'status'; thread: string; line: string }
+	| { verb: 'pulls'; thread: string; ref: string; session: string };
 
 /**
  * The next call for a thread: adopt it, then set its line, then mark it done once finished. `unadopted`: the round
  * finished before the thread was ever adopted, so there is nothing to show the person. null: nothing to do now.
  */
-export function nextCall(e: ThreadEntry, wanted: { line: string; done: boolean } | null, now: number): CoordinatorCall | 'unadopted' | null {
+export function nextCall(e: ThreadEntry, wanted: Wanted | null, now: number): CoordinatorCall | 'unadopted' | null {
 	if (e.done || e.ended || !wanted) return null;
 	if (e.retry_at && Date.parse(e.retry_at) > now) return null;
 	if (!e.adopted) return wanted.done ? 'unadopted' : { verb: 'adopt', thread: e.thread };
+	// The PR, while the work is open: once merged or reaped the thread is done, and the PR would change nothing.
+	// A thread recorded before wf kept its poster has no one who may attach it.
+	if (!wanted.done && wanted.pr && e.poster && e.pr !== wanted.pr && e.pr_skipped?.ref !== wanted.pr) return { verb: 'pulls', thread: e.thread, ref: wanted.pr, session: e.poster };
 	if (e.line !== wanted.line) return { verb: 'status', thread: e.thread, line: wanted.line };
 	return wanted.done ? { verb: 'done', thread: e.thread } : null;
 }
@@ -136,7 +172,9 @@ export type CallOutcome =
 // Refusals that the same call will meet again (inbox-coordinator-run.ts, coordinator.ts addRefusal, 0.29.31).
 // thread_not_managed on status or done: the thread left the coordinator's list (the person or the coordinator
 // released it), and wf does not take it back.
-const FINAL_CODES = new Set(['thread_not_found', 'ghost_thread', 'already_coordinator', 'not_looked_after', 'thread_held', 'thread_not_managed', 'validation_error', 'coordinator_ended', 'coordinator_not_found', 'invalid_session']);
+// not_in_thread: the session that posted is not an agent of the thread (any longer) and may not change its PRs
+// (inbox-mcp-pulls.ts changePullsAsAgent).
+const FINAL_CODES = new Set(['thread_not_found', 'ghost_thread', 'already_coordinator', 'not_looked_after', 'thread_held', 'thread_not_managed', 'validation_error', 'coordinator_ended', 'coordinator_not_found', 'invalid_session', 'not_in_thread']);
 
 /** What a run means for the thread. The CLI refuses with `<code>: <message>` on stderr and exits 1; 2 is bad usage. */
 export function outcomeOf(r: CallResult): CallOutcome {
@@ -158,20 +196,23 @@ export function outcomeOf(r: CallResult): CallOutcome {
 export const MAX_FAILURES = 8;
 
 /** The entry after a call. A failure backs off 1, 2, 4 … minutes (at most an hour) and ends after MAX_FAILURES. */
+// A PR that cannot be attached ends only the PR's attempt: the coordinator's adopt, status and done go on.
 export function applied(e: ThreadEntry, call: CoordinatorCall, o: CallOutcome, now: number): ThreadEntry {
 	const at = new Date(now).toISOString();
+	const settled: ThreadEntry = { ...e };
+	delete settled.retry_at;
+	delete settled.last_error;
+	delete settled.failures;
 	if (o.kind === 'ok') {
-		const settled: ThreadEntry = { ...e };
-		delete settled.retry_at;
-		delete settled.last_error;
-		delete settled.failures;
 		if (call.verb === 'adopt') return { ...settled, adopted: at };
 		if (call.verb === 'status') return { ...settled, line: call.line };
+		if (call.verb === 'pulls') return { ...settled, pr: call.ref };
 		return { ...settled, done: at };
 	}
 	if (o.kind === 'later') return { ...e, retry_at: new Date(now + o.afterS * 1000).toISOString(), last_error: o.why };
-	if (o.kind === 'stop') return { ...e, ended: { at, why: `${call.verb}: ${o.why}` } };
+	if (o.kind === 'stop') return call.verb === 'pulls' ? { ...settled, pr_skipped: { ref: call.ref, why: o.why } } : { ...e, ended: { at, why: `${call.verb}: ${o.why}` } };
 	const failures = (e.failures ?? 0) + 1;
+	if (failures >= MAX_FAILURES && call.verb === 'pulls') return { ...settled, pr_skipped: { ref: call.ref, why: `failed ${failures} times; last: ${o.why}` } };
 	if (failures >= MAX_FAILURES) return { ...e, failures, last_error: o.why, ended: { at, why: `${call.verb} failed ${failures} times; last: ${o.why}` } };
 	return { ...e, failures, last_error: o.why, retry_at: new Date(now + Math.min(2 ** (failures - 1), 60) * 60_000).toISOString() };
 }
@@ -188,8 +229,9 @@ export function coordinatorEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	return out;
 }
 
-/** The CLI's arguments for a call, as the coordinator's session. */
+/** The CLI's arguments for a call: a coordinator verb as the coordinator's session, a PR as the thread's poster. */
 export function callArgs(call: CoordinatorCall, session: string): string[] {
+	if (call.verb === 'pulls') return ['inbox', 'pulls', 'add', '--session', call.session, call.thread, call.ref];
 	return ['inbox', 'coordinator', call.verb, call.thread, ...(call.verb === 'status' ? [call.line] : []), '--session', session];
 }
 
@@ -337,7 +379,8 @@ export function trackRoundThread(o: { worktree: string; thread: string }, hooks:
 		let round: string | null = null;
 		try { round = readState(o.worktree)?.round ?? null; } catch { /* an unreadable record: the drain reads it again */ }
 		const at = new Date().toISOString();
-		const written = updateLedger(hooks.place.dir, (threads) => threads.some((t) => t.thread === o.thread) ? threads : [...threads, { thread: o.thread, worktree: worktreeKey(o.worktree), round, added: at }]);
+		const entry: ThreadEntry = { thread: o.thread, worktree: worktreeKey(o.worktree), round, added: at, poster: posterSession(process.env) };
+		const written = updateLedger(hooks.place.dir, (threads) => threads.some((t) => t.thread === o.thread) ? threads : [...threads, entry]);
 		if (written === null) return;
 		hooks.kick(hooks.place);
 	} catch (e) {
@@ -371,7 +414,7 @@ export type DrainDeps = {
 	lifetimeMs?: number;
 };
 
-const describe = (c: CoordinatorCall) => (c.verb === 'status' ? `status ${c.thread} "${c.line}"` : `${c.verb} ${c.thread}`);
+const describe = (c: CoordinatorCall) => (c.verb === 'status' ? `status ${c.thread} "${c.line}"` : c.verb === 'pulls' ? `pulls add ${c.ref} to ${c.thread} as ${c.session}` : `${c.verb} ${c.thread}`);
 
 /** One look at every open thread: at most one call each. How many calls, and when the next delayed one is due. */
 async function pass(d: DrainDeps, now: () => number): Promise<{ calls: number; wakeAt: number | null }> {
@@ -405,6 +448,7 @@ async function pass(d: DrainDeps, now: () => number): Promise<{ calls: number; w
 		const written = updateLedger(d.dir, (ts) => ts.map((x) => (x.thread === e.thread ? applied(x, call, outcome, after) : x)));
 		const entry = written?.find((x) => x.thread === e.thread);
 		const said = outcome.kind === 'ok' ? 'ok'
+			: call.verb === 'pulls' && entry?.pr_skipped?.ref === call.ref ? `PR left off the thread: ${entry.pr_skipped.why}`
 			: outcome.kind === 'stop' ? `refused, left alone: ${outcome.why}`
 			: entry?.ended ? `gave up: ${entry.ended.why}`
 			: `${outcome.why}; again after ${entry?.retry_at ?? '?'}`;
@@ -498,7 +542,8 @@ const USAGE = 'usage: wf coordinator (what wf looks after for the Inbox coordina
 export function entryLine(e: ThreadEntry): string {
 	const state = e.ended ? `left alone: ${e.ended.why}` : e.done ? 'done' : e.adopted ? 'adopted' : 'not adopted yet';
 	const later = !e.ended && !e.done && e.retry_at ? ` · next try ${e.retry_at}${e.last_error ? ` (${e.last_error})` : ''}` : '';
-	return `${e.thread} · ${e.round ?? '?'} · ${state}${e.line ? ` · line: ${e.line}` : ''}${later}`;
+	const pr = e.pr ? ` · PR ${e.pr}` : e.pr_skipped ? ` · PR ${e.pr_skipped.ref} not attached: ${e.pr_skipped.why}` : '';
+	return `${e.thread} · ${e.round ?? '?'} · ${state}${e.line ? ` · line: ${e.line}` : ''}${pr}${later}`;
 }
 
 export async function runCoordinator(argv: string[]): Promise<void> {

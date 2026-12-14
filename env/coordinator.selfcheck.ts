@@ -8,7 +8,7 @@ import { plug, seams } from '../src/seams.ts';
 import { writeState } from '../src/round/state.ts';
 import {
 	applied, callArgs, coordinatorEnv, coordinatorPlace, coordinatorRoundChanged, drain, entryLine, MAX_FAILURES, nextCall, outcomeOf,
-	parseConfig, readLedger, trackRoundThread, wantedOf, worktreeKey,
+	parseConfig, posterSession, pullRef, readLedger, trackRoundThread, wantedOf, worktreeKey,
 } from './coordinator.ts';
 import type { CallResult, CoordinatorCall, CoordinatorPlace, ThreadEntry } from './coordinator.ts';
 
@@ -66,12 +66,35 @@ check('a coordinator call names no session of the round\'s shell (else session_m
 check('the call runs as the coordinator\'s session', callArgs({ verb: 'status', thread: 'msg_A', line: 'fix/jx-1: step build; nothing waits on you' }, SESSION).join('|') === `inbox|coordinator|status|msg_A|fix/jx-1: step build; nothing waits on you|--session|${SESSION}`);
 check('wf coordinator lists a thread with its state and line', entryLine(entry({ adopted: 'x', line: 'l' })) === 'msg_A · fix/jx-1 · adopted · line: l');
 
+// ── the round's PR on its threads
+check('a GitHub PR url is the Inbox ref owner/repo#N; anything else is none', pullRef('https://github.com/raynw/jewelryx/pull/1272') === 'raynw/jewelryx#1272' && pullRef('https://gitlab.com/a/b/-/merge_requests/1') === null && pullRef(null) === null);
+check('the poster is the T3 thread first, as the Inbox adapter names it; else the tag, Pi, Codex', posterSession({ T3CODE_THREAD_ID: 'mcp:abc', PI_SESSION_ID: 'p' }) === 't3:mcp:abc' && posterSession({ PLANNOTATOR_SESSION_TAG: 'claude-code:x', PI_SESSION_ID: 'p' }) === 'claude-code:x' && posterSession({ PI_SESSION_ID: 'p' }) === 'pi:p' && posterSession({}) === null);
+const withPr = { kind: 'live' as const, round: 'fix/jx-1', step: 'pr', waiting: null, pr: 'raynw/jewelryx#9' };
+const posted = entry({ adopted: 'x', line: 'fix/jx-1: step pr; nothing waits on you', poster: 't3:mcp:abc' });
+check('a published PR is attached as the thread\'s poster, after adopt and before the line', JSON.stringify(nextCall(posted, wantedOf(posted, withPr), now)) === JSON.stringify({ verb: 'pulls', thread: 'msg_A', ref: 'raynw/jewelryx#9', session: 't3:mcp:abc' })
+	&& (nextCall({ ...posted, adopted: undefined }, wantedOf(posted, withPr), now) as CoordinatorCall).verb === 'adopt'
+	&& (nextCall({ ...posted, line: 'old' }, wantedOf(posted, withPr), now) as CoordinatorCall).verb === 'pulls');
+check('a PR already attached, one given up on, a thread with no poster, or a merged round: no PR call', nextCall({ ...posted, pr: 'raynw/jewelryx#9' }, wantedOf(posted, withPr), now) === null
+	&& nextCall({ ...posted, pr_skipped: { ref: 'raynw/jewelryx#9', why: 'x' } }, wantedOf(posted, withPr), now) === null
+	&& nextCall({ ...posted, poster: null }, wantedOf(posted, withPr), now) === null
+	&& (nextCall(posted, wantedOf(posted, { ...withPr, step: 'merged' }), now) as CoordinatorCall).verb !== 'pulls');
+check('a PR call runs `plannotator inbox pulls add` as the poster, not as the coordinator', callArgs({ verb: 'pulls', thread: 'msg_A', ref: 'raynw/jewelryx#9', session: 't3:mcp:abc' }, SESSION).join(' ') === 'inbox pulls add --session t3:mcp:abc msg_A raynw/jewelryx#9');
+const pulls: CoordinatorCall = { verb: 'pulls', thread: 'msg_A', ref: 'raynw/jewelryx#9', session: 't3:mcp:abc' };
+const refused = applied(posted, pulls, outcomeOf(ran(1, 'not_in_thread: Only the person or an agent in this thread can change its PRs.')), now);
+check('a PR the poster may not attach is left off, and the thread goes on (not ended)', refused.pr_skipped?.ref === 'raynw/jewelryx#9' && !refused.ended && nextCall(refused, wantedOf(refused, withPr), now) === null);
+let pullBacked = posted;
+for (let i = 0; i < MAX_FAILURES; i++) pullBacked = applied(pullBacked, pulls, { kind: 'retry', why: 'Inbox not answering' }, now);
+check('a PR that keeps failing is given up quietly; the thread is not ended', Boolean(pullBacked.pr_skipped) && !pullBacked.ended && !pullBacked.retry_at);
+check('an attached PR shows in wf coordinator', entryLine({ ...posted, pr: 'raynw/jewelryx#9' }).endsWith('· PR raynw/jewelryx#9'));
+
 // ── the round's side and the drain, in temp folders
 const root = mkdtempSync(join(tmpdir(), 'wf-coordinator-'));
 try {
 	const place: CoordinatorPlace = { config: join(root, 'coordinator.json'), dir: join(root, 'state') };
 	let kicks = 0;
 	const hooks = { place, kick: () => { kicks++; } };
+	// The round's shell, as T3 gives it: the poster of its threads.
+	process.env.T3CODE_THREAD_ID = 'mcp:round-thread';
 	const round = join(root, 'round');
 	mkdirSync(round);
 	writeState(round, () => ({ round: 'fix/jx-1', step: 'build', waiting_on: null }));
@@ -84,12 +107,12 @@ try {
 	trackRoundThread({ worktree: round, thread: 'msg_A' }, hooks);
 	trackRoundThread({ worktree: round, thread: 'msg_A' }, hooks);
 	const tracked = readLedger(place.dir);
-	check('a thread a round started is recorded once, with its round, and the drain is started', tracked.length === 1 && tracked[0].round === 'fix/jx-1' && tracked[0].worktree === worktreeKey(round) && kicks === 2, JSON.stringify(tracked));
+	check('a thread a round started is recorded once, with its round and its poster, and the drain is started', tracked.length === 1 && tracked[0].round === 'fix/jx-1' && tracked[0].poster === 't3:mcp:round-thread' && tracked[0].worktree === worktreeKey(round) && kicks === 2, JSON.stringify(tracked));
 
 	const calls: string[] = [];
 	let clock = Date.now();
 	let answer: (c: CoordinatorCall) => CallResult = () => ran(0);
-	const deps = () => ({ config: { session: SESSION, thread: CHAT }, dir: place.dir, now: () => clock, sleep: async (ms: number) => { clock += ms; }, call: (c: CoordinatorCall) => { calls.push(c.verb === 'status' ? `status ${c.line}` : c.verb); return answer(c); } });
+	const deps = () => ({ config: { session: SESSION, thread: CHAT }, dir: place.dir, now: () => clock, sleep: async (ms: number) => { clock += ms; }, call: (c: CoordinatorCall) => { calls.push(c.verb === 'status' ? `status ${c.line}` : c.verb === 'pulls' ? `pulls ${c.ref} as ${c.session}` : c.verb); return answer(c); } });
 	await drain(deps());
 	check('the drain adopts the thread and sets its line', calls.join(' | ') === 'adopt | status fix/jx-1: step build; nothing waits on you', calls.join(' | '));
 	calls.length = 0;
@@ -124,6 +147,23 @@ try {
 	check('rate-limited: the drain waits the time the Inbox gave and sets the line then', calls.join(' | ') === 'status fix/jx-1: step agree; waits on you | status fix/jx-1: step agree; waits on you' && clock - start >= 31_000 && readLedger(place.dir)[0].line === 'fix/jx-1: step agree; waits on you', calls.join(' | '));
 	calls.length = 0;
 	answer = () => ran(0);
+
+	// deliver publishes the PR: the write tells the listener, and the drain attaches it as the thread's poster, once.
+	const toldPr: string[] = [];
+	plug({ roundChanged: (w) => { toldPr.push(w); } });
+	try {
+		writeState(round, () => ({ step: 'pr', waiting_on: null }));
+		toldPr.length = 0;
+		writeState(round, () => ({ pr_handoff: { url: 'https://github.com/raynw/jewelryx/pull/9', head: 'a'.repeat(40), contentSha: `tree:${'b'.repeat(40)}` } }));
+		check('publishing the PR is told to the listener', toldPr.length === 1);
+	} finally {
+		plug({ roundChanged: before });
+	}
+	await drain(deps());
+	check('the PR is attached to the thread as its poster, then the line', calls.join(' | ') === 'pulls raynw/jewelryx#9 as t3:mcp:round-thread | status fix/jx-1: step pr; nothing waits on you' && readLedger(place.dir)[0].pr === 'raynw/jewelryx#9', calls.join(' | '));
+	calls.length = 0;
+	await drain(deps());
+	check('the PR is attached once', calls.length === 0);
 
 	writeState(round, () => ({ step: 'merged', waiting_on: null }));
 	await drain(deps());

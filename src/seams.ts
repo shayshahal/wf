@@ -180,7 +180,7 @@ export type Seams = {
 	/** The round runs as a host's subagent and runs itself to its PR; null: it does not (the kit's text). */
 	subagentRound: SubagentRound | null;
 	inbox: QuestionInbox | null;
-	/** Told when the round at `worktree` changed its step or who it waits on, or was reaped; null: nobody listens.
+	/** Told when the round at `worktree` changed its step, who it waits on or its published PR, or was reaped; null: nobody listens.
 	 * Called after the change is on disk. It must return at once and never throw into the round (noteRoundChanged). */
 	roundChanged: ((worktree: string) => void) | null;
 	commands: Record<string, Command>;
