@@ -87,6 +87,10 @@ beside it. Each module's header comment holds the incident behind its rules.
   reaches into `env/`.
 - `env/`: Shay's machine, which the kit never imports: worktrunk and its hooks, self-update
   (`env/update.ts`), plannotator, Rex and Herdr adapters, per-project databases and portless (`env/projects/`).
+  `env/coordinator.ts` puts every Inbox thread a round starts under the Inbox coordinator named in
+  `~/.config/wf/coordinator.json` (`{session, thread}`; none: off), keeps its status line on the round's step,
+  attaches the round's PR once published, and marks it done at merged or reap. `wf coordinator` lists what it looks after; its log is in
+  `~/.local/state/wf/coordinator/`.
 - `skills/round/SKILL.md` (+ `references/`): the one workflow source ("start 662", "resume 662");
   `skills/design-session/` for T1; `skills/show-me/` for views.
 - `prompts/*.md.in`: pristine templates for `agree`, `build` and `assess` (`wf prompt <phase>`). They

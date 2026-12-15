@@ -230,6 +230,19 @@ try {
 		const named = await post(f, 'Q-1 ', 'a body for a key that only differs by case and spacing');
 		check('thread names compare without case and spacing, so such a key joins the first thread (the Inbox refuses reuse only by idempotency key)', f.state().messages.find((m) => m.id === named.ref)?.thread_id === first.ref);
 	}
+	// ── onThread: told of a thread a send started, once per new thread, never of a join or a reply (env/coordinator.ts)
+	{
+		const started: { worktree: string; thread: string }[] = [];
+		const f = fake('', { onThread: (o) => started.push(o) });
+		const first = await post(f);
+		await post(f);
+		await post(f, 'Q-1 ', 'joins the first thread by name');
+		await f.inbox.post({ worktree, key: 'n-1', subject: 'note', body: 'a note', reply_to: first.ref });
+		check('onThread hears the new thread, with its worktree, and again on a retry under the same key (the Inbox says new_thread again)', started.length === 2 && started.every((s) => s.thread === first.ref && s.worktree === worktree), JSON.stringify(started));
+		const throwing = fake('', { onThread: () => { throw new Error('listener down'); } });
+		const sent = await post(throwing);
+		check('a listener that throws never fails the send', sent.ref === 'msg_1');
+	}
 	// ── key = thread name
 	{
 		const f = fake();

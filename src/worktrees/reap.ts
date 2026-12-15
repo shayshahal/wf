@@ -22,6 +22,7 @@ import { isMounted, mountChanges, mountTracked, unmountRecords, unpublishedRecor
 import { roundEvidenceFile } from '../gates/content-identity.ts';
 import type { State } from '../round/state.ts';
 import type { RemovalStep } from '../seams.ts';
+import { noteRoundChanged } from '../seams.ts';
 import { listWorktrees, removalPlan, resolveWorktree, slugForBranch } from './worktree.ts';
 import { worktreePathKey } from './worktree-registry.ts';
 import { readWorkspaceCleanup, runWorkspaceCleanup } from './workspace-cleanup.ts';
@@ -366,6 +367,8 @@ export async function runReap(argv: string[]) {
 		process.exitCode = 1;
 		return;
 	}
+	// The round is gone: a listener closes what it kept for it (env/coordinator.ts: its Inbox threads are done).
+	noteRoundChanged(path);
 	console.log('launch.json entries: ok');
 	console.log(branchKeptLine(state, branch, deleteBranch !== null));
 	if (archive.kept) console.log(reapSummary({ slug, dest: join(homedir(), '.cache', 'wf-reaped', slug), ...archive.kept, folder: state?.folder, worktree: path, worktreeGone: !existsSync(path) }));
@@ -629,6 +632,7 @@ export async function reapAdopted({ branch, path, slug, state, owned, force, loc
 		// Released: the record says so, and goes by itself once the host has removed the checkout (#261).
 		recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at, reaped: new Date().toISOString() });
 		rmSync(join(path, '.wf'), { recursive: true, force: true });
+		noteRoundChanged(path);
 		console.log('launch.json entries: ok');
 		console.log(`round record ${join(path, '.wf')}: removed — this checkout is no longer a round`);
 		// After .wf/ goes (git never lists it): the paperwork reap copied goes back to the branch's commit, so
@@ -687,6 +691,7 @@ async function reapOrphan({ branch, path, slug, tools, owned, common, trees, for
 			}
 		}
 		writeCloneLaunch(slug, null);
+		noteRoundChanged(path);
 		console.log('launch.json entries: ok');
 		const file = recordHostOwned(path, { branch: owned.branch, from: owned.from, at: owned.at, reaped: new Date().toISOString() }, common);
 		// A record found by its branch at an older path (a checkout moved, then removed) is replaced by this one.
