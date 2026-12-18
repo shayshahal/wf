@@ -29,6 +29,8 @@ Implement the agreement at `{{folder}}/{{file}}`.
 - Run the normal project commands through your harness. Choose the repetitions, the regression
   coverage and the baseline comparisons that fit the behavior you change. `wf check` is an optional
   convenience for affected checks. It is not a required certificate.
+- For a long run in the background, write `(<command>; echo "[exit $?]") > <log> 2>&1 &` and
+  wait with `wf wait <log>`, not with `sleep N`. It returns when the run ends.
 - Address each applicable recorded correction. Keep its source and scope.
   - When you acted on it: `wf correct --address <id> --note "<action/evidence>"`.
   - When you cannot: `wf correct --block <id> --owner "<recovery owner>" --note "<concrete blocker>"`.

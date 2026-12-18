@@ -126,6 +126,11 @@ resumes delivery. The final T2 still reviews the whole round.
 Read [capability fallbacks](references/capabilities.md) when a required tool, background worker,
 reviewer or UI is not available.
 - Prefer the existing commands of the project to tool names that belong to one harness.
+- To wait for a long run that you started in the background (a test suite, a check, a build), do
+  not use `sleep N`: a fixed sleep continues after the run ends. Start the run with its exit line:
+  `(<command>; echo "[exit $?]") > <log> 2>&1 &`. Then run `wf wait <log> --timeout <minutes>`. It
+  returns when the run ends, with the exit status, the test counts and the last lines. Keep
+  `--timeout` below the tool-call time limit of the harness. After a timeout, run it again.
 - When a required capability is absent, save the task and hand it off.
 - A plain interactive harness can make progress and resume later. Unattended execution after exit
   needs a host that offers it.

@@ -73,7 +73,8 @@ beside it. Each module's header comment holds the incident behind its rules.
   refused before mutation); `next.ts` is `wf next` (the current
   work or unmet condition, no model selection or agent dispatch); `agreement.ts`; `brief.ts` + `prompt.ts`
   (`wf brief <phase>`); `step`, `ask`/`decide`, `inbox`, `corrections.ts` (`wf correct`), `claim`,
-  `records*.ts`, `status`, `notes`.
+  `records*.ts`, `status`, `notes`; `wait.ts` (`wf wait <log>`: returns when a background run writes its
+  end line, instead of a fixed `sleep`).
 - `src/gates/`: `classify`, T1 (`agree.ts`), T2 and checkpoints (`review.ts`), approval identity
   (`review-format.ts`, `content-identity.ts`), `agent-t2.ts`, `deliver.ts` (safe, resumable delivery),
   `check.ts` (an optional affected-check runner, not handoff authorization).
