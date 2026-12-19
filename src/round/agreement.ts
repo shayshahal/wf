@@ -261,7 +261,7 @@ export function agreementGap(text: string | null | undefined, klass: RoundClass 
 	if (walk) return walk;
 	if (!hasT2Walk(text)) return `${AGREEMENT_FILE} needs a T2 walk: open: <the review target>, or none — <why no walk is needed>; plain or bold labels are accepted`;
 	// The project's own rule on what a case may touch (projects/<name>/index.ts agreementCaseGap): a fix/ case
-	// listing a verification/ file is refused, so the oracle tests cannot be edited.
+	// listing a protected oracle file is refused, so the oracle tests cannot be edited (the test helpers may be).
 	return agreementCaseGap({ branch, rows: cases.map((c) => ({ n: c.n, message: c.message, files: caseFiles(c) })) });
 }
 

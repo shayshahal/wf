@@ -390,6 +390,7 @@ export function agreementCaseGap({ branch, rows }: { branch: string | null; rows
 
 // The oracle files the worktree differs from the base in (checks.ts, the oracle guard): committed, staged,
 // unstaged and untracked, where the guard itself reads only commits. Empty off a fix/ or feat/ branch.
+// The test helpers (verification/tests/support/) are not counted: a product round fixes the ones it breaks.
 // The base as the guard reads it: origin/<base> when there is one, else the local branch.
 function oracleTouched(toplevel: string, roundBase?: string): string[] {
 	const git = (args: string[]) => spawnSync('git', ['-C', toplevel, ...args], { encoding: 'utf8', windowsHide: true });
@@ -406,7 +407,8 @@ function oracleTouched(toplevel: string, roundBase?: string): string[] {
 		return r.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
 	};
 	const paths = ['--', 'verification/', 'JewelryX-Tools/'];
-	return oracleEdits([...new Set([...lines(git(['diff', '--name-only', mergeBase, ...paths])), ...lines(git(['diff', '--name-only', '--cached', mergeBase, ...paths])), ...lines(git(['ls-files', '--others', '--exclude-standard', ...paths]))])]).sort();
+	// --no-renames: a spec moved into verification/tests/support/ is still a spec gone, as the guard names it.
+	return oracleEdits([...new Set([...lines(git(['diff', '--name-only', '--no-renames', mergeBase, ...paths])), ...lines(git(['diff', '--name-only', '--no-renames', '--cached', mergeBase, ...paths])), ...lines(git(['ls-files', '--others', '--exclude-standard', ...paths]))])]).sort();
 }
 
 // The env a verification or repro run gets: the round's seed actors (the project's support helpers

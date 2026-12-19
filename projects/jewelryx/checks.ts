@@ -20,11 +20,16 @@ import type { CheckTask } from '../../src/gates/check.ts';
 // check had run `lefthook pre-push` green, because the guard reads base...HEAD and row 1's edit was
 // not committed yet; at row 2 it was, and the guard named row 1. Two places say it earlier: the agreement's
 // verification cases (oracleCaseGap) and protectedFilesGap (the actual changed files).
+// Shay, 2026-12-19 (helpers open): the e2e test helpers under verification/tests/support/ say how to drive a screen, not
+// what is required, so a product round fixes the helpers it breaks there; the guard lets them through (HELPER_PATH). The rest of
+// verification/ (specs, PRD, routes, red-proofs, intake) and JewelryX-Tools/ stay refused. Helpers hold no requirement
+// assertions, and the round's assessor reads every helper diff.
 export const PRODUCT_BRANCH = /^(fix|feat)\//;
 const ORACLE_PATH = /^(verification|JewelryX-Tools)\//;
-export const oracleEdits = (files: string[]): string[] => files.filter((f) => ORACLE_PATH.test(f));
-const ORACLE_RULE = "JewelryX's lefthook oracle-guard (scripts/oracle-guard.mjs) fails any fix/* or feat/* branch whose diff against origin/dev touches verification/ or JewelryX-Tools/ (product branches never edit the oracle)";
-const ORACLE_WAY = 'coverage for them lands via bugs-to-tests / cr-to-tests on a verification/* branch: take them out of the cases and record that exclusion in the agreement';
+const HELPER_PATH = /^verification\/tests\/support\//;
+export const oracleEdits = (files: string[]): string[] => files.filter((f) => ORACLE_PATH.test(f) && !HELPER_PATH.test(f));
+const ORACLE_RULE = "JewelryX's lefthook oracle-guard (scripts/oracle-guard.mjs) fails any fix/* or feat/* branch whose diff against origin/dev touches verification/ or JewelryX-Tools/, except the test helpers under verification/tests/support/ (product branches never edit the oracle; they fix the helpers they break)";
+const ORACLE_WAY = 'coverage for them lands via bugs-to-tests / cr-to-tests on a verification/* branch: take them out of the cases and record that exclusion in the agreement (a helper under verification/tests/support/ may stay)';
 
 // Pure: null, or why the agreement's verification cases cannot pass the oracle guard. A case that
 // reverts is let through: on a branch that already carries an oracle edit, undoing it is how the guard

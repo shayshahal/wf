@@ -88,6 +88,9 @@ before *Start*.
 
 - Rounds branch off `dev` and their PRs target `dev`. `dev` is checked out in the repo's root.
 - Merging to `dev` and deploying: Shay only.
+- A `fix/*` or `feat/*` round fixes the e2e test helpers it breaks, under `verification/tests/support/` only;
+  the rest of `verification/` stays refused (Shay, 2026-12-19). The assessor reads every helper diff: a helper
+  holds no requirement assertion, those stay in the cells.
 
 ## T2
 

@@ -196,6 +196,20 @@ check('agreementCaseGap is what the agreement gap asks', agreementCaseGap({ bran
   check('row check: the revert row, the tree back at the base, is not refused', guard() === undefined, String(guard()));
   writeFileSync(join(repo, 'verification', 'new.spec.ts'), 'n\n');
   check('row check: an untracked new oracle file is refused', guard()?.includes('verification/new.spec.ts') === true);
+  rmSync(join(repo, 'verification', 'new.spec.ts'));
+  // Shay, 2026-12-19 (helpers open): a test helper under verification/tests/support/ is not refused; a spec moved there still is.
+  mkdirSync(join(repo, 'verification', 'tests', 'support'), { recursive: true });
+  writeFileSync(join(repo, 'verification', 'tests', 'support', 'h.ts'), 'h\n');
+  check('row check: a new test helper under verification/tests/support/ is not refused', guard() === undefined, String(guard()));
+  git('add', 'verification/tests/support/h.ts');
+  git('commit', '-q', '-m', 'helper', '--', 'verification/tests/support/h.ts');
+  writeFileSync(join(repo, 'verification', 'tests', 'support', 'h.ts'), 'h2\n');
+  check('row check: an edited test helper, committed then changed, is not refused', guard() === undefined, String(guard()));
+  git('checkout', '-q', '--', 'verification/tests/support/h.ts');
+  git('mv', 'verification/a.spec.ts', 'verification/tests/support/a.spec.ts');
+  check('row check: a spec moved into verification/tests/support/ is refused, naming the spec', guard()?.includes('verification/a.spec.ts') === true, String(guard()));
+  git('mv', 'verification/tests/support/a.spec.ts', 'verification/a.spec.ts');
+  writeFileSync(join(repo, 'verification', 'new.spec.ts'), 'n\n');
   git('checkout', '-q', '-b', 'verification/y');
   check('row check: a verification/ branch may edit it', guard() === undefined);
   // A round cut from a release branch is judged against that branch, not against dev (JX-1476).
