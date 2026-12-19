@@ -32,5 +32,10 @@ check('a verification/* branch may plan verification/ rows', oracleCaseGap({ bra
 check('a plan with no oracle file in its rows passes, a path that only mentions verification does not count', oracleCaseGap({ branch: 'fix/x', rows: [row(1, 'fix: x', 'packages/backend/app/x.py, docs/verification/notes.md')] }) === null);
 check('a revert row is let through: on a branch that carries the edit it is how the guard goes green', oracleCaseGap({ branch: 'fix/x', rows: [row(2, 'revert: "test(verification): log out via the settings sidebar in login-relogin"', 'verification/tests/login-relogin.spec.ts'), row(3, 'fix(b2b): x', 'packages/frontend/b2b/src/a.svelte')] }) === null);
 check('no branch known: nothing to judge', oracleCaseGap({ branch: null, rows: bjew617 }) === null);
+// Shay, 2026-12-19 (helpers open): a product plan may fix the test helpers under verification/tests/support/; the rest stays refused.
+check('a fix/ plan that fixes a test helper passes', oracleCaseGap({ branch: 'fix/x', rows: [row(1, 'fix(b2b): x', 'packages/frontend/b2b/src/a.svelte, verification/tests/support/uo-ui.ts, verification/tests/support/sub/deep.ts')] }) === null);
+const mixed = oracleCaseGap({ branch: 'feat/x', rows: [row(1, 'feat: x', 'verification/tests/support/mkt-ui.ts, verification/tests/marketplace.spec.ts, verification/prd/marketplace.md, verification/red-proofs/m/M-1.json, verification/routes/m.json, verification/intake/queue.json')] });
+check('a helper beside specs, PRD, routes, red-proofs and intake: those are named, the helper is not', ['verification/tests/marketplace.spec.ts', 'verification/prd/marketplace.md', 'verification/red-proofs/m/M-1.json', 'verification/routes/m.json', 'verification/intake/queue.json'].every((f) => mixed?.includes(`row 1: ${f}`)) && mixed?.includes('mkt-ui.ts') === false && mixed.includes('except the test helpers under verification/tests/support/'), String(mixed));
+check('a file that only starts like the helpers folder is refused', oracleCaseGap({ branch: 'fix/x', rows: [row(1, 'fix: x', 'verification/tests/support.ts')] })?.includes('row 1: verification/tests/support.ts') === true);
 
 process.exitCode = failures ? 1 : 0;
