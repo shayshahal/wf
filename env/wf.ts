@@ -12,7 +12,7 @@ import { createQuestionInbox, createReviewInbox, questionInboxOptions, reviewInb
 import { coordinatorRoundChanged, trackRoundThread } from './coordinator.ts';
 import { plannotatorReviewGuidance, reviewDiff } from './adapters/plannotator-review.ts';
 import * as jewelryx from './projects/jewelryx/index.ts';
-import { autoUpdate } from './update.ts';
+import { autoUpdate, isBackgroundRun } from './update.ts';
 import { createWorktree, removalPlan, worktreesHome } from './worktrees.ts';
 
 // `entry` is env/wf.mjs, the file ~/bin/wf and the hooks call: autoUpdate re-runs it, the hooks name it.
@@ -22,9 +22,8 @@ export async function runEnvWf(entry: string, argv: string[]) {
 	// folder while the others are still loading from it.
 	// `hook install` is run by hand, not by wt: it updates first, so the hooks it writes call the newest
 	// copy (it did not, 2026-09-24: installed from the old copy after a push).
-	// Nor under the coordinator's drain: it runs detached beside a round's commands (coordinator.ts).
-	const background = argv[0] === 'coordinator' && argv[1] === 'drain';
-	if (!background && (argv[0] !== 'hook' || argv[1] === 'install')) autoUpdate(entry, argv);
+	// Nor under a background run wf started itself: the coordinator's drain, a server's owner (isBackgroundRun).
+	if (!isBackgroundRun(argv) && (argv[0] !== 'hook' || argv[1] === 'install')) autoUpdate(entry, argv);
 
 	const env = { ...process.env };
 	// Herdr first: a Herdr terminal inside a Rex pane is still driven through Herdr's spaces (Shay, 2026-12-12).

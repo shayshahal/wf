@@ -191,11 +191,13 @@ export type State = {
 
 // One `git rev-parse` per folder per process: a command asks for it several times, and a process start costs ~50-600 ms on Windows.
 // A failure (not a checkout) is not cached; a folder does not move to another checkout while a command runs.
+// Hidden: run.ts calls it before every command, also in the console-less `serve --foreground`, where an
+// unhidden git opened a git.exe terminal window at every server start on Windows (2026-12-20).
 const toplevels = new Map<string, string>();
 export function toplevelOf(cwd = process.cwd()): string {
 	const known = toplevels.get(cwd);
 	if (known) return known;
-	const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', cwd }).trim();
+	const top = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8', cwd, windowsHide: true }).trim();
 	toplevels.set(cwd, top);
 	return top;
 }
