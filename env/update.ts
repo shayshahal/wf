@@ -74,6 +74,15 @@ export function install(gitDir: string, rev: string) {
 
 // Called by env/wf.mjs before any command, with its own path: the entry sits in env/, one below the
 // copy's root. Returns true when it re-ran the command from the new copy, through the same entry.
+// Pure: a run wf started detached in the background, which never updates. The coordinator's drain runs
+// beside a round's commands. `serve --foreground` is the server's owner: its parent `wf serve` updated
+// moments before, and it has no console, so on Windows each git, tar or node this updater starts
+// opens a terminal window. Its one `git rev-parse` flashed a git.exe window at every server start, after
+// #290 hid the serve module's own git calls (WinEvent hook and spawn log, 2026-12-20). A re-run from a new
+// copy would also end the process whose pid the ownership record holds.
+export const isBackgroundRun = (argv: readonly string[]) =>
+	(argv[0] === 'coordinator' && argv[1] === 'drain') || (argv[0] === 'serve' && argv.includes('--foreground'));
+
 export function autoUpdate(wfPath: string, argv: string[]) {
 	const root = dirname(dirname(wfPath));
 	const runningFromLive = root === LIVE;

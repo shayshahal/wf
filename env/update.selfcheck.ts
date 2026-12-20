@@ -1,5 +1,5 @@
 // env/update.selfcheck.ts — node env/update.selfcheck.ts (the path anchoring it installs: ../src/plugin/anchor.selfcheck.ts)
-import { shouldUpdate } from './update.ts';
+import { isBackgroundRun, shouldUpdate } from './update.ts';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,6 +13,8 @@ check('a live copy behind the pushed branch updates', shouldUpdate({ runningFrom
 check('a live copy at the pushed branch does not', !shouldUpdate({ runningFromLive: true, installed: 'b', published: 'b' }));
 check('the workflow-v2 checkout never updates itself', !shouldUpdate({ runningFromLive: false, installed: 'a', published: 'b' }));
 check('no REVISION (a hand-made copy) or no ref: leave it', !shouldUpdate({ runningFromLive: true, installed: null, published: 'b' }) && !shouldUpdate({ runningFromLive: true, installed: 'a', published: null }));
+check('a server owner (serve --foreground) and the coordinator drain never update', isBackgroundRun(['serve', '--foreground']) && isBackgroundRun(['serve', '--foreground', '--verification-profile', 'api']) && isBackgroundRun(['coordinator', 'drain']));
+check('wf serve, --wait and --stop still update', !isBackgroundRun(['serve']) && !isBackgroundRun(['serve', '--wait']) && !isBackgroundRun(['serve', '--stop']) && !isBackgroundRun(['coordinator']));
 // Install into a child process's isolated home: changing account must not require reinstalling
 // agent defaults, and an update run by a personal session must not pin work sessions to Flash.
 const root = mkdtempSync(join(tmpdir(), 'wf-agent-install-'));
