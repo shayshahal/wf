@@ -92,6 +92,20 @@ before *Start*.
   the rest of `verification/` stays refused (Shay, 2026-12-19). The assessor reads every helper diff: a helper
   holds no requirement assertion, those stay in the cells.
 
+## Flow canaries (before T2)
+
+- A round whose diff touches `packages/`, `verification/tests/support/`, the suite seed or the runner runs
+  `wf canaries` with its stack up, once its code is final and before `wf review`. It runs the repo's
+  `verification/smoke/flow-canaries.txt` (about 25 existing e2e tests, one per shared helper flow, about 11 min),
+  then every red one again at the round's base on a second stack. It is long: start it as
+  `(wf canaries; echo "[exit $?]") > .wf/logs/canaries-run.log 2>&1 &` and wait with
+  `wf wait .wf/logs/canaries-run.log --timeout <minutes>`.
+- A canary green on the base and red on the branch blocks `wf deliver`, which names it. Fix the product
+  change or the helper that drives the changed screen (helpers may change, see *Branches*), then run it again.
+  A canary red on the base too does not block; name it in the follow-ups. A code change after the run needs
+  a new run; a paperwork change does not.
+- A base without the list (it predates the canaries) asks for no run.
+
 ## T2
 
 - Before `wf review`, run `wf show` from the worktree. It prepares the plan's scenario and opens no window.
