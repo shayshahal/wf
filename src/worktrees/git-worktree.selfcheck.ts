@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { addWorktree, createWorktree, removalPlan } from './git-worktree.ts';
-import { hiddenHop } from './serve.ts';
+import { hiddenHop, serveGitOptions } from './serve.ts';
 import { hostOwnedPlanGap } from './reap.ts';
 
 let failures = 0;
@@ -59,6 +59,7 @@ rmSync(repo, { recursive: true, force: true });
 const hop = hiddenHop('win32', { PATH: 'x' })!;
 check('Windows: the detached serve re-runs itself hidden, once, with piped stdio (no console window)', hop.options.windowsHide === true && hop.options.stdio.join() === 'ignore,pipe,pipe' && hop.options.env.WF_SERVE_HIDDEN === '1' && hop.options.env.PATH === 'x' && hop.args.slice(1).join(' ') === 'serve --foreground' && hiddenHop('win32', hop.options.env) === null);
 check('elsewhere: no hop', hiddenHop('linux', {}) === null);
+check('Windows: serve\'s git calls run hidden (the console-less foreground runs two before its hop)', serveGitOptions.windowsHide === true && serveGitOptions.stdio === 'pipe');
 
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nall arms green');
 process.exit(failures ? 1 : 0);

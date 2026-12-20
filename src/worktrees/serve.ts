@@ -28,6 +28,12 @@ import { identities, killFailureText, processInventory, staleServeLeftovers } fr
 
 export const pidFile = (worktree: string) => join(worktree, '.wf', 'serve.pid');
 
+// Every git call in this file runs hidden. The detached `serve --foreground` has no console, and
+// on Windows each console program it starts without windowsHide opens one of its own: its two
+// `git rev-parse` calls, before the hidden hop, flashed two Windows Terminal windows titled git.exe
+// at every `wf serve` start (recorded by a WinEvent hook, 2026-12-20).
+export const serveGitOptions = { encoding: 'utf8', stdio: 'pipe', windowsHide: true } as const;
+
 // Serialize starts and stops; a crashed lock is recoverable only with a known, absent creator.
 function reserveServerOwnership(worktree: string): () => void {
 	mkdirSync(join(worktree, '.wf'), { recursive: true });
@@ -169,7 +175,7 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 		writeFileSync(record, releasing);
 		let failure: ProcessKillFailure | undefined;
 		if (!seams.processes.kill(owners, (f) => { failure = f; })) return { kind: 'refused', why: `wf serve: could not stop owned processes (${failure ? killFailureText(failure) : 'no detail'}; pids ${owners.map((o) => o.pid).join(', ')}); ownership retained for retry` };
-		const branch = execFileSync('git', ['-C', worktree, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8', stdio: 'pipe' }).trim();
+		const branch = execFileSync('git', ['-C', worktree, 'rev-parse', '--abbrev-ref', 'HEAD'], serveGitOptions).trim();
 		const urls = serverDirectUrls(roundPort(worktree, branch), profile).flatMap((value) => { const url = new URL(value); if (url.hostname !== 'localhost') return [url]; const ipv4 = new URL(value); ipv4.hostname = '127.0.0.1'; const ipv6 = new URL(value); ipv6.hostname = '[::1]'; return [ipv4, ipv6]; });
 		const until = Date.now() + 3000;
 		while (true) {
@@ -306,7 +312,7 @@ export function hiddenHop(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, pro
 // caller to print. `wait`: until the stack answers (a cold start takes ~20-40 s), for a caller that
 // drives the app next; throws after `timeoutMs`, naming the logs.
 export async function ensureServers(worktree: string, { wait = false, timeoutMs = 180_000 }: { wait?: boolean; timeoutMs?: number } = {}): Promise<string> {
-	const branch = execFileSync('git', ['-C', worktree, 'rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim();
+	const branch = execFileSync('git', ['-C', worktree, 'rev-parse', '--abbrev-ref', 'HEAD'], serveGitOptions).trim();
 	const slug = slugForBranch(branch);
 	const pid = servePid(worktree);
 	const logs = join(worktree, '.wf', 'logs');
@@ -349,7 +355,7 @@ export async function runServe(argv: string[]) {
 	const parsed = parseVerificationProfile(profileAt < 0 ? undefined : argv[profileAt + 1] ?? null);
 	if (parsed.kind === 'invalid') { console.error(parsed.why); process.exitCode = 1; return; }
 	if (profileAt >= 0 && !argv.includes('--foreground')) { console.error('wf serve: verification profiles belong to owned foreground startup'); process.exitCode = 1; return; }
-	const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+	const git = (...args: string[]) => execFileSync('git', args, serveGitOptions).trim();
 	const worktree = git('rev-parse', '--show-toplevel');
 	if (argv.includes('--stop')) {
 		const stopped = await stopWorktreeServers(worktree);
