@@ -26,8 +26,10 @@ export function devCommands(basePort: Port, { origins = null, wrap = asIs, profi
 	// Server-side calls use 127.0.0.1: Node resolves `localhost` to ::1 first and uvicorn listens on
 	// IPv4 only, so `localhost` made every SSR route 500 (BJEW-600 pilot, 2026-09-19).
 	const internalBackendUrl = `http://127.0.0.1:${backendPort}`;
-	const b2bOrigin = origins?.b2b ?? `http://localhost:${b2bPort}`;
-	const adminOrigin = origins?.admin ?? `http://localhost:${adminPort}`;
+	const directB2b = `http://localhost:${b2bPort}`;
+	const b2bOrigin = origins?.b2b ?? directB2b;
+	const directAdmin = `http://localhost:${adminPort}`;
+	const adminOrigin = origins?.admin ?? directAdmin;
 	// Vite 8 forwards the browser's console errors and uncaught errors into its own output (so into
 	// dev.log, where control-jewelryx reads them) only when it sees a coding agent's variable. The
 	// agent that started the stack may set none: say so for it. AI_AGENT is the generic one.
@@ -36,7 +38,15 @@ export function devCommands(basePort: Port, { origins = null, wrap = asIs, profi
 		const w = wrap({ role, port, command });
 		return { name, command: w.command, env: { ...env, ...w.env } };
 	};
-	const backend = server('backend', 'api', backendPort, 'pnpm dev:backend', { DEV_BACKEND_PORT: String(backendPort), CORS_ORIGINS: `${b2bOrigin},${adminOrigin}`, B2B_PUBLIC_URL: `${b2bOrigin}/b2b` });
+	// B2B_PUBLIC_URL, the base of every link the backend writes (mails, payment return), is the direct
+	// origin even when the machine names the stack: verification reaches a stack at its direct URLs
+	// (index.ts .verify-stack.env), and the suite checks a mailed link's origin against B2B_URL. With the
+	// name, `wf canaries` read AUTH-028 red here and green on the base stack verify starts on direct
+	// ports (jx-1933, 2026-12-20). The named host serves the same b2b server, so the link still opens.
+	// The backend's CSRF check allows CORS_ORIGINS only, and pages it serves on B2B_PUBLIC_URL's origin (the
+	// fake PayPlus page) post from there: a named stack allows its names and its direct origins.
+	const corsOrigins = [...new Set([b2bOrigin, adminOrigin, directB2b, directAdmin])].join(',');
+	const backend = server('backend', 'api', backendPort, 'pnpm dev:backend', { DEV_BACKEND_PORT: String(backendPort), CORS_ORIGINS: corsOrigins, B2B_PUBLIC_URL: `${directB2b}/b2b` });
 	if (profile === 'api') return [backend];
 	return [
 		backend,
