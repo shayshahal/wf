@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { refuseCaller } from '../refusal.ts';
 import { seams } from '../seams.ts';
-import { mergedBaseCheck, prBaseOf, protectedFilesGap, roundFolderSubject, roundRecordSubject, roundsDir, isTicketless, runnerEnv, trackerIdsGap, trackerNote } from '../project.ts';
+import { deliverGap, mergedBaseCheck, prBaseOf, protectedFilesGap, roundFolderSubject, roundRecordSubject, roundsDir, isTicketless, runnerEnv, trackerIdsGap, trackerNote } from '../project.ts';
 import { foreignMountChanges, isMounted, prRecordLine, publishRecord, recordCommitTrailers, recordsRepo, recordTrailer, slugOf } from '../round/records.ts';
 import type { RecordsRepo } from '../round/records.ts';
 import { agreementPath, agreementT2WalkLines, assessmentGap, ASSESSMENT_FILE, TICKET_FILE, verificationCases } from '../round/agreement.ts';
@@ -1101,6 +1101,13 @@ async function runLockedDelivery(toplevel: string) {
 	}
 	if (protectedGap) {
 		console.error(`wf deliver: ${protectedGap}`);
+		process.exit(2);
+	}
+	// What else the project holds delivery for (JewelryX: its flow canaries, run by `wf canaries`), before
+	// anything is committed or pushed.
+	const projectGap = await deliverGap({ toplevel, folder, baseRef });
+	if (projectGap) {
+		console.error(`wf deliver: ${projectGap}`);
 		process.exit(2);
 	}
 

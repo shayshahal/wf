@@ -556,9 +556,18 @@ export async function ticketChanges(state: State | null): Promise<string | null>
 	return ticketRefusal(state, state?.ids ?? (state?.id ? [state.id] : []), 'run wf review again');
 }
 
+// What else holds delivery, asked by wf deliver after the protected-files gate: the flow canaries
+// (canaries.ts). A round whose diff can break an e2e helper flow delivers only once `wf canaries` ran on
+// its code and found no canary that is green on the base and red on the branch (staleness.md P2, 19.12).
+// Imported when asked: canaries.ts reaches core modules that import project.ts (a cycle at load).
+export async function deliverGap({ toplevel, folder, baseRef }: { toplevel: string; folder: string | null; baseRef: string }): Promise<string | null> {
+	return (await import('./canaries.ts')).canaryDeliverGap({ toplevel, folder, baseRef });
+}
+
 // ── JewelryX's own wf commands ───────────────────────────────────────────────
 
 export const commands: Record<string, Command> = {
+	canaries: async (argv) => (await import('./canaries.ts')).runCanaries(argv),
 	seed: async (argv) => (await import('./seed.ts')).runSeed(argv),
 	show: async (argv) => (await import('./show.ts')).runShow(argv),
 	post: async (argv) => (await import('./post.ts')).runPost(argv),
