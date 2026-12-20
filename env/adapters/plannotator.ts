@@ -20,9 +20,12 @@ export function prepareReviewDataDir(worktree: string): string {
 // before the install (pi, a terminal multiplexer) keeps its old PATH and would otherwise fall back to $EDITOR.
 const installedExe = () => (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'plannotator', 'plannotator.exe') : null);
 // Shared by the review and Inbox adapters; a harness may have kept its pre-install PATH.
+// Hidden: the coordinator's drain runs it detached, with no console, so on Windows an unhidden `where`
+// opened a terminal window at each drain that read the Inbox (WinEvent recording and the drain log,
+// 2026-12-20).
 export function plannotatorBin() {
   try {
-    execFileSync(process.platform === 'win32' ? 'where' : 'which', ['plannotator'], { stdio: 'ignore' });
+    execFileSync(process.platform === 'win32' ? 'where' : 'which', ['plannotator'], { stdio: 'ignore', windowsHide: true });
     return 'plannotator';
   } catch { /* not on this process's PATH */ }
   const exe = installedExe();
