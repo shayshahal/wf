@@ -20,6 +20,7 @@ const s = portlessServers('my-slug');
 const named = devCommands('18001', { origins: s!.origins, wrap: s!.wrap });
 check('each server runs behind its portless name', named[1].command === 'portless --name my-slug.b2b.jewelryx --app-port 18001 -- pnpm dev:frontend --port 18001 --strictPort' && named[2].env.PUBLIC_API_URL === 'http://my-slug.api.jewelryx.localhost/api/v1', named[1].command);
 check('an auto-started proxy stays plain HTTP', named.every((c) => c.env.PORTLESS_HTTPS === '0'));
+check('the backend writes its links on the direct b2b origin, the B2B_URL verification compares a mailed link with', named[0].env.B2B_PUBLIC_URL === 'http://localhost:18001/b2b' && named[0].env.CORS_ORIGINS === 'http://my-slug.b2b.jewelryx.localhost,http://my-slug.admin.jewelryx.localhost,http://localhost:18001,http://localhost:38001', JSON.stringify(named[0].env));
 process.env.PORTLESS = '0';
 check('PORTLESS=0 serves the ports directly', portlessServers('my-slug') === null);
 delete process.env.PORTLESS;

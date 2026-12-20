@@ -130,7 +130,7 @@ try {
 const plain = devCommands('18001');
 check('ports: API P+10000 on 127.0.0.1 for the servers, admin P+20000', plain[0].env.DEV_BACKEND_PORT === '28001' && plain[1].env.INTERNAL_API_URL === 'http://127.0.0.1:28001' && plain[2].command === 'pnpm dev:admin --port 38001 --strictPort');
 check('no -- separator reaches vite', plain.every((c) => !/\s--\s/.test(c.command)));
-check('with no machine names, the servers use the direct origins', plain[1].env.ORIGIN === 'http://localhost:18001' && plain[2].env.PUBLIC_API_URL === 'http://localhost:28001/api/v1');
+check('with no machine names, the servers use the direct origins', plain[0].env.B2B_PUBLIC_URL === 'http://localhost:18001/b2b' && plain[0].env.CORS_ORIGINS === 'http://localhost:18001,http://localhost:38001' && plain[1].env.ORIGIN === 'http://localhost:18001' && plain[2].env.PUBLIC_API_URL === 'http://localhost:28001/api/v1');
 check('the two vites run as under an agent, so they forward the browser console to dev.log', plain[1].env.AI_AGENT && plain[2].env.AI_AGENT && !plain[0].env.AI_AGENT);
 
 // ── a round's repro and the verification skill's stack file
