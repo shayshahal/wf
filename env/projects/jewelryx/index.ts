@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { containerOf, mongoTeardown } from './mongo.ts';
+import { startProxyFromHome } from './proxy-start.ts';
 import type { Machine, Origins, Wrap } from '../../../projects/jewelryx/index.ts';
 import type { RemovalStep } from '../../../src/seams.ts';
 
@@ -68,9 +69,7 @@ const oldContainer = (slug: string): RemovalStep => ({
 // runs: started 2026-10-06 12:36 by BJEW-461's stack, it held that folder past the round's reap (rmdir
 // EBUSY). Started here first, from the home folder, before any server; when it is up, a no-op
 // ("Proxy is already running", exit 0, same pid: measured the same day). No service is installed.
-function startProxyFromHome() {
-	spawnSync('portless', ['proxy', 'start', '--no-tls'], { cwd: homedir(), stdio: 'ignore', timeout: 30_000, shell: process.platform === 'win32', env: { ...process.env, PORTLESS_HTTPS: '0' } });
-}
+// On Windows it starts outside the caller's job, so an agent's end does not end it (proxy-start.ts).
 
 export const pieces = {
 	secretsFrom: () => SECRETS,
