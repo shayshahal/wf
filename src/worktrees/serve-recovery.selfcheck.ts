@@ -24,8 +24,24 @@ try {
 	plug({ processes: { snapshot: () => ({ kind: 'unknown' }), kill: () => { throw new Error('must not kill without probe'); } } });
 	const retained = readFileSync(file, 'utf8');
 	assert.equal((await stopWorktreeServers(worktree)).kind, 'refused'); assert.equal(readFileSync(file, 'utf8'), retained);
-	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self, { ...owner, born: '2026-10-15T11:00:00Z' }] }), kill: () => { throw new Error('must not kill reused PID'); } } });
-	assert.equal((await stopWorktreeServers(worktree)).kind, 'refused'); assert.equal(readFileSync(file, 'utf8'), retained);
+	// A running record whose member's pid is another process now: nothing is stopped.
+	const member = { pid: 2_000_000_001, parent: owner.pid, born: '2026-10-15T10:00:01Z' };
+	const running = JSON.stringify({ token: 'first', state: 'running', processes: [owner, member] });
+	writeFileSync(file, running);
+	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self, owner, { ...member, born: '2026-10-15T11:00:00Z' }] }), kill: () => { throw new Error('must not kill reused PID'); } } });
+	assert.equal((await stopWorktreeServers(worktree)).kind, 'refused'); assert.equal(readFileSync(file, 'utf8'), running);
+	// A release that timed out (2026-12-20): one member still runs, another's pid was reused. The retry
+	// stops the survivor and neither kills nor waits on the reused pid, instead of refusing forever.
+	const halfReleased = JSON.stringify({ token: 'first', state: 'releasing', processes: [owner, member] });
+	writeFileSync(file, halfReleased);
+	let killed: number[] = [];
+	let afterKill = false;
+	const reusedMember = { pid: member.pid, parent: 4, born: '2026-10-15T11:00:00Z' };
+	const reusedChild = { pid: 2_000_000_002, parent: member.pid, born: '2026-10-15T11:00:01Z' };
+	plug({ processes: { snapshot: () => ({ kind: 'known', processes: afterKill ? [self, reusedMember, reusedChild] : [self, owner, reusedMember] }), kill: (owners) => { killed = owners.map((o) => o.pid); afterKill = true; return true; } } });
+	assert.equal((await stopWorktreeServers(worktree)).kind, 'stopped');
+	assert.deepEqual(killed, [owner.pid]); assert.ok(!existsSync(file)); assert.ok(!existsSync(pidFile(worktree)));
+	writeFileSync(pidFile(worktree), String(owner.pid)); writeFileSync(file, retained);
 	writeFileSync(file, record('replacement'));
 	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self, owner] }), kill: () => { throw new Error('must not kill replacement run'); } } });
 	assert.equal((await stopWorktreeServers(worktree, 'first')).kind, 'refused'); assert.equal(readFileSync(file, 'utf8'), record('replacement'));

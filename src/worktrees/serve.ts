@@ -128,10 +128,13 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 		let leftovers: ProcessIdentity[] | undefined;
 		let token: string = randomUUID();
 		let profile: VerificationProfile | undefined;
+		// Set when the record is a stop that already signalled its tree and did not finish.
+		let resumedRelease = false;
 		if (original !== null) {
 			const raw: unknown = JSON.parse(original);
 			if (typeof raw !== 'object' || raw === null || !('token' in raw) || typeof raw.token !== 'string' || !('processes' in raw)) return { kind: 'refused', why: 'wf serve: malformed ownership record; retained for recovery' };
 			token = raw.token;
+			resumedRelease = 'state' in raw && raw.state === 'releasing';
 			if ('verificationProfile' in raw) {
 				const parsed = parseVerificationProfile(raw.verificationProfile);
 				if (parsed.kind === 'invalid') return { kind: 'refused', why: parsed.why };
@@ -164,11 +167,16 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 			if (!root) return { kind: 'refused', why: 'wf serve: server disappeared during ownership probe; retained for recovery' };
 			owners = [root];
 		}
-		if (!leftovers && owners.some((owner) => snapshot.processes.some((p) => p.pid === owner.pid && p.born !== owner.born))) return { kind: 'refused', why: 'wf serve: reused PID; ownership retained and no process stopped' };
+		const reusedIn = (processes: readonly ProcessIdentity[]) => (owner: ProcessIdentity) => processes.some((p) => p.pid === owner.pid && p.born !== owner.born);
+		// A resumed release has signalled its tree already, so a member whose pid now belongs to another
+		// process has exited. Windows reuses pids within minutes: refusing on any reuse wedged every retry
+		// of a release whose first stop timed out (2026-12-20, 29 recorded pids). Such a member is neither
+		// killed nor waited on; the round's closed ports below still decide the stop.
+		if (!leftovers && !resumedRelease && owners.some(reusedIn(snapshot.processes))) return { kind: 'refused', why: 'wf serve: reused PID; ownership retained and no process stopped' };
 		// A gone root stays in the releasing record, so an interrupted release resumes as one, but it is
 		// neither killed nor waited on: its pid may be another process's now.
 		const recorded = leftovers ? [owners[0], ...leftovers] : ownedProcessTree(owners, snapshot.processes);
-		owners = leftovers ?? recorded;
+		owners = leftovers ?? (resumedRelease ? recorded.filter((owner) => !reusedIn(snapshot.processes)(owner)) : recorded);
 		const pidUnchanged = () => (existsSync(pidFile(worktree)) ? readFileSync(pidFile(worktree), 'utf8') : null) === pidBytes;
 		if (!pidUnchanged() || (existsSync(record) ? readFileSync(record, 'utf8') : null) !== original) return { kind: 'refused', why: 'wf serve: ownership changed during stop; retry' };
 		const releasing = JSON.stringify({ token, state: 'releasing', processes: recorded, ...(profile ? { verificationProfile: profile } : {}) });
@@ -182,7 +190,8 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 			if (!pidUnchanged() || readFileSync(record, 'utf8') !== releasing) return { kind: 'refused', why: 'wf serve: ownership changed during shutdown; replacement retained' };
 			const remaining = seams.processes.snapshot();
 			if (remaining.kind === 'unknown') return { kind: 'refused', why: 'wf serve: shutdown probe unavailable; ownership retained' };
-			const running = remaining.processes.filter((p) => owners.some((owner) => p.pid === owner.pid && p.born === owner.born || p.parent === owner.pid && Date.parse(p.born) >= Date.parse(owner.born)));
+			const live = owners.filter((owner) => !reusedIn(remaining.processes)(owner));
+			const running = remaining.processes.filter((p) => live.some((owner) => p.pid === owner.pid && p.born === owner.born || p.parent === owner.pid && Date.parse(p.born) >= Date.parse(owner.born)));
 			const probes = await Promise.all(urls.map(serverAddressAlive));
 			if (!running.length && probes.every((probe) => probe === 'absent')) break;
 			if (Date.now() >= until) {
