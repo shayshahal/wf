@@ -120,6 +120,10 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 		const record = join(worktree, '.wf', 'serve-owner.json');
 		const pidBytes = existsSync(pidFile(worktree)) ? readFileSync(pidFile(worktree), 'utf8') : null;
 		if (pid === null && pidBytes !== null) return { kind: 'refused', why: 'wf serve: invalid serve.pid; ownership retained' };
+		// Only a process created after this moment can be a child the kill raced; an older process under a
+		// dead owner's pid was started by whoever had that pid later (2026-12-21: a pi-roam supervisor whose
+		// parent had reused a stopped vite's pid held every stop as "still running").
+		const stopBegan = Date.now();
 		const snapshot = seams.processes.snapshot();
 		if (snapshot.kind === 'unknown') return { kind: 'refused', why: 'wf serve: process inventory unavailable; ownership retained' };
 		const original = existsSync(record) ? readFileSync(record, 'utf8') : null;
@@ -191,7 +195,7 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 			const remaining = seams.processes.snapshot();
 			if (remaining.kind === 'unknown') return { kind: 'refused', why: 'wf serve: shutdown probe unavailable; ownership retained' };
 			const live = owners.filter((owner) => !reusedIn(remaining.processes)(owner));
-			const running = remaining.processes.filter((p) => live.some((owner) => p.pid === owner.pid && p.born === owner.born || p.parent === owner.pid && Date.parse(p.born) >= Date.parse(owner.born)));
+			const running = remaining.processes.filter((p) => live.some((owner) => p.pid === owner.pid && p.born === owner.born || p.parent === owner.pid && Date.parse(p.born) >= Math.max(Date.parse(owner.born), stopBegan)));
 			const probes = await Promise.all(urls.map(serverAddressAlive));
 			if (!running.length && probes.every((probe) => probe === 'absent')) break;
 			if (Date.now() >= until) {
@@ -203,8 +207,10 @@ export async function stopWorktreeServers(worktree: string, expectedToken?: stri
 		if (pidBytes !== null) unlinkSync(pidFile(worktree));
 		unlinkSync(record);
 		return leftovers ? { kind: 'stopped', pid, leftovers: leftovers.length } : { kind: 'stopped', pid };
-	} catch {
-		return { kind: 'refused', why: 'wf serve: could not verify shutdown or update ownership; inspect .wf/serve-owner.json and retry' };
+	} catch (error) {
+		// Say what failed: the bare message hid three refusals in a row (2026-12-21).
+		const cause = error instanceof Error ? error.message.split(/\r?\n/)[0].slice(0, 200) : 'unknown error';
+		return { kind: 'refused', why: `wf serve: could not verify shutdown or update ownership (${cause}); inspect .wf/serve-owner.json and retry` };
 	} finally { release?.(); }
 }
 

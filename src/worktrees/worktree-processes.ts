@@ -156,7 +156,7 @@ export function staleServeLeftovers(worktree: string, root: ProcessIdentity, pro
 
 const name = (p: ProcessDetail) => `${p.pid} ${(p.exe ?? p.command ?? '?').split(/[\\/]/).pop()?.slice(0, 60)}`;
 export const describeProcesses = (processes: readonly ProcessDetail[]) => processes.map(name).join(', ');
-export const killFailureText = (f: ProcessKillFailure) => 'pid' in f ? `${f.kind} at pid ${f.pid}` : `${f.kind} (status ${f.status ?? 'none'})`;
+export const killFailureText = (f: ProcessKillFailure) => 'pid' in f ? `${f.kind} at pid ${f.pid}${f.nativeCode ? ` (code ${f.nativeCode})` : ''}` : `${f.kind} (status ${f.status ?? 'none'})`;
 
 /**
  * Reap: stop every process started from the worktree, with the processes under it, by pid and creation
