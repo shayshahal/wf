@@ -108,6 +108,12 @@ try {
 	trackRoundThread({ worktree: round, thread: 'msg_A' }, hooks);
 	const tracked = readLedger(place.dir);
 	check('a thread a round started is recorded once, with its round and its poster, and the drain is started', tracked.length === 1 && tracked[0].round === 'fix/jx-1' && tracked[0].poster === 't3:mcp:round-thread' && tracked[0].worktree === worktreeKey(round) && kicks === 2, JSON.stringify(tracked));
+	// A round run from Pi Roam: its shell names no session the Inbox knows (JX-1879, 2026-12-21).
+	const named = { T3CODE_THREAD_ID: process.env.T3CODE_THREAD_ID, PLANNOTATOR_SESSION_TAG: process.env.PLANNOTATOR_SESSION_TAG, PI_SESSION_ID: process.env.PI_SESSION_ID, CODEX_THREAD_ID: process.env.CODEX_THREAD_ID };
+	for (const key of Object.keys(named)) delete process.env[key];
+	trackRoundThread({ worktree: round, thread: 'msg_Z' }, hooks);
+	check('a thread no known session posted is not the coordinator\'s: not recorded, no drain', readLedger(place.dir).length === 1 && kicks === 2);
+	for (const [key, value] of Object.entries(named)) if (value !== undefined) process.env[key] = value;
 
 	const calls: string[] = [];
 	let clock = Date.now();
