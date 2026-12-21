@@ -376,10 +376,18 @@ export function trackRoundThread(o: { worktree: string; thread: string }, hooks:
 	try {
 		const config = readConfig(hooks.place);
 		if (!config || o.thread === config.thread) return;
+		// A thread no session the Inbox knows posted (a round run from Pi Roam: no T3 thread, no pi session in its
+		// shell) has no agent the coordinator could follow: adopting it failed `not_a_coordinator` and was retried until
+		// the round ended (JX-1879, 2026-12-21). That round's own harness follows it instead (Pi Roam's wf bridge).
+		const poster = posterSession(process.env);
+		if (poster === null) {
+			log(hooks.place.dir, `skip ${o.thread}: posted by no session the Inbox knows (a round run outside T3 and pi); not the coordinator's`);
+			return;
+		}
 		let round: string | null = null;
 		try { round = readState(o.worktree)?.round ?? null; } catch { /* an unreadable record: the drain reads it again */ }
 		const at = new Date().toISOString();
-		const entry: ThreadEntry = { thread: o.thread, worktree: worktreeKey(o.worktree), round, added: at, poster: posterSession(process.env) };
+		const entry: ThreadEntry = { thread: o.thread, worktree: worktreeKey(o.worktree), round, added: at, poster };
 		const written = updateLedger(hooks.place.dir, (threads) => threads.some((t) => t.thread === o.thread) ? threads : [...threads, entry]);
 		if (written === null) return;
 		hooks.kick(hooks.place);
