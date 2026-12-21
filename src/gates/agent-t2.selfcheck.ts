@@ -2,7 +2,7 @@
 // Which round bases let an independent agent do T2 (project.ts agentT2Bases); every other base keeps the person's.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { agentT2Rule, agentT2Thread, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap, t2RecordGap } from './agent-t2.ts';
+import { agentT2Rule, agentT2Thread, inboxReplyGap, inboxReviewGap, inboxReviewInput, personApprovalRound, t2ApprovalGap, t2RecordGap } from './agent-t2.ts';
 import type { State } from '../round/state.ts';
 import type { InboxReviewVerdict } from '../seams.ts';
 import { agentT2Bases, baseBranch } from '../project.ts';
@@ -128,4 +128,17 @@ assert.match(t2RecordGap(t3State({ t2_approval: { by: 'inbox', ref: 'msg_0', con
 const agentBase = { base: 'origin/refactor/business-transactions' };
 assert.equal(t2RecordGap(t3State({ ...agentBase, t2_approval: { by: 'agent', thread: AGENT, content_sha: 'c1' } }), approved(byAgent), { inT3Session: false }), null, 'the T2 agent --done confirmed');
 assert.match(t2RecordGap(t3State({ ...agentBase, t2_approval: { by: 'agent', thread: ROUND, content_sha: 'c1' } }), approved(byAgent), { inT3Session: false }) ?? '', /cannot approve its own T2/, 'recorded from the round itself');
+// ── an inbox-only round (wf new --inbox-only, 2026-12-21): another harness, the T3 approval rules
+const inboxOnly = (patch: Partial<State> = {}): State => ({ round: 'fix/r', base: 'origin/main', step: 'pr', approvals: 'inbox', ...patch });
+assert.equal(personApprovalRound(inboxOnly()), true);
+assert.equal(personApprovalRound(inboxOnly({ approvals: undefined })), false, 'a plain round outside T3');
+assert.equal(personApprovalRound(inboxOnly({ approvals: undefined, t3: true })), true, 'a T3 round stays one');
+assert.match(t2RecordGap(inboxOnly(), approved(), { inT3Session: false }) ?? '', /not recorded/, 'moved to pr by hand');
+assert.match(t2RecordGap(inboxOnly({ t2_approval: { by: 'chat', content_sha: 'c1' } }), approved(), { inT3Session: false }) ?? '', /comes only from the person's Inbox reply/, 'the round\'s own chat verdict');
+assert.equal(t2RecordGap(inboxOnly({ t2_approval: { by: 'inbox', ref: 'msg_1', content_sha: 'c1' } }), approved('inbox-review: msg_1', 'inbox-verdict: msg_2'), { inT3Session: false }), null, 'the person\'s recorded Inbox reply');
+assert.match(t2RecordGap(inboxOnly({ ...agentBase, t2_approval: { by: 'agent', thread: AGENT, content_sha: 'c1' } }), approved(byAgent), { inT3Session: false }) ?? '', /records no thread that runs it/, 'no harness confirms an agent T2 here');
+// --done's rule for the same round: the chat verdict is refused, the person's reply stands
+assert.match(t2ApprovalGap({ text: record(), base: 'origin/main', branch: 'fix/r', checkpoint: false, fromPerson: false, t3: personApprovalRound(inboxOnly()), caller: null, roundThread: null }) ?? '', /comes only from the person's Inbox reply/);
+assert.match(t2ApprovalGap({ text: record(), base: 'origin/main', branch: 'fix/r', checkpoint: true, fromPerson: false, t3: personApprovalRound(inboxOnly()), caller: null, roundThread: null }) ?? '', /checkpoint approval comes only from the person's Inbox reply/);
+assert.equal(t2ApprovalGap({ text: record(...fromInbox), base: 'origin/main', branch: 'fix/r', checkpoint: false, fromPerson: true, t3: personApprovalRound(inboxOnly()), caller: null, roundThread: null }), null);
 console.log('agent-t2: green');

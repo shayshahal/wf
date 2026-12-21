@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule, approvalSectionSha, t3StateRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import { agentT2Rule, approvalSectionSha, personApprovalRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -212,7 +212,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
     }
   } else if (t3 && process.env.WF_NO_OPEN === '1') {
     // A T3 round reviewed in the chat from outside a T3 subagent: --done records no such verdict (M1).
-    console.error(`wf review: this round runs in T3 (${state.round_thread ? `its thread ${state.round_thread}` : 'made from a T3 subagent'}), so wf records its ${checkpoint ? 'checkpoint' : 'T2'} verdict only from the person's Inbox reply${checkpoint ? '' : ', or from a T2 agent in its own T3 thread where the project allows one'}: run \`wf review ${round}${checkpoint ? ' --checkpoint' : ''}\` without WF_NO_OPEN`);
+    console.error(`wf review: ${state.round_thread ? `this round runs in T3 (its thread ${state.round_thread})` : state.t3 ? 'this round runs in T3 (made from a T3 subagent)' : 'this round was made --inbox-only'}, so wf records its ${checkpoint ? 'checkpoint' : 'T2'} verdict only from the person's Inbox reply${checkpoint ? '' : ', or from a T2 agent in its own T3 thread where the project allows one'}: run \`wf review ${round}${checkpoint ? ' --checkpoint' : ''}\` without WF_NO_OPEN`);
     process.exit(2);
   }
   // A T3 round's verdict is recorded only from the person's Inbox reply (or a T2 agent above): with the
@@ -394,7 +394,8 @@ async function sendInboxReview(o: { inbox: NonNullable<typeof seams.reviewInbox>
 
 // A T3 round: run from a T3 subagent, or one that records it runs in T3 (its round thread, or `t3: true`
 // from wf new in a T3 subagent), whatever this environment says (#275 re-review M1, re-review 2 M3).
-const isT3Round = (state: State): boolean => Boolean(seams.subagentRound) || t3StateRound(state);
+// `wf new --inbox-only` gives a round of another harness the same rules (state.approvals).
+const isT3Round = (state: State): boolean => Boolean(seams.subagentRound) || personApprovalRound(state);
 
 // Whether the person's Inbox takes code reviews here; asked once per command.
 let inboxOnMemo: boolean | null = null;

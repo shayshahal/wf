@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// new.ts — wf new <branch> [--base <ref>] [--class B|C] [--check] [--id <token>]... [--here | --new-worktree]
+// new.ts — wf new <branch> [--base <ref>] [--class B|C] [--check] [--inbox-only] [--id <token>]... [--here | --new-worktree]
+// --inbox-only: only the person's Inbox reply approves the round's T2 and checkpoints, as in T3 (state.approvals).
 // Create the worktree (worktree.ts createWorktree), or adopt the checkout the session host created for
 // this session (adopt.ts), then classify it. Plain `wf new` adopts that checkout by itself while it is
 // fresh (adopt.ts adoptsOwnCheckout, 2026-12-06); --here asks for the adoption explicitly, and refuses
@@ -133,7 +134,7 @@ export function ownEntryHint(exists: (path: string) => boolean = existsSync): st
 export async function runNew(argv: string[]) {
 	const branch = argv[0];
 	// A flag first is not a branch: `wf new --help` went to git as one and printed git branch's usage (TJEW-670).
-	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--id <token>]... [--here | --new-worktree]\n  from a session host\'s own fresh checkout, wf new adopts it (as --here); --new-worktree cuts a separate worktree instead'); refuseCaller(); }
+	if (!branch || branch.startsWith('-')) { console.error('usage: wf new <branch> --class A|B|C [--base <ref>] [--check] [--inbox-only] [--id <token>]... [--here | --new-worktree]\n  from a session host\'s own fresh checkout, wf new adopts it (as --here); --new-worktree cuts a separate worktree instead'); refuseCaller(); }
 	if (argv.includes('--here') && argv.includes('--new-worktree')) { console.error('wf new: --here adopts this checkout and --new-worktree cuts another; choose one'); refuseCaller(); }
 	// wt defaults --base to the repo's default branch; rounds branch off the project's base branch.
 	const bi = argv.indexOf('--base');
@@ -256,7 +257,7 @@ export async function runNew(argv: string[]) {
 	const roundThread = adoption && seams.subagentRound ? (await seams.subagentRound.confirmedThread()) ?? seams.subagentRound.thread : null;
 	const t3 = Boolean(seams.subagentRound);
 	// An adopted round's `adopted` is already in the state (adoptCheckout's first write); the merge keeps it.
-	const made = writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(roundThread ? { round_thread: roundThread } : {}), ...(t3 ? { t3: true as const } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(chosen.moved ? { port } : {}) }));
+	const made = writeState(path, () => ({ wf_version: WF_STATE_VERSION, id: ids[0] ?? branch, ...(ids.length > 1 ? { ids } : {}), folder, made_by: seams.madeBy, entry: seams.entry.replace(/\\/g, '/'), ...(openedBy ? { opened_by: openedBy } : {}), ...(roundThread ? { round_thread: roundThread } : {}), ...(t3 ? { t3: true as const } : {}), ...(argv.includes('--check') ? { check: true } : {}), ...(argv.includes('--inbox-only') ? { approvals: 'inbox' as const } : {}), ...(chosen.moved ? { port } : {}) }));
 	console.log(JSON.stringify(made));
 	if (reopen && dupes.length) {
 		const decisions = (folder: string) => ['AGREEMENT.md', 'TICKET.md', 'PLAN.md'].flatMap((file) => {
