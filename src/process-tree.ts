@@ -61,6 +61,9 @@ export type ProcessKillFailure =
 	| { kind: 'self' | 'inventory-unavailable' | 'identity-mismatch' | 'open-process' | 'pin-handle' | 'read-start-time' | 'kill' | 'wait-exit' | 'exit-timeout'; pid: number; nativeCode?: number }
 	| { kind: 'native-command'; status: number | null; signal: string | null; code: string | null };
 
+/** How long a native kill waits, in total, for every signalled owner to exit. */
+const KILL_EXIT_WAIT_MS = 15_000;
+
 /** Kill only observed creation identities; optional failure evidence does not grant additional kill authority. */
 export function killOwnedProcesses(owners: readonly ProcessIdentity[], onFailure?: (failure: ProcessKillFailure) => void): boolean {
 	const refuse = (failure: ProcessKillFailure) => { onFailure?.(failure); return false; };
@@ -75,27 +78,36 @@ function Refuse($stage, $pidValue, $nativeCode, $exitCode) {
   Write-Output "WF_KILL $stage $pidValue $nativeCode"
   exit $exitCode
 }
-foreach($owner in $owners) {
-  try { $p=[Diagnostics.Process]::GetProcessById($owner.pid) }
-  catch [ArgumentException] { continue }
-  catch { Refuse 'open-process' $owner.pid $_.Exception.HResult 1 }
-  $stage='pin-handle'
-  try {
-    $handle=$p.SafeHandle
-    if($p.HasExited) { continue }
-    $stage='read-start-time'
-    $ticks=$p.StartTime.ToUniversalTime().Ticks
-    # CIM's creation time truncates the kernel's 100 ns ticks to microseconds.
-    if(($ticks - ($ticks % 10)) -ne ([DateTimeOffset]::Parse($owner.born)).UtcTicks) { Refuse 'identity-mismatch' $owner.pid 0 2 }
-    $stage='kill'
-    $p.Kill()
-    $stage='wait-exit'
-    if(!$p.WaitForExit(3000)) { Refuse 'exit-timeout' $owner.pid 0 3 }
-  } catch { Refuse $stage $owner.pid $_.Exception.HResult 1 }
-  finally { $p.Dispose() }
-}
+# Every owner is signalled before any exit is awaited. Waiting 3 s per process in turn stopped at the
+# first slow exit and left the rest running (2026-12-20: a ~850 MB vite under memory pressure).
+$killed=New-Object System.Collections.ArrayList
+try {
+  foreach($owner in $owners) {
+    try { $p=[Diagnostics.Process]::GetProcessById($owner.pid) }
+    catch [ArgumentException] { continue }
+    catch { Refuse 'open-process' $owner.pid $_.Exception.HResult 1 }
+    $stage='pin-handle'
+    try {
+      $handle=$p.SafeHandle
+      if($p.HasExited) { $p.Dispose(); continue }
+      $stage='read-start-time'
+      $ticks=$p.StartTime.ToUniversalTime().Ticks
+      # CIM's creation time truncates the kernel's 100 ns ticks to microseconds.
+      if(($ticks - ($ticks % 10)) -ne ([DateTimeOffset]::Parse($owner.born)).UtcTicks) { $p.Dispose(); Refuse 'identity-mismatch' $owner.pid 0 2 }
+      $stage='kill'
+      $p.Kill()
+      [void]$killed.Add(@($owner.pid, $p))
+    } catch { $p.Dispose(); Refuse $stage $owner.pid $_.Exception.HResult 1 }
+  }
+  $deadline=[DateTime]::UtcNow.AddMilliseconds(${KILL_EXIT_WAIT_MS})
+  foreach($entry in $killed) {
+    $left=[Math]::Max(0, [int]($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+    try { $exited=$entry[1].WaitForExit($left) } catch { Refuse 'wait-exit' $entry[0] $_.Exception.HResult 1 }
+    if(!$exited) { Refuse 'exit-timeout' $entry[0] 0 3 }
+  }
+} finally { foreach($entry in $killed) { $entry[1].Dispose() } }
 exit 0`;
-		const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, encoding: 'utf8', timeout: 20_000 });
+		const run = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true, encoding: 'utf8', timeout: KILL_EXIT_WAIT_MS + 20_000 });
 		if (run.status === 0) return true;
 		// Parse only the script's allowlisted failure token. Never retain native stderr or commands (#173).
 		const token = /^WF_KILL (open-process|pin-handle|read-start-time|identity-mismatch|kill|wait-exit|exit-timeout) (\d+) (-?\d+)\s*$/.exec(run.stdout ?? '');
