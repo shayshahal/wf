@@ -49,5 +49,19 @@ try {
 	writeFileSync(file, record('replacement', 'releasing'));
 	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self] }), kill: () => true } });
 	assert.equal((await stopWorktreeServers(worktree)).kind, 'stopped'); assert.ok(!existsSync(file)); assert.ok(!existsSync(pidFile(worktree)));
+	// A release whose members all exited: a process under a dead member's pid that is older than this stop
+	// was started by a later owner of that pid (2026-12-21: a pi-roam supervisor), and does not hold it.
+	const gone = { pid: 2_000_000_003, parent: 1, born: '2026-10-15T10:00:00Z' };
+	const foreign = { pid: 2_000_000_004, parent: gone.pid, born: '2026-10-15T12:00:00Z' };
+	writeFileSync(file, JSON.stringify({ token: 'first', state: 'releasing', processes: [gone] }));
+	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self, foreign] }), kill: () => true } });
+	assert.equal((await stopWorktreeServers(worktree)).kind, 'stopped', 'an older process under a dead member\'s pid is not the stack\'s');
+	// A child the kill raced (created after the stop began) still holds the stop.
+	writeFileSync(file, JSON.stringify({ token: 'first', state: 'releasing', processes: [gone] }));
+	const raced = { pid: 2_000_000_005, parent: gone.pid, born: new Date(Date.now() + 60_000).toISOString() };
+	plug({ processes: { snapshot: () => ({ kind: 'known', processes: [self, raced] }), kill: () => true } });
+	const held = await stopWorktreeServers(worktree);
+	assert.ok(held.kind === 'refused' && held.why.includes(`still running: pids ${raced.pid}`), JSON.stringify(held));
+	rmSync(file, { force: true });
 	console.log('all failed release, unknown probe, reused PID, stale handle and interrupted release witnesses green');
 } finally { plug({ processes: previous }); rmSync(worktree, { recursive: true, force: true }); }

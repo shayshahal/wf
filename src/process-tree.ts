@@ -97,7 +97,16 @@ try {
       $stage='kill'
       $p.Kill()
       [void]$killed.Add(@($owner.pid, $p))
-    } catch { $p.Dispose(); Refuse $stage $owner.pid $_.Exception.HResult 1 }
+    } catch {
+      $code=$_.Exception.HResult
+      # TerminateProcess refuses (access denied) a process that is already ending. A venv's python.exe
+      # launcher ends its interpreter when it is killed, so the interpreter is ending when its turn comes
+      # (2026-12-21: "kill at pid 63068", uvicorn under its launcher). That process is stopped, not refused.
+      $ending=$false
+      if($stage -eq 'kill') { try { $ending=$p.WaitForExit(3000) } catch { $ending=$false } }
+      $p.Dispose()
+      if(!$ending) { Refuse $stage $owner.pid $code 1 }
+    }
   }
   $deadline=[DateTime]::UtcNow.AddMilliseconds(${KILL_EXIT_WAIT_MS})
   foreach($entry in $killed) {
