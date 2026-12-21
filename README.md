@@ -258,6 +258,10 @@ Enforced:
   thread that runs build commands without being the round's is told to `wf claim` the round;
 - a T3 round with no Inbox, or with its code review off or unreachable, has no other route: `wf review`
   says the person's Inbox with code review is needed, and nothing in the environment bypasses it;
+- a round made with `wf new --inbox-only` (state `approvals: inbox`) keeps the same rules from a harness
+  that is not T3, Pi Roam for one: T2 and checkpoint approvals come only from the person's Inbox reply, and
+  deliver needs the approval `--done` recorded. No harness but T3 confirms an agent's thread yet, so an agent's
+  T2 is refused there. Outside T3, a round made without it still takes a chat verdict as the person's;
 - merge stays the person's: `wf deliver` never merges, and a pending or blocked correction (`wf correct`)
   prevents delivery even before file bytes change; changed reviewed content needs a fresh T2, and a
   historical approval is never edited;

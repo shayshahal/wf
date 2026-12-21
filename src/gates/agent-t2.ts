@@ -134,6 +134,10 @@ export function approvalEditedGap(state: Pick<State, 'round' | 't2_approval'> | 
 /** Pure: whether the round's state says it runs in T3 (a recorded round thread, or `t3: true` from wf new). */
 export const t3StateRound = (state: Pick<State, 'round_thread' | 't3'> | null | undefined): boolean => Boolean(state?.round_thread) || state?.t3 === true;
 
+/** Pure: whether the round's approvals follow the T3 rules, whoever calls: it runs in T3 (t3StateRound), or `wf new
+ * --inbox-only` made it from another harness, so only the person's Inbox reply approves it (state.approvals). */
+export const personApprovalRound = (state: Pick<State, 'round_thread' | 't3' | 'approvals'> | null | undefined): boolean => t3StateRound(state) || state?.approvals === 'inbox';
+
 /**
  * Pure: why deliver may not publish this T3 round's T2 approval, or null. In a T3 round (its state, or a
  * T3 subagent calling) the approval must be the one `wf review --done` recorded (state.t2_approval) for
@@ -142,7 +146,7 @@ export const t3StateRound = (state: Pick<State, 'round_thread' | 't3'> | null | 
  * the person's chat verdict stays the rule, and null.
  */
 export function t2RecordGap(state: State | null, reviewText: string, o: { inT3Session: boolean; bases?: readonly string[] }): string | null {
-	if (!o.inT3Session && !t3StateRound(state)) return null;
+	if (!o.inT3Session && !personApprovalRound(state)) return null;
 	const round = state?.round ?? 'the round';
 	const record = state?.t2_approval;
 	if (!record) return `this T3 round's T2 approval was not recorded by \`wf review ${round} --done\` (it alone moves a round to step pr): run it`;

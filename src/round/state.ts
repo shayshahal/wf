@@ -100,6 +100,11 @@ export type State = {
 	/** Made by `wf new` in a T3 subagent, adopted or not: its T2 and checkpoint approvals follow the T3 rules
 	 * whatever a later caller's environment says (gates/review.ts isT3Round; #275 re-review 2, M3). */
 	t3?: true;
+	/** Made by `wf new --inbox-only`: the round's T2 and checkpoint approvals follow the T3 rules (the person's
+	 * Inbox reply only; an agent's T2 needs a thread its harness confirms, which no harness but T3 gives yet), from a
+	 * harness that is not T3. Outside T3 a hand-written verdict in the chat otherwise stands as the person's, which
+	 * lets the round's own agent approve itself (Pi Roam rounds, 2026-12-21). */
+	approvals?: 'inbox';
 	/** The threads that ran this round before `wf claim` gave it to another: none of them may approve its T2 (#275 re-review M2). */
 	former_round_threads?: string[];
 	/** The T3 threads, other than the one recorded as running the round, that ran its build commands (`wf brief
