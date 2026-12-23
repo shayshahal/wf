@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { hostOfThread, agentT2Rule, approvalSectionSha, personApprovalRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import { hostOfThread, mainAgentThread, agentT2Rule, approvalSectionSha, personApprovalRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -205,6 +205,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
       : !state.round_thread ? 'no-round-thread'
       : caller === null ? 'unconfirmed'
       : caller === state.round_thread || (state.former_round_threads ?? []).includes(caller) || (state.builder_threads ?? []).includes(caller) ? 'own'
+      : mainAgentThread(caller) ? 'main-agent'
       : null;
     if (why) {
       console.error(`wf review: ${chatInSubagent.t2Refusal({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), agentT2, why })}`);

@@ -27,13 +27,17 @@ export function agentT2Rule(roundBase: string | null | undefined, bases: readonl
 /** Pure: the host whose thread this is, as wf's words name it (pi-roam-round.ts makes `pi-roam:` threads). */
 export const hostOfThread = (thread: string | null | undefined): string => (thread?.startsWith('pi-roam:') ? 'Pi Roam' : 'T3');
 
+/** Pure: whether a thread is a session's main agent, which never does a T2: it may be the one that briefed the round
+ * (the coordinator), and a T3 top-level thread cannot either. Only a fresh subagent is known to be fresh. */
+export const mainAgentThread = (thread: string): boolean => /^pi-roam:.*\/main$/.test(thread);
+
 /** The line an agent's T2 record carries (plugin/t3-round.ts asks the T2 agent to write it). */
 export const AGENT_T2_LINE = /^[ \t]*t2-by:[ \t]*agent\b/m;
 /** Pure: the thread an agent's `t2-by: agent <thread>, …` line names, or null. */
 export const agentT2Thread = (section: string): string | null => /^[ \t]*t2-by:[ \t]*agent[ \t]+([^\s,]+)/m.exec(section.replace(/\r\n?/g, '\n'))?.[1] ?? null;
 
 /** What a T3 round with no Inbox needs: the person turns it on (#275 re-review 2, M1). No other route is recorded. */
-export const INBOX_NEEDED = "The person's Plannotator Inbox, with its code review on (Settings → Capabilities → Code review), is needed: in a T3 round wf records a T2 or checkpoint verdict only from it.";
+export const INBOX_NEEDED = "The person's Plannotator Inbox, with its code review on (Settings → Capabilities → Code review), is needed: in a T3 or Pi Roam round wf records a T2 or checkpoint verdict only from it.";
 
 /** Pure: the hash the Inbox stores for a review it was sent (Plannotator's guide.input_sha256, measured 2026-12-08). */
 export const inboxReviewInput = (guide: unknown, patch: string): string => createHash('sha256').update(['guide', typeof guide === 'string' ? guide : JSON.stringify(guide ?? null), patch].join('\0')).digest('hex');
@@ -113,6 +117,7 @@ export function t2ApprovalGap(o: { text: string; base: string | null | undefined
 	if (!o.roundThread) return `this round records no thread that runs it (state.round_thread), so wf cannot tell a T2 agent from the round itself: ${send}. A session that resumes the round claims it first with \`wf claim\``;
 	if (!o.caller) return `${host} did not confirm which thread runs this command (no ${host} credentials here, or ${host} did not answer), so wf cannot tell who approves this round's T2: run \`wf review ${o.branch} --done\` in the T2 agent's own ${host} session, or ${send}`;
 	if (o.caller === o.roundThread || (o.formerRoundThreads ?? []).includes(o.caller)) return `this session runs the round${o.caller === o.roundThread ? '' : ' (it did before)'}, so it cannot approve its own T2: start a fresh T2 agent (wf next says how), or ${send}`;
+	if (mainAgentThread(o.caller)) return `this is a session's main agent, and only a fresh subagent of the round's session may approve its T2: start one (wf next says how), or ${send}`;
 	if ((o.builderThreads ?? []).includes(o.caller)) return `this session ran the round's build commands (wf brief agree, wf brief build or a wf step), so it cannot approve its T2: start a fresh T2 agent (wf next says how), or ${send}`;
 	if (!byAgent) return `an agent's T2 approval names its agent: write the \`t2-by: agent <thread>, project rule agentT2Bases ${rule}\` line above the verdict, as \`WF_NO_OPEN=1 wf review ${o.branch}\` printed${forged}`;
 	// #275 re-review 3, L4: the line names the session that approves, as T3 confirms it.
@@ -153,7 +158,7 @@ export function t2RecordGap(state: State | null, reviewText: string, o: { inT3Se
 	if (!o.inT3Session && !personApprovalRound(state)) return null;
 	const round = state?.round ?? 'the round';
 	const record = state?.t2_approval;
-	if (!record) return `this T3 round's T2 approval was not recorded by \`wf review ${round} --done\` (it alone moves a round to step pr): run it`;
+	if (!record) return `this round's T2 approval was not recorded by \`wf review ${round} --done\` (it alone moves a round to step pr): run it`;
 	const approved = approvalBinding(reviewText).contentSha;
 	if (record.content_sha !== approved) return `the T2 approval \`wf review --done\` recorded is of other content (${record.content_sha ?? 'none'}) than REVIEW.md's approval (${approved ?? 'none'}): run \`wf review ${round} --done\``;
 	const section = verdictReviewSection(reviewText);

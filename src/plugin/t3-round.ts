@@ -47,8 +47,6 @@ export type RoundHost = {
 	delegate: string;
 	/** What must be called once before the first one, with its trailing `, then `; empty for nothing. */
 	firstDelegate: string;
-	/** Who the parent is and how it is reached, before PARENT_RULE; empty where ending the turn answers it. */
-	parent: string;
 };
 
 export const T3_HOST: RoundHost = {
@@ -56,7 +54,6 @@ export const T3_HOST: RoundHost = {
 	who: 'round in a T3 subagent:',
 	delegate: 'delegate_task with role "review", isolation "shared" (it works in this worktree) and mode "async"',
 	firstDelegate: 'call orchestrator_capabilities once in this thread before your first delegate_task, then ',
-	parent: '',
 };
 
 /** The one line a turn of the round ends with while it waits: T3 reports every turn's end to the parent (#275 review, 6). */
@@ -92,7 +89,7 @@ export function subagentNextLines(o: Parameters<SubagentRound['next']>[0], host:
 	const { say, worktree, branch, head, wf, base, agentT2, reviewInbox, wait } = o;
 	const first = say.split('\n')[0];
 	if (first.startsWith('work assess:')) return [
-		`${WHO} you run this round to its open PR yourself. ${host.parent}${PARENT_RULE}`,
+		`${WHO} you run this round to its open PR yourself. ${PARENT_RULE}`,
 		`- Start the assessor yourself, unless one you started for this HEAD is still running: ${host.firstDelegate}${DELEGATE}. Its task, whole: "You are the independent assessor of the wf round ${branch} in ${worktree}${head ? `, at HEAD ${head}` : ''}. You built none of this work. Run \`${wf} brief assess\` in that worktree and do exactly what it prints. Fix nothing." Add what to check hardest.`,
 		'- Each assessment gets a new assessor: never this session, and never an assessor that already reported. After a repair, start a new one the same way.',
 		`- Then ${endWith(branch, 'assessor running', 'end')} The assessor's completion wakes you: run \`${wf} next\`. ${FAILED('assessment written', wf)}`,
@@ -142,6 +139,7 @@ export function subagentT2Refusal({ wf, branch, base, agentT2, why }: Parameters
 		case 'person-base': return `T2 on ${base} is the person's: no project rule lets an agent record it (agentT2Bases). If you are an agent asked to do this T2, stop and say so. The round should ${person}.`;
 		case 'no-round-thread': return `this round records no thread that runs it, so wf cannot tell a T2 agent from the round itself and an agent may not do its T2. If you are an agent asked to do this T2, stop and say so. The round should claim itself with \`${wf} claim\` in its own session, or ${person}.`;
 		case 'unconfirmed': return `${host.name} did not confirm which thread this is (it reads the thread from this session's ${host.name} credentials), so wf cannot tell a T2 agent from the round itself and an agent may not do this T2 now. If you are an agent asked to do this T2, stop and say so. The round can ${person}.`;
+		case 'main-agent': return `this is a session's main agent, and only a fresh subagent of the round's session may do its T2: the round starts one as \`${wf} next\` says, or should ${person}.`;
 		case 'own': return `this thread runs or ran the round (or ran its build commands), so it cannot be its own T2: start a fresh T2 agent as \`${wf} next\` says, or ${person}.`;
 	}
 }

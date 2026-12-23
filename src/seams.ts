@@ -121,8 +121,10 @@ export type RoundWait =
  * lines; an assessor or T2 agent the round started gets its own (#275 review, 5).
  */
 /** Why a review in the chat is refused in a host's subagent (review.ts; #275 re-review L1, M2). */
-export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'unconfirmed' | 'own';
+export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'unconfirmed' | 'main-agent' | 'own';
 export type SubagentRound = {
+	/** After `wf claim`: what lets the person's reply wake this session, where the host needs it said; the line to print. */
+	claimed?: (worktree: string) => string;
 	/** The host's name in what wf says: T3, Pi Roam. */
 	host: string;
 	/** The thread the environment names (T3CODE_THREAD_ID, WF_PI_ROAM_CALLER): which lines to print. */

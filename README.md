@@ -266,7 +266,9 @@ Enforced:
 - in Pi Roam the wf bridge plugin marks each bash call that names wf with the conversation that made it, by a
   ticket that ends with the call (`src/plugin/pi-roam-round.ts`). A round made or claimed there is held to the
   T3 round's rules: `wf claim` in the session that runs it, then its own fresh assessor and T2 agent. All branches
-  of a session's main conversation are one thread, so a round cannot approve itself from another branch;
+  of a session's main conversation are one thread, so a round cannot approve itself from another branch, nor can an agent
+  forked from it or any session's main agent. `wf claim` also lists the round for the bridge, which wakes the session
+  on the person's replies;
 - merge stays the person's: `wf deliver` never merges, and a pending or blocked correction (`wf correct`)
   prevents delivery even before file bytes change; changed reviewed content needs a fresh T2, and a
   historical approval is never edited;

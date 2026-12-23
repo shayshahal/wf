@@ -38,6 +38,8 @@ export async function runClaim(argv: string[]): Promise<void> {
 		process.exit(1);
 	}
 	const next = claimedThreads(state, thread);
+	const wake = round.claimed?.(toplevel);
+	if (wake) console.log(`wf claim: ${wake}`);
 	if (!next) {
 		console.log(`wf claim: this thread already runs the round (${thread})`);
 		return;
