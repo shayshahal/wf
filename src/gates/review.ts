@@ -9,7 +9,7 @@ import { refuseCaller } from '../refusal.ts';
 import { CLASSIFY } from '../paths.ts';
 import { dirtyFiles } from '../dirty-files.ts';
 import { baseBranch, prBaseOf, ticketChanges } from '../project.ts';
-import { agentT2Rule, approvalSectionSha, personApprovalRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
+import { hostOfThread, mainAgentThread, agentT2Rule, approvalSectionSha, personApprovalRound, INBOX_NEEDED, inboxReplyGap, inboxReviewGap, inboxReviewInput, t2ApprovalGap } from './agent-t2.ts';
 import { wfEntryCommand } from '../paths.ts';
 import { ensureServers } from '../worktrees/serve.ts';
 import { excludeWfFolder, resolveWorktree } from '../worktrees/worktree.ts';
@@ -205,6 +205,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
       : !state.round_thread ? 'no-round-thread'
       : caller === null ? 'unconfirmed'
       : caller === state.round_thread || (state.former_round_threads ?? []).includes(caller) || (state.builder_threads ?? []).includes(caller) ? 'own'
+      : mainAgentThread(caller) ? 'main-agent'
       : null;
     if (why) {
       console.error(`wf review: ${chatInSubagent.t2Refusal({ wf: wfEntryCommand(seams.entry), branch: round, base: prBaseOf(state.base), agentT2, why })}`);
@@ -212,7 +213,7 @@ export async function runReview(argv: string[], { stack = ensureServers }: { sta
     }
   } else if (t3 && process.env.WF_NO_OPEN === '1') {
     // A T3 round reviewed in the chat from outside a T3 subagent: --done records no such verdict (M1).
-    console.error(`wf review: ${state.round_thread ? `this round runs in T3 (its thread ${state.round_thread})` : state.t3 ? 'this round runs in T3 (made from a T3 subagent)' : 'this round was made --inbox-only'}, so wf records its ${checkpoint ? 'checkpoint' : 'T2'} verdict only from the person's Inbox reply${checkpoint ? '' : ', or from a T2 agent in its own T3 thread where the project allows one'}: run \`wf review ${round}${checkpoint ? ' --checkpoint' : ''}\` without WF_NO_OPEN`);
+    console.error(`wf review: ${state.round_thread ? `this round runs in ${hostOfThread(state.round_thread)} (its thread ${state.round_thread})` : state.t3 ? 'this round runs as a host\'s subagent (made from one)' : 'this round was made --inbox-only'}, so wf records its ${checkpoint ? 'checkpoint' : 'T2'} verdict only from the person's Inbox reply${checkpoint ? '' : ', or from a T2 agent in its own thread where the project allows one'}: run \`wf review ${round}${checkpoint ? ' --checkpoint' : ''}\` without WF_NO_OPEN`);
     process.exit(2);
   }
   // A T3 round's verdict is recorded only from the person's Inbox reply (or a T2 agent above): with the

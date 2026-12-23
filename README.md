@@ -261,8 +261,14 @@ Enforced:
   says the person's Inbox with code review is needed, and nothing in the environment bypasses it;
 - a round made with `wf new --inbox-only` (state `approvals: inbox`) keeps the same rules from a harness
   that is not T3, Pi Roam for one: T2 and checkpoint approvals come only from the person's Inbox reply, and
-  deliver needs the approval `--done` recorded. No harness but T3 confirms an agent's thread yet, so an agent's
-  T2 is refused there. Outside T3, a round made without it still takes a chat verdict as the person's;
+  deliver needs the approval `--done` recorded, except an agent's T2 where the harness confirms the caller. Outside T3 and Pi Roam, a round made without it
+  still takes a chat verdict as the person's;
+- in Pi Roam the wf bridge plugin marks each bash call that names wf with the conversation that made it, by a
+  ticket that ends with the call (`src/plugin/pi-roam-round.ts`). A round made or claimed there is held to the
+  T3 round's rules: `wf claim` in the session that runs it, then its own fresh assessor and T2 agent. All branches
+  of a session's main conversation are one thread, so a round cannot approve itself from another branch, nor can an agent
+  forked from it or any session's main agent. `wf claim` also lists the round for the bridge, which wakes the session
+  on the person's replies;
 - merge stays the person's: `wf deliver` never merges, and a pending or blocked correction (`wf correct`)
   prevents delivery even before file bytes change; changed reviewed content needs a fresh T2, and a
   historical approval is never edited;

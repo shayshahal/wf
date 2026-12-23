@@ -118,7 +118,7 @@ assert.equal(inboxReviewInput({ a: 1 }, 'p'), createHash('sha256').update('guide
 const approved = (...lines: string[]) => `# REVIEW\n\n## 2026-12-08\nround: fix/r\ncontent-sha: c1\nhead-sha: h\n\n${lines.join('\n')}\nverdict: approved\n`;
 const t3State = (patch: Partial<State> = {}): State => ({ round: 'fix/r', base: 'origin/main', step: 'pr', round_thread: ROUND, ...patch });
 assert.equal(t2RecordGap({ round: 'fix/r', base: 'origin/main', step: 'pr' }, approved(), { inT3Session: false }), null, 'outside T3: the person\'s chat verdict, as before');
-assert.match(t2RecordGap(t3State(), approved(), { inT3Session: false }) ?? '', /^this T3 round's T2 approval was not recorded by `wf review fix\/r --done` \(it alone moves a round to step pr\): run it/, 'moved to pr by hand');
+assert.match(t2RecordGap(t3State(), approved(), { inT3Session: false }) ?? '', /^this round's T2 approval was not recorded by `wf review fix\/r --done` \(it alone moves a round to step pr\): run it/, 'moved to pr by hand');
 assert.match(t2RecordGap({ round: 'fix/r', base: 'origin/main', step: 'pr', t3: true }, approved(), { inT3Session: false }) ?? '', /not recorded/, 't3: true');
 assert.match(t2RecordGap({ round: 'fix/r', base: 'origin/main', step: 'pr' }, approved(), { inT3Session: true }) ?? '', /not recorded/, 'a T3 subagent calling');
 assert.match(t2RecordGap(t3State({ t2_approval: { by: 'chat', content_sha: 'c0' } }), approved(), { inT3Session: false }) ?? '', /is of other content \(c0\) than REVIEW\.md's approval \(c1\)/, 'an older approval');
