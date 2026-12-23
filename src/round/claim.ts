@@ -28,13 +28,13 @@ export async function runClaim(argv: string[]): Promise<void> {
 	}
 	const round = seams.subagentRound;
 	if (!round) {
-		console.error('wf claim: this session is not a host\'s subagent (T3: a delegated thread with T3\'s credentials), so it has no thread to record; a round outside one needs no claim');
+		console.error('wf claim: this session is not a host\'s subagent (T3: a delegated thread with T3\'s credentials; Pi Roam: a bash call the wf bridge plugin marked), so it has no thread to record; a round outside one needs no claim');
 		refuseCaller();
 	}
 	// The thread T3 confirms from this session's credentials, never the environment's (#275 re-review 2, M2).
 	const thread = await round.confirmedThread();
 	if (!thread) {
-		console.error('wf claim: T3 did not confirm which thread this is (it reads it from this session\'s T3 credentials); nothing was claimed. Run wf claim again once T3 answers');
+		console.error(`wf claim: ${round.host} did not confirm which thread this is (it reads it from this session's ${round.host} credentials); nothing was claimed. Run wf claim again once ${round.host} answers`);
 		process.exit(1);
 	}
 	const next = claimedThreads(state, thread);

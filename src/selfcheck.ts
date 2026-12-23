@@ -76,7 +76,7 @@ const partial = selected.length !== files.length;
 // Without them each check's git finds its repo from its cwd, as when it is run by hand.
 // Fixture checkouts are not the calling T3 thread's workspace. Native checks supply their own
 // local MCP credentials; inheriting the live host's would query it for every throwaway round.
-const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('T3_') && !k.startsWith('T3CODE_')));
+const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_') && !k.startsWith('T3_') && !k.startsWith('T3CODE_') && k !== 'WF_PI_ROAM_CALLER'));
 // Printed commands stay the full node line, whatever shims this machine has on its PATH (paths.ts).
 env.WF_FULL_COMMAND = '1';
 

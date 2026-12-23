@@ -123,10 +123,13 @@ export type RoundWait =
 /** Why a review in the chat is refused in a host's subagent (review.ts; #275 re-review L1, M2). */
 export type T2RefusalWhy = 'checkpoint' | 'person-base' | 'no-round-thread' | 'unconfirmed' | 'own';
 export type SubagentRound = {
-	/** The thread the environment names (T3CODE_THREAD_ID): which lines to print. */
+	/** The host's name in what wf says: T3, Pi Roam. */
+	host: string;
+	/** The thread the environment names (T3CODE_THREAD_ID, WF_PI_ROAM_CALLER): which lines to print. */
 	thread: string;
 	/** The thread the host says this session's credentials belong to, or null when it cannot say: who
-	 * approves a T2 and who claims a round (T3: plugin/t3-workspace.ts readT3CallerThread; #275 re-review 2, M2). */
+	 * approves a T2 and who claims a round (T3: plugin/t3-workspace.ts readT3CallerThread; #275 re-review 2, M2;
+	 * Pi Roam: plugin/pi-roam-round.ts readPiRoamCaller). */
 	confirmedThread: () => Promise<string | null>;
 	/** The lines under a `wf next` instruction, for the session that runs the round; null for none. `agentT2`:
 	 * the project's agentT2Bases entry that lets an agent do this round's T2, or null (the person's). `wait`:

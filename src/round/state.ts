@@ -93,7 +93,7 @@ export type State = {
 	made_by?: string;
 	// Who opened the worktree (seams.opener, at `wf new`), so a tool beside wf can show which agent it belongs to.
 	opened_by?: Record<string, string>;
-	// The host thread that runs the round as a subagent (T3: its T3CODE_THREAD_ID), recorded by `wf new` when it
+	// The host thread that runs the round as a subagent (T3: its T3CODE_THREAD_ID; Pi Roam: `pi-roam:<session>/main`), recorded by `wf new` when it
 	// adopts that thread's own checkout. Only this thread is told to run the round itself; the assessor and T2
 	// agent it starts are subagents too, and get only their own text (plugin/t3-round.ts, #275 review 5).
 	round_thread?: string;
@@ -101,7 +101,7 @@ export type State = {
 	 * whatever a later caller's environment says (gates/review.ts isT3Round; #275 re-review 2, M3). */
 	t3?: true;
 	/** Made by `wf new --inbox-only`: the round's T2 and checkpoint approvals follow the T3 rules (the person's
-	 * Inbox reply only; an agent's T2 needs a thread its harness confirms, which no harness but T3 gives yet), from a
+	 * Inbox reply only; an agent's T2 needs a thread its harness confirms, as T3 and Pi Roam do), from a
 	 * harness that is not T3. Outside T3 a hand-written verdict in the chat otherwise stands as the person's, which
 	 * lets the round's own agent approve itself (Pi Roam rounds, 2026-12-21). */
 	approvals?: 'inbox';
