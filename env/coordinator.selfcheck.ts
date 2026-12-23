@@ -1,13 +1,13 @@
 // env/coordinator.selfcheck.ts — node env/coordinator.selfcheck.ts → exit 0 when green.
 // The round's Inbox threads under Shay's coordinator (coordinator.ts), with a fake CLI and temp folders: no real
 // Inbox call, no process started, Shay's config and ledger never read.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { plug, seams } from '../src/seams.ts';
 import { writeState } from '../src/round/state.ts';
 import {
-	applied, callArgs, coordinatorEnv, coordinatorPlace, coordinatorRoundChanged, drain, entryLine, MAX_FAILURES, nextCall, outcomeOf,
+	applied, callArgs, chatSessions, coordinatorCall, coordinatorEnv, coordinatorPlace, coordinatorRoundChanged, coordinatorTrouble, drain, entryLine, MAX_FAILURES, nextCall, outcomeOf,
 	parseConfig, posterSession, pullRef, readLedger, trackRoundThread, wantedOf, worktreeKey,
 } from './coordinator.ts';
 import type { CallResult, CoordinatorCall, CoordinatorPlace, ThreadEntry } from './coordinator.ts';
@@ -114,6 +114,34 @@ try {
 	trackRoundThread({ worktree: round, thread: 'msg_Z' }, hooks);
 	check('a thread no known session posted is not the coordinator\'s: not recorded, no drain', readLedger(place.dir).length === 1 && kicks === 2);
 	for (const [key, value] of Object.entries(named)) if (value !== undefined) process.env[key] = value;
+
+	// Another session took over the coordinator's chat (2026-12-17): wf finds it, saves it and goes on.
+	const agentRow = (id: string, thread: string, seen: string) => ({ id, host: 'pi', thread: { id: thread }, last_seen_at: seen });
+	const agents = JSON.stringify({ agents: [agentRow('old', CHAT, '2026-12-17'), agentRow('new', CHAT, '2026-12-23'), agentRow('ended', CHAT, '2026-12-24'), agentRow('other', 'msg_X', '2026-12-25')] });
+	check('the chat\'s sessions, the last seen first, and none of another chat\'s', chatSessions(agents, CHAT).join() === 'pi:ended,pi:new,pi:old' && chatSessions('not json', CHAT).length === 0);
+	const takenOver: CoordinatorPlace = { config: join(root, 'taken-over.json'), dir: join(root, 'taken-over') };
+	const ranArgs: string[][] = [];
+	const inbox = (coordinator: string | null) => (args: string[]): CallResult => {
+		ranArgs.push(args);
+		if (args[1] === 'agents') return { status: 0, stdout: agents, stderr: '' };
+		return args[args.indexOf('--session') + 1] === coordinator ? ran(0) : ran(1, 'not_a_coordinator: Your session is not a coordinator\'s chat agent.');
+	};
+	writeFileSync(takenOver.config, JSON.stringify({ session: 'pi:old', thread: CHAT, note: 'kept' }));
+	const follow = coordinatorCall({ session: 'pi:old', thread: CHAT }, takenOver, inbox('pi:new'));
+	check('refused as the coordinator: the call is made again as the session that is', follow({ verb: 'adopt', thread: 'msg_A' }).status === 0);
+	check('the new session is saved, the rest of the config kept', readFileSync(takenOver.config, 'utf8') === `${JSON.stringify({ session: 'pi:new', thread: CHAT, note: 'kept' }, null, 2)}\n`);
+	ranArgs.length = 0;
+	check('the next call goes out as it at once', follow({ verb: 'done', thread: 'msg_A' }).status === 0 && ranArgs.length === 1);
+	ranArgs.length = 0;
+	const none = coordinatorCall({ session: 'pi:old', thread: CHAT }, takenOver, inbox(null));
+	none({ verb: 'adopt', thread: 'msg_A' });
+	const looks = ranArgs.length;
+	const refused = none({ verb: 'adopt', thread: 'msg_B' });
+	check('no session is the coordinator: the refusal stands, the config is left, and wf looks once', outcomeOf(refused).kind === 'retry' && ranArgs.length === looks + 1 && readFileSync(takenOver.config, 'utf8').includes('pi:new'));
+	ranArgs.length = 0;
+	coordinatorCall({ session: 'pi:old', thread: CHAT }, takenOver, inbox('pi:new'))({ verb: 'pulls', thread: 'msg_A', ref: 'o/r#1', session: 't3:x' });
+	check('a PR refused to its poster looks for no coordinator', ranArgs.length === 1);
+	check('a round is told when the last thread was refused, and not once one went through', coordinatorTrouble([entry({ last_error: 'not_a_coordinator: x' })]) !== null && coordinatorTrouble([entry({ last_error: 'not_a_coordinator: x' }), entry({ adopted: 'now' })]) === null && coordinatorTrouble([]) === null);
 
 	const calls: string[] = [];
 	let clock = Date.now();
