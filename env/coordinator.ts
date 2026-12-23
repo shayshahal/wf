@@ -351,7 +351,7 @@ export function updateLedger(dir: string, fn: (threads: ThreadEntry[]) => Thread
 // ── the round's side: record, and start the drain
 
 /** How the round's process reaches the drain. Replaceable, so a selfcheck runs no process of its own. */
-export type Hooks = { place: CoordinatorPlace; kick: (place: CoordinatorPlace) => void };
+export type Hooks = { place: CoordinatorPlace; kick: (place: CoordinatorPlace) => void; warn?: (line: string) => void };
 const realHooks = (): Hooks => ({ place: coordinatorPlace(), kick: kickDrain });
 
 /**
@@ -387,6 +387,8 @@ export function trackRoundThread(o: { worktree: string; thread: string }, hooks:
 		let round: string | null = null;
 		try { round = readState(o.worktree)?.round ?? null; } catch { /* an unreadable record: the drain reads it again */ }
 		const at = new Date().toISOString();
+		const trouble = coordinatorTrouble(readLedger(hooks.place.dir));
+		if (trouble) (hooks.warn ?? console.error)(trouble);
 		const entry: ThreadEntry = { thread: o.thread, worktree: worktreeKey(o.worktree), round, added: at, poster };
 		const written = updateLedger(hooks.place.dir, (threads) => threads.some((t) => t.thread === o.thread) ? threads : [...threads, entry]);
 		if (written === null) return;
@@ -532,14 +534,76 @@ export async function drain(d: DrainDeps): Promise<{ calls: number }> {
 	return { calls };
 }
 
-/** Run one call with the Plannotator CLI, as the coordinator's session. */
-export function cliCall(config: CoordinatorConfig, dir: string): (c: CoordinatorCall) => CallResult {
-	return (c) => {
+/** Run the Plannotator CLI, with no session of this shell's own. */
+export function runPlannotator(dir: string): (args: string[]) => CallResult {
+	return (args) => {
 		const bin = plannotatorBin();
 		if (!bin) return { status: null, stdout: '', stderr: '', error: 'plannotator is not installed or not on PATH' };
-		const r = spawnSync(bin, callArgs(c, config.session), { cwd: dir, env: coordinatorEnv(process.env), encoding: 'utf8', timeout: 60_000, windowsHide: true });
+		const r = spawnSync(bin, args, { cwd: dir, env: coordinatorEnv(process.env), encoding: 'utf8', timeout: 60_000, windowsHide: true });
 		return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '', ...(r.error ? { error: r.error.message } : {}) };
 	};
+}
+
+const NOT_COORDINATOR = 'not_a_coordinator';
+
+/**
+ * Pure: the sessions Plannotator lists as agents of the coordinator's chat (`plannotator inbox agents list --json`),
+ * the last seen first, as `<host>:<id>`.
+ */
+export function chatSessions(agentsJson: string, chat: string): string[] {
+	let raw: unknown;
+	try { raw = JSON.parse(agentsJson); } catch { return []; /* no JSON is no list: the caller says none was found */ }
+	const agents = (raw as { agents?: unknown } | null)?.agents ?? raw;
+	if (!Array.isArray(agents)) return [];
+	return (agents as { id?: unknown; host?: unknown; thread?: { id?: unknown } | null; last_seen_at?: unknown }[])
+		.filter((a) => typeof a?.id === 'string' && typeof a.host === 'string' && a.thread?.id === chat)
+		.sort((a, b) => String(b.last_seen_at ?? '').localeCompare(String(a.last_seen_at ?? '')))
+		.map((a) => `${String(a.host)}:${String(a.id)}`);
+}
+
+/** Write the session the config names, keeping whatever else the file holds. */
+export function saveCoordinatorSession(place: CoordinatorPlace, session: string): void {
+	const raw = JSON.parse(readFileSync(place.config, 'utf8')) as Record<string, unknown>;
+	const temp = `${place.config}.${process.pid}.tmp`;
+	writeFileSync(temp, `${JSON.stringify({ ...raw, session }, null, 2)}\n`);
+	renameSync(temp, place.config);
+}
+
+/**
+ * Run one call as the coordinator's session. That session changes: a new session in the coordinator's chat takes over,
+ * and the one the config names is refused `not_a_coordinator` from then on (three sessions in nine days; from
+ * 2026-12-17 to 12-23 every round's thread was refused, and only the log said so). On that refusal wf asks the Inbox
+ * which sessions are in the chat, takes the one the Inbox accepts as its coordinator (`coordinator list`, read only),
+ * saves it in the config and makes the call again. It looks once per drain.
+ */
+export function coordinatorCall(config: CoordinatorConfig, place: CoordinatorPlace, run: (args: string[]) => CallResult = runPlannotator(place.dir)): (c: CoordinatorCall) => CallResult {
+	let session = config.session;
+	let looked = false;
+	return (c) => {
+		const first = run(callArgs(c, session));
+		// A PR is attached as the thread's poster: its refusal says nothing of the coordinator.
+		if (looked || c.verb === 'pulls' || first.status === 0 || !first.stderr.trim().startsWith(`${NOT_COORDINATOR}:`)) return first;
+		looked = true;
+		const listed = run(['inbox', 'agents', 'list', '--json']);
+		const found = chatSessions(listed.status === 0 ? listed.stdout : '', config.thread)
+			.find((s) => s !== session && run(['inbox', 'coordinator', 'list', '--session', s]).status === 0);
+		if (!found) {
+			log(place.dir, `no session of the chat ${config.thread} is the coordinator now (the config names ${session}); threads wait until one is`);
+			return first;
+		}
+		log(place.dir, `the coordinator's session is ${found} now, not ${session}; saved in ${place.config}`);
+		session = found;
+		try { saveCoordinatorSession(place, found); } catch (e) { log(place.dir, `could not save it: ${e instanceof Error ? e.message : String(e)}`); }
+		return run(callArgs(c, session));
+	};
+}
+
+/** Pure: what to tell the round when the Inbox refused wf as the coordinator the last time it tried, or null. */
+export function coordinatorTrouble(threads: readonly ThreadEntry[]): string | null {
+	const last = threads.at(-1);
+	const why = last?.ended?.why ?? last?.last_error ?? '';
+	if (last?.adopted || !why.includes(NOT_COORDINATOR)) return null;
+	return 'wf: round threads are not reaching the person\'s Inbox coordinator: no session it knows runs that chat. Tell the person (`wf coordinator` lists the threads); the round goes on.';
 }
 
 // ── wf coordinator
@@ -562,7 +626,7 @@ export async function runCoordinator(argv: string[]): Promise<void> {
 			console.log(`wf coordinator: no coordinator in ${place.config}; nothing to do`);
 			return;
 		}
-		const { calls } = await drain({ config, dir: place.dir, call: cliCall(config, place.dir) });
+		const { calls } = await drain({ config, dir: place.dir, call: coordinatorCall(config, place) });
 		console.log(`wf coordinator: ${calls} call${calls === 1 ? '' : 's'}; log: ${join(place.dir, LOG)}`);
 		return;
 	}
@@ -573,6 +637,8 @@ export async function runCoordinator(argv: string[]): Promise<void> {
 	}
 	console.log(config ? `coordinator: thread ${config.thread}, session ${config.session} (${place.config})` : `coordinator: none (${place.config} is missing or malformed; see ${join(place.dir, LOG)})`);
 	const threads = readLedger(place.dir);
+	const trouble = config && coordinatorTrouble(threads);
+	if (trouble) console.log(trouble);
 	console.log(threads.length ? threads.map(entryLine).join('\n') : 'no round thread tracked');
 	console.log(`log: ${join(place.dir, LOG)}`);
 }
