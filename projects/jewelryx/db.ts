@@ -8,7 +8,7 @@
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { appendFileSync, closeSync, existsSync, openSync, readdirSync, rmSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, openSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs';
 import type { SpawnSyncOptions } from 'node:child_process';
 
 export const worktreeDatabase = (slug: string): string => `jewelryx_${slug}`;
@@ -18,14 +18,15 @@ export type Run = (label: string, cmd: string, args: string[], opts?: SpawnSyncO
 const run: Run = function run(label: string, cmd: string, args: string[], opts: SpawnSyncOptions = {}, log?: string) {
 	const fd = log ? openSync(log, 'a') : undefined;
 	try {
-		const r = spawnSync(cmd, args, { stdio: fd === undefined ? 'inherit' : ['ignore', fd, fd], ...opts });
+		const r = spawnSync(cmd, args, { stdio: fd === undefined ? 'inherit' : ['ignore', fd, fd], windowsHide: true, ...opts });
 		if (r.status !== 0) throw new Error(`worktree db: ${label} failed (exit ${r.status ?? r.error?.message})`);
 	} finally { if (fd !== undefined) closeSync(fd); }
 };
 
 // `worktree` holds the seeder (the round's worktree); `mongoUrl` is
 // the MongoDB to write to, and `database` the target. Seeding again puts every fixture back to its
-// fixed values (fixed ids, so counts never move); `reset` first drops everything else too. Both
+// fixed values (fixed ids, so counts never move); `reset` first drops everything else too, and ends
+// with the backend's own startup; a backend that runs meanwhile needs restartBackend after it. Both
 // through the worktree's own python (pymongo is the backend's), so no mongo shell is needed.
 export function seedDatabase({ worktree, database, mongoUrl, reset = false, log, exec = run }: { worktree: string; database: string; mongoUrl: string; reset?: boolean; log?: string; exec?: Run }): void {
 	const t0 = Date.now();
@@ -34,22 +35,55 @@ export function seedDatabase({ worktree, database, mongoUrl, reset = false, log,
 		env: { ...process.env, DATABASE_NAME: database, MONGODB_URL: mongoUrl },
 	}, log);
 	if (reset) {
-		reseedNotificationTemplates({ worktree, database, mongoUrl, log, exec });
 		clearUploads(worktree);
+		runBackendStartup({ worktree, database, mongoUrl, log, exec });
 	}
 	const message = `worktree db: seeded${reset ? ' (reset)' : ''} ${database} in ${((Date.now() - t0) / 1000).toFixed(1)}s`;
 	if (log) appendFileSync(log, `${message}
 `); else console.log(message);
 }
 
-// The backend fills notification_templates only at its startup (app/main.py boot_repairs), and
-// seed_fixtures does not, so a reset database had none until the backend restarted and every notice
-// was silently dropped (2026-11-02). This runs the backend's own startup step, in-process.
-export function reseedNotificationTemplates({ worktree, database, mongoUrl, log, exec = run }: { worktree: string; database: string; mongoUrl: string; log?: string; exec?: Run }): void {
-	const code = ['import asyncio', 'from app.db.init import init_db, seed_notification_templates', 'async def main():', '    await init_db()', '    await seed_notification_templates()', 'asyncio.run(main())'].join('\n');
-	exec('notification templates', 'uv', ['run', '--quiet', '--directory', join(worktree, 'packages', 'backend'), 'python', '-c', code], {
+// The backend's whole startup (app/main.py `lifespan`: migrations, unique indexes, boot repairs, seeds),
+// run once in-process and shut down again, on the database a reset just made. seed_fixtures builds only the
+// indexes the models declare: after a reset, 27 of a started database's 314 indexes were missing until the
+// backend restarted, every `uq_*` one among them (measured 2026-12-29), and notification_templates was
+// empty (2026-11-02, when this ran that one step by name). The lifespan itself, not a list of its steps: a
+// list misses the next step the backend gains. Its warnings are each migration it applies; an ERROR or
+// CRITICAL (a unique index not built) is shown.
+export function runBackendStartup({ worktree, database, mongoUrl, log, exec = run }: { worktree: string; database: string; mongoUrl: string; log?: string; exec?: Run }): void {
+	const code = ['import asyncio, contextlib, io, logging', 'from app.main import app', 'logging.disable(logging.WARNING)', 'async def main():', '    with contextlib.redirect_stdout(io.StringIO()):', '        async with app.router.lifespan_context(app):', '            pass', 'asyncio.run(main())'].join('\n');
+	exec('backend startup', 'uv', ['run', '--quiet', '--directory', join(worktree, 'packages', 'backend'), 'python', '-c', code], {
 		env: { ...process.env, DATABASE_NAME: database, MONGODB_URL: mongoUrl },
 	}, log);
+}
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Restart the worktree's running backend after a reset, and wait until it answers again; false when none runs.
+ * A complete database is not enough for it: it keeps the built-in admin role's id in memory from its startup
+ * (app/models/permission.py SYSTEM_ADMIN_ROLE_ID), and a reset gives that role a new id, so every admin then
+ * read as no admin: 403 STORE_OWNER_ACCESS_REQUIRED, the false red canaries (reproduced 2026-12-29; the VAT
+ * rate and shipping fee are kept the same way). The repo's dev runner (packages/backend/scripts/dev.py, under
+ * `wf serve` and `cjx stack up` alike) restarts the server when a file under app/ is written: a new
+ * modification time on app/main.py is that, and git sees no change.
+ */
+export async function restartBackend({ worktree, apiUrl, downMs = 30_000, upMs = 120_000 }: { worktree: string; apiUrl: string; downMs?: number; upMs?: number }): Promise<boolean> {
+	const health = new URL('/health', apiUrl).href;
+	// 'slow' is no answer in time: a busy server, not a stopped one.
+	const probe = async (): Promise<'up' | 'down' | 'slow'> => {
+		try { return (await fetch(health, { signal: AbortSignal.timeout(5000) })).ok ? 'up' : 'slow'; }
+		catch (error) { return error instanceof Error && error.name === 'TimeoutError' ? 'slow' : 'down'; }
+	};
+	if ((await probe()) === 'down') return false;
+	const main = join(worktree, 'packages', 'backend', 'app', 'main.py');
+	const wait = async (state: 'up' | 'down', ms: number, gap: string) => {
+		for (const until = Date.now() + ms; (await probe()) !== state; await pause(100)) if (Date.now() > until) throw new Error(`worktree db: the database is reset, but ${gap}. Restart the round's stack before you use it: the running backend still holds ids of the old database`);
+	};
+	utimesSync(main, statSync(main).atime, new Date());
+	await wait('down', downMs, `the backend at ${health} did not restart on its own within ${downMs / 1000} s`);
+	await wait('up', upMs, `the backend at ${health} did not come back within ${upMs / 1000} s (its log: .wf/logs/dev.log)`);
+	return true;
 }
 
 // What the backend stored for the dropped data (packages/backend/uploads/,

@@ -77,6 +77,8 @@ export const pieces = {
 	// Shared proxy acquisition precedes the detached server owner; releasing one round cannot own it.
 	prepareServe: () => { if (process.env.PORTLESS !== '0') startProxyFromHome(); },
 	servers: portlessServers,
+	// Shay's rule for this machine (2026-12-29): at least 6 GB free before a stack starts.
+	stackMemoryGb: 6,
 	// portless prune drops the routes whose server died with the worktree; CI=1 keeps it from prompting.
 	teardown: ({ slug }) => [oldContainer(slug), { label: 'portless prune', cmd: 'portless', args: ['prune'], env: { CI: '1' }, removes: [] }],
 } satisfies Partial<Machine>;

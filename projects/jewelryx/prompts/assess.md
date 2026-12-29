@@ -28,8 +28,8 @@ decision is blocked. Your explicit verdict owns that judgment; wf does not infer
 per-line status words. Read-only means product code, committed assets and other people's data, not
 this checkout: its stack and its own database (`jewelryx_<round>`) are disposable, so build the
 state your check needs with the project's tools, and put it back with `wf seed --reset` when a run
-dirties it. Identify any protected verification asset change for its authorized owner rather than
-weakening the check.
+dirties it (it restarts the running backend and ends every login; the stack stays up). Identify any
+protected verification asset change for its authorized owner rather than weakening the check.
 
 When the round's change shows in a UI or an API response, measure at least one agreed case again,
 live, with cjx on the round's stack. Write the command and its output in `{{folder}}/{{assessmentFile}}`,

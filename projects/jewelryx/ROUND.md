@@ -104,6 +104,9 @@ before *Start*.
   change or the helper that drives the changed screen (helpers may change, see *Branches*), then run it again.
   A canary red on the base too does not block; name it in the follow-ups. A code change after the run needs
   a new run; a paperwork change does not.
+- With less free memory than this machine wants for a second stack, the comparison with the base is skipped:
+  `wf canaries` names the free and the needed memory and the red canaries, exits 2, and delivery waits. Those
+  reds are not known to be the round's: free some memory and run it again, do not start fixing them.
 - A base without the list (it predates the canaries) asks for no run.
 
 ## T2
@@ -113,4 +116,6 @@ before *Start*.
 
 ## This machine
 
-- `wf seed [--reset]` puts the round's database back to the seeded fixtures.
+- `wf seed [--reset]` puts the round's database back to the seeded fixtures. `--reset` drops it first, runs the
+  backend's startup on the new one (its indexes, migrations and seeds) and restarts the round's running backend,
+  so the stack can stay up: a few seconds without the API, and every login is gone.
