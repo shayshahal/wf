@@ -14,9 +14,9 @@ Use the matching feature recipe; seed users and fixed IDs live in `docs/agents/s
 
 Use project setup/reset tools to reach and restore the scenario. This checkout's stack and its own
 `jewelryx_<round>` database are the round's: creating the data a case needs is ordinary work there,
-and `wf seed` puts the fixtures back (`--reset` after a run dirties them). On an unexplained failed
-request, 500 or blank screen, inspect `control-jewelryx errors` (or `.wf/logs/dev.log`) before
-guessing.
+and `wf seed` puts the fixtures back (`--reset` after a run dirties them; it restarts the
+running backend and ends every login). On an unexplained failed request, 500
+or blank screen, inspect `control-jewelryx errors` (or `.wf/logs/dev.log`) before guessing.
 Measure the promised behavior, not just a new CSS/accessibility attribute.
 
 For UI work with a Figma frame, read `design/JewelryX.fig` with figlens (`docs/agents/design.md`),

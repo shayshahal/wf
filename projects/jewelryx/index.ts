@@ -166,6 +166,7 @@ export function stackUrls({ slug, port }: Stack): Origins {
 //   names(slug)                   the browser origins { b2b, admin, api }, when the machine names them
 //   servers(slug)                 { origins, wrap } for the dev servers (dev.ts), when not direct
 //   teardown({ slug, worktree })  steps after the database's
+//   stackMemoryGb                 the free memory (GB) a second stack needs before it starts (canaries.ts)
 export type Machine = {
 	secretsFrom: (worktree: string) => string;
 	database: {
@@ -178,6 +179,7 @@ export type Machine = {
 	prepareServe?: () => void;
 	names?: (slug: string) => Origins;
 	servers?: (slug: string) => { origins: Origins; wrap: Wrap } | null;
+	stackMemoryGb?: number;
 	teardown: (o: { slug: string; worktree: string | null }) => RemovalStep[];
 };
 // The kit's own (KIT): a person's machine with one MongoDB and their clone of JewelryX (kit and env
@@ -235,6 +237,9 @@ async function mongoAnswers(url: string) {
 function machine(): Machine {
 	return { ...KIT, ...(seams.project as Partial<Machine>) };
 }
+
+/** The free memory (GB) this machine wants before a second stack starts, or null: no limit set. */
+export const stackMemoryGb = (): number | null => machine().stackMemoryGb ?? null;
 
 // Why this machine cannot supply a new round's secrets from `cwd`'s repository, or null.
 // `wf new` asks before it creates anything: on 2026-10-25 the bare kit entry ran in a repository with

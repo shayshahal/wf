@@ -1,12 +1,15 @@
 // db.selfcheck.ts — node db.selfcheck.ts → exit 0 when green.
-// `wf seed --reset` left notification_templates empty until the backend restarted (the backend fills
-// them only at startup, app/main.py), so every notice was dropped; and it left the dropped data's
-// uploads behind (2026-11-02). Each arm fails on the seed before the fix.
+// `wf seed --reset` left what only the backend's startup makes missing until it restarted: the
+// notification templates (2026-11-02), then 27 indexes, and a running backend kept the old admin role's id
+// (2026-12-29); and it left the dropped data's uploads behind (2026-11-02). Each arm fails on the seed
+// before its fix.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { clearUploads, dropDatabase, seedDatabase } from './db.ts';
+import { clearUploads, dropDatabase, restartBackend, seedDatabase } from './db.ts';
 
 const steps = (reset: boolean) => {
 	const ran: { label: string; args: string[]; env: NodeJS.ProcessEnv | undefined }[] = [];
@@ -14,19 +17,19 @@ const steps = (reset: boolean) => {
 	return ran;
 };
 
-// A reset drops, seeds the fixtures, then runs the backend's own startup step for the templates, in the target database.
+// A reset drops, seeds the fixtures, then runs the backend's own whole startup, in the target database.
 const reset = steps(true);
-assert.deepEqual(reset.map((s) => s.label), ['drop', 'seeder', 'notification templates']);
-const templates = reset[2];
-assert.match(templates.args.at(-1) ?? '', /from app\.db\.init import init_db, seed_notification_templates/);
-assert.match(templates.args.at(-1) ?? '', /await seed_notification_templates\(\)/);
-assert.equal(templates.env?.DATABASE_NAME, 'jewelryx_x');
-assert.equal(templates.env?.MONGODB_URL, 'mongodb://m');
-console.log('  ok   --reset reseeds the notification templates after the fixtures, into the same database');
+assert.deepEqual(reset.map((s) => s.label), ['drop', 'seeder', 'backend startup']);
+const startup = reset[2];
+assert.match(startup.args.at(-1) ?? '', /from app\.main import app/);
+assert.match(startup.args.at(-1) ?? '', /async with app\.router\.lifespan_context\(app\):/);
+assert.equal(startup.env?.DATABASE_NAME, 'jewelryx_x');
+assert.equal(startup.env?.MONGODB_URL, 'mongodb://m');
+console.log('  ok   --reset runs the backend startup (indexes, migrations, templates) after the fixtures, in the same database');
 
 // A plain seed keeps the data and the templates the backend already put there: nothing to refill.
 assert.deepEqual(steps(false).map((s) => s.label), ['seeder']);
-console.log('  ok   a plain seed does not run the templates step');
+console.log('  ok   a plain seed does not run the backend startup');
 
 // The reset clears the worktree's uploads and keeps the folder; the fixtures need no media (inline data: URIs).
 const worktree = mkdtempSync(join(tmpdir(), 'wf-uploads-'));
@@ -54,4 +57,44 @@ assert.deepEqual(drops[0].args.slice(-2), ['mongodb://m', 'jewelryx_x']);
 assert.deepEqual(drops[1].args.slice(0, 4), ['run', '--quiet', '--directory', join('W', 'packages', 'backend')]);
 assert.equal(drops[1].cwd, undefined);
 console.log('  ok   with no checkout left, the drop runs without one, from the home folder');
+// The running backend: the dev runner restarts it when a file under app/ is written. Here a server that
+// goes away for 400 ms once app/main.py's modification time moves, as scripts/dev.py does.
+const app = mkdtempSync(join(tmpdir(), 'wf-restart-'));
+const main = join(app, 'packages', 'backend', 'app', 'main.py');
+mkdirSync(join(main, '..'), { recursive: true });
+writeFileSync(main, '# app\n');
+const old = new Date(Date.now() - 3_600_000);
+utimesSync(main, old, old);
+const written = () => statSync(main).mtimeMs !== old.getTime();
+const listen = (port: number) => new Promise<ReturnType<typeof createServer>>((resolve) => { const s = createServer((_q, r) => { r.setHeader('connection', 'close'); r.end('{}'); }); s.listen(port, '127.0.0.1', () => { resolve(s); }); });
+let server = await listen(0);
+const { port } = server.address() as AddressInfo;
+const apiUrl = `http://127.0.0.1:${port}/api/v1`;
+let restarts = 0;
+const runner = setInterval(() => {
+	if (restarts || !written()) return;
+	restarts++;
+	server.close();
+	server.closeAllConnections();
+	setTimeout(() => { void listen(port).then((s) => { server = s; restarts++; }); }, 400);
+}, 50);
+try {
+	assert.equal(await restartBackend({ worktree: app, apiUrl }), true);
+	assert.equal(restarts, 2, 'it returns only once the new server answers');
+	console.log('  ok   a running backend is restarted, and waited for until it answers again');
+	clearInterval(runner);
+	utimesSync(main, old, old);
+	await assert.rejects(restartBackend({ worktree: app, apiUrl, downMs: 300 }), /did not restart on its own[\s\S]*Restart the round's stack/);
+	console.log('  ok   a backend that does not restart is an error that says what to do, never a silent success');
+	server.close();
+	server.closeAllConnections();
+	utimesSync(main, old, old);
+	assert.equal(await restartBackend({ worktree: app, apiUrl }), false);
+	assert.equal(written(), false, 'nothing runs: no file is touched');
+	console.log('  ok   with no backend running there is nothing to restart');
+} finally {
+	clearInterval(runner);
+	server.close();
+	rmSync(app, { recursive: true, force: true });
+}
 console.log('\nall arms green');
