@@ -36,7 +36,7 @@ const LOG = '.wf/logs/canaries.log';
 
 // What can break a helper flow: product code, the helpers, the suite's seed, the runner. A round that
 // changes only docs or its own paper runs no canary.
-const CANARY_PATHS = /^(packages\/|verification\/tests\/support\/|verification\/playwright\.config\.ts$|JewelryX-Tools\/Doc-to-Tests\/gate\/|docs\/agents\/verify-jewelryx\/)/;
+const CANARY_PATHS = /^(packages\/|verification\/tests\/support\/|verification\/playwright\.config\.ts$|verification\/scripts\/seed-b2b-owner\.py$|docs\/agents\/verify-jewelryx\/)/;
 export const needsCanaries = (changed: string[]): boolean => changed.some((f) => CANARY_PATHS.test(f.replace(/\\/g, '/')));
 
 /** What one `verify --test-list … --against-base` run said. */

@@ -37,7 +37,7 @@ check('a run with no stack is no verdict', v6.kind === 'unknown' && v6.summary.i
 
 check('product code needs the canaries', needsCanaries(['packages/frontend/b2b/src/routes/cart/+page.svelte']));
 check('a helper needs the canaries', needsCanaries(['verification/tests/support/cart-pay.ts']));
-check('the suite seed needs the canaries', needsCanaries(['JewelryX-Tools/Doc-to-Tests/gate/seed-b2b-owner.py']));
+check('the suite seed needs the canaries', needsCanaries(['verification/scripts/seed-b2b-owner.py']));
 check('docs alone need none', !needsCanaries(['docs/agents/jira.md', 'AGENTS.md']));
 
 const record = (verdict: CanaryRecord['verdict'], content = 'tree:abc'): CanaryRecord => ({ ts: '2026-12-20T00:00:00Z', base: 'origin/refactor/business-transactions', mergeBase: 'a7038afac9', content, verdict });

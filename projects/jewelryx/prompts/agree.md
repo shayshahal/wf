@@ -20,8 +20,9 @@ Use `wf seed` to restore disposable round fixtures between attempts when they we
 
 The T2 recipe is `open: <b2b|admin> /<path> as <buyer|seller|admin> [mobile]`, with any
 `setup: api <SDK function> <one-line JSON options> as <role>` lines. Read the project notes for
-available actions. Product branches cannot edit `verification/` or `JewelryX-Tools/`; protected
-coverage changes use an authorized verification branch.
+available actions. Product branches cannot edit `verification/`; protected
+coverage changes use an authorized verification branch. A changed product rule changes in
+`docs/rules/` with the code and its test.
 
 For UI work the design is the worktree's `design/JewelryX.fig`, read with figlens (its MCP tools or
 `npx -y @runkids/figlens`; `docs/agents/design.md`), never the Figma MCP, API or browser. When the

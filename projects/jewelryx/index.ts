@@ -411,7 +411,7 @@ function oracleTouched(toplevel: string, roundBase?: string): string[] {
 		if (r.status !== 0) throw new Error(`protected files: git could not read the diff: ${r.stderr.trim()}`);
 		return r.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
 	};
-	const paths = ['--', 'verification/', 'JewelryX-Tools/'];
+	const paths = ['--', 'verification/'];
 	// --no-renames: a spec moved into verification/tests/support/ is still a spec gone, as the guard names it.
 	return oracleEdits([...new Set([...lines(git(['diff', '--name-only', '--no-renames', mergeBase, ...paths])), ...lines(git(['diff', '--name-only', '--no-renames', '--cached', mergeBase, ...paths])), ...lines(git(['ls-files', '--others', '--exclude-standard', ...paths]))])]).sort();
 }
