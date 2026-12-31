@@ -57,6 +57,8 @@ Run output, logs, captures and downloads stay uncommitted, and `wf reap` keeps a
 them yourself: deliver refuses a branch that does, and taking them out after T2 needs a fresh T2.
 State in the `.md` files what the raw output showed.
 
-Product branches (`fix/*`, `feat/*`) cannot edit `verification/` or `JewelryX-Tools/`.
+Product branches (`fix/*`, `feat/*`) cannot edit `verification/`, except
+the helpers in `verification/tests/support/`. A changed product rule changes in `docs/rules/` with
+the code and its test; show it with `node scripts/check-rules.mjs --changed <base>`.
 If verification needs a protected-asset change, record the exact path, needed change and rerun
 command for the authorized verification-branch work; do not weaken the test or fix it silently.
